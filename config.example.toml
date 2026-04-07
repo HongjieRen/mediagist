@@ -1,0 +1,23 @@
+# mediagist configuration
+# Copy to ~/.mediagist.toml or pass via --config flag
+
+[audio]
+bitrate = "64k"          # MP3 bitrate (64k recommended for speech recognition)
+sample_rate = 16000      # Sample rate in Hz
+vad_threshold = 0.5      # VAD sensitivity (0.0-1.0, higher = stricter)
+silence_duration = 3.0   # Minimum silence to remove (seconds)
+max_file_mb = 200        # Auto-split if output exceeds this size (MB)
+
+[scenes]
+threshold = 0.3          # Scene change sensitivity (0.0-1.0, lower = more frames)
+scale = 360              # Downscale to this width before detection (faster)
+fps_limit = 1            # Max frames per second to extract
+
+[dedup]
+phash_distance = 8       # Max hamming distance (lower = stricter, 6-8 recommended)
+
+[filter]
+edge_keep = 0.06         # Edge density threshold for definite keep
+edge_remove = 0.01       # Edge density threshold for definite remove
+laplacian_remove = 50    # Laplacian variance threshold for remove
+contour_threshold = 20   # Connected component count for definite keep
