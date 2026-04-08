@@ -40,33 +40,29 @@ def process(
     with open(report_path, "w") as f:
         json.dump(duplicates, f, indent=2)
 
-    # Union-Find to build disjoint duplicate groups, keep earliest filename per group
+    # Union-Find: keep the lexicographically smallest filename (earliest frame) per group
     parent: dict[str, str] = {}
 
     def find(x: str) -> str:
-        while parent.get(x, x) != x:
-            parent[x] = parent.get(parent.get(x, x), parent.get(x, x))
-            x = parent.get(x, x)
-        return x
+        root = x
+        while parent.get(root, root) != root:
+            root = parent[root]
+        # Path compression
+        while parent.get(x, x) != root:
+            parent[x], x = root, parent[x]
+        return root
 
     def union(a: str, b: str) -> None:
         ra, rb = find(a), find(b)
         if ra != rb:
-            # Keep the lexicographically smaller name (earlier frame)
-            if ra < rb:
-                parent[rb] = ra
-            else:
-                parent[ra] = rb
+            parent[max(ra, rb)] = min(ra, rb)
 
-    all_names = set(duplicates.keys())
-    for name in all_names:
-        parent.setdefault(name, name)
     for name, dups in duplicates.items():
+        parent.setdefault(name, name)
         for dup in dups:
             parent.setdefault(dup, dup)
             union(name, dup)
 
-    # Keep only the root of each group
     to_keep: set[str] = {find(name) for name in parent}
     to_remove: set[str] = set(parent.keys()) - to_keep
 
