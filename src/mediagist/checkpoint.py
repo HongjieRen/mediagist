@@ -1,49 +1,204 @@
-"""Checkpoint management for resumable processing."""
+"""Resumable stage checkpoints with input/config fingerprint validation.
+
+A stage is reusable only when all of these hold:
+
+1. its fingerprint matches the current source, config and tool version;
+2. it finished successfully;
+3. every recorded output still exists and is non-empty.
+
+Anything else is re-run.  This prevents stale artifacts from being mistaken for
+fresh results after a video, model or config change.
+"""
 
 from __future__ import annotations
+
 import json
+import os
+import tempfile
 from pathlib import Path
-from typing import Any
+
+from .models import OutputArtifact, RunState, SourceInfo, StageState, utc_now
+from .fingerprint import stable_hash
+
+RUN_FILE = "run.json"
 
 
-STAGES = [
-    "audio_extract",
-    "vad",
-    "scene_detect",
-    "dedup",
-    "filter",
-    "manifest",
-]
+class ProjectConflictError(RuntimeError):
+    pass
 
 
-def _checkpoint_path(output_dir: Path, video_stem: str) -> Path:
-    return output_dir / f"{video_stem}.checkpoint.json"
+def run_path(root: Path) -> Path:
+    return root / RUN_FILE
 
 
-def load(output_dir: Path, video_stem: str) -> dict[str, Any]:
-    """Load existing checkpoint or return empty dict."""
-    cp = _checkpoint_path(output_dir, video_stem)
-    if cp.exists():
-        with open(cp) as f:
-            return json.load(f)
-    return {}
+def atomic_write_json(path: Path, payload: dict | list) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = tempfile.NamedTemporaryFile(
+        "w",
+        encoding="utf-8",
+        dir=path.parent,
+        prefix=f".{path.name}.",
+        suffix=".tmp",
+        delete=False,
+    )
+    temp_path = Path(handle.name)
+    try:
+        with handle:
+            json.dump(payload, handle, ensure_ascii=False, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_path, path)
+    finally:
+        temp_path.unlink(missing_ok=True)
 
 
-def save(output_dir: Path, video_stem: str, stage: str, data: dict[str, Any]) -> None:
-    """Save completed stage to checkpoint."""
-    cp = _checkpoint_path(output_dir, video_stem)
-    existing = load(output_dir, video_stem)
-    existing[stage] = data
-    output_dir.mkdir(parents=True, exist_ok=True)
-    with open(cp, "w") as f:
-        json.dump(existing, f, indent=2)
+def load(root: Path) -> RunState | None:
+    path = run_path(root)
+    if not path.is_file():
+        return None
+    try:
+        return RunState.model_validate_json(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # corrupted run state must be visible, not ignored
+        raise ProjectConflictError(f"cannot read {path}: {exc}") from exc
 
 
-def is_done(output_dir: Path, video_stem: str, stage: str) -> bool:
-    """Check if a stage has already been completed."""
-    return stage in load(output_dir, video_stem)
+def save(root: Path, state: RunState) -> None:
+    state.updated_at = utc_now()
+    atomic_write_json(run_path(root), state.model_dump(mode="json"))
 
 
-def get_stage_data(output_dir: Path, video_stem: str, stage: str) -> dict[str, Any]:
-    """Get saved data for a completed stage."""
-    return load(output_dir, video_stem).get(stage, {})
+def open_run(
+    root: Path,
+    source: SourceInfo,
+    config: dict,
+    *,
+    force: bool = False,
+) -> RunState:
+    """Load an existing run or create one.
+
+    Refuses to mix outputs from a different video.  Legacy output directories
+    without ``run.json`` are also refused unless ``force`` is explicit.
+    """
+    existing = load(root)
+    if existing is not None:
+        if existing.source.content_hash != source.content_hash and not force:
+            raise ProjectConflictError(
+                "output directory belongs to a different source video; "
+                "choose a new output directory or pass --force"
+            )
+        if existing.source.content_hash != source.content_hash and force:
+            backup = root / "run.previous.json"
+            atomic_write_json(backup, existing.model_dump(mode="json"))
+            existing = None
+        if existing is not None:
+            existing.source = source
+            existing.config_hash = stable_hash(config)
+            return existing
+
+    manifest = root / "manifest.json"
+    if manifest.exists() and not force:
+        raise ProjectConflictError(
+            "output directory contains mediagist results without run.json "
+            "(likely an older version). Choose a new output directory, or pass "
+            "--force to back up manifest.json and rebuild."
+        )
+    if manifest.exists() and force:
+        atomic_write_json(root / "manifest.previous.json", json.loads(manifest.read_text()))
+
+    state = RunState(source=source, config_hash=stable_hash(config))
+    save(root, state)
+    return state
+
+
+def _validate_output(root: Path, artifact: OutputArtifact) -> bool:
+    path = root / artifact.path
+    if not path.exists():
+        return False
+    if path.is_file():
+        return path.stat().st_size > 0
+    if path.is_dir():
+        return any(child.is_file() for child in path.rglob("*"))
+    return False
+
+
+def is_complete(root: Path, state: RunState, stage: str, fingerprint: str) -> bool:
+    record = state.stages.get(stage)
+    if record is None or record.status != "complete":
+        return False
+    if record.fingerprint != fingerprint:
+        return False
+    if not record.outputs:
+        return False
+    return all(_validate_output(root, artifact) for artifact in record.outputs)
+
+
+def artifacts_for(root: Path, paths: list[Path]) -> list[OutputArtifact]:
+    artifacts: list[OutputArtifact] = []
+    for path in paths:
+        if not path.exists():
+            continue
+        if path.is_file():
+            stat = path.stat()
+            artifacts.append(
+                OutputArtifact(
+                    path=str(path.relative_to(root)),
+                    size_bytes=stat.st_size,
+                    mtime_ns=stat.st_mtime_ns,
+                )
+            )
+        else:
+            for child in sorted(path.rglob("*")):
+                if child.is_file():
+                    stat = child.stat()
+                    artifacts.append(
+                        OutputArtifact(
+                            path=str(child.relative_to(root)),
+                            size_bytes=stat.st_size,
+                            mtime_ns=stat.st_mtime_ns,
+                        )
+                    )
+    return artifacts
+
+
+def begin(root: Path, state: RunState, stage: str, fingerprint: str) -> None:
+    state.stages[stage] = StageState(
+        status="running",
+        fingerprint=fingerprint,
+        started_at=utc_now(),
+    )
+    save(root, state)
+
+
+def complete(
+    root: Path,
+    state: RunState,
+    stage: str,
+    fingerprint: str,
+    outputs: list[Path],
+    warnings: list[str] | None = None,
+) -> None:
+    state.stages[stage] = StageState(
+        status="complete",
+        fingerprint=fingerprint,
+        started_at=state.stages.get(stage, StageState()).started_at,
+        finished_at=utc_now(),
+        outputs=artifacts_for(root, outputs),
+        warnings=warnings or [],
+    )
+    save(root, state)
+
+
+def fail(root: Path, state: RunState, stage: str, fingerprint: str, error: str) -> None:
+    state.stages[stage] = StageState(
+        status="failed",
+        fingerprint=fingerprint,
+        started_at=state.stages.get(stage, StageState()).started_at,
+        finished_at=utc_now(),
+        error=error,
+    )
+    save(root, state)
+
+
+def skip(root: Path, state: RunState, stage: str, reason: str) -> None:
+    state.stages[stage] = StageState(status="skipped", fingerprint="", error=reason)
+    save(root, state)

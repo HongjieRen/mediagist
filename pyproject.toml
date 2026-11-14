@@ -4,28 +4,28 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mediagist"
-version = "0.1.0"
-description = "Extract audio and slides from seminar/lecture videos for NotebookLM"
+version = "0.2.0"
+description = "Evidence-grounded learning material from long videos"
 requires-python = ">=3.10"
 dependencies = [
     "typer>=0.12",
     "pydantic>=2.0",
-    "pydantic-settings>=2.0",
     "rich>=13.0",
     "opencv-python-headless>=4.8",
     "numpy>=1.24",
-    "soundfile>=0.12",
-    "imagededup>=0.3",
-    "tomli>=2.0; python_version < '3.11'",
 ]
 
 [project.optional-dependencies]
-vad = ["silero-vad>=5.1", "onnxruntime>=1.16"]
+asr = ["mlx-whisper>=0.4", "socksio>=1.0"]
 ocr = ["paddleocr>=3.0"]
-clip = ["transformers>=4.30", "torch>=2.0"]
+dev = ["pytest>=8.0", "Pillow>=10.0"]
 
 [project.scripts]
 mediagist = "mediagist.cli:app"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

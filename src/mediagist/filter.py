@@ -1,113 +1,98 @@
-"""Slide image filtering: remove portrait photos and blank frames.
+"""Conservative blank-frame filtering.
 
-Uses OpenCV heuristics (edge density + Laplacian + connected components).
-No ML model required. Cross-platform. Parallelized for speed.
+Only nearly uniform frames are moved aside.  Removed images are kept in
+``slides/removed`` for review; nothing is permanently deleted.  A low-text title
+slide is more valuable than a falsely removed chart.
 """
 
 from __future__ import annotations
-import json
+
 import shutil
-from multiprocessing import Pool, cpu_count
 from pathlib import Path
 
 import cv2
 import numpy as np
 
+from . import checkpoint
 from .config import FilterConfig
 
 
-def _score_image(filepath: str) -> tuple[str, float, float, int]:
-    """
-    Compute (edge_density, laplacian_var, contour_count) for an image.
-    Returns (filepath, edge, lap, contours).
-    """
-    img = cv2.imread(filepath)
-    if img is None:
-        return filepath, 1.0, 1000.0, 999  # keep on error
-
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-
-    # Resize to 640px wide for speed
-    h, w = gray.shape
-    if w > 640:
-        gray = cv2.resize(gray, (640, int(h * 640 / w)))
-
-    # Edge density (Canny)
-    edges = cv2.Canny(gray, 50, 150)
-    edge_density = float(np.count_nonzero(edges) / edges.size)
-
-    # Laplacian variance (sharpness)
-    lap_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
-
-    # Connected components (structural content)
-    _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    contour_count = len(contours)
-
-    return filepath, edge_density, lap_var, contour_count
+def score(path: Path) -> dict:
+    image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+    if image is None:
+        return {"std": 0.0, "edge": 0.0, "laplacian": 0.0, "mean": 0.0, "readable": False}
+    height, width = image.shape
+    if width > 640:
+        image = cv2.resize(image, (640, int(height * 640 / width)))
+    edges = cv2.Canny(image, 50, 150)
+    return {
+        "std": round(float(np.std(image)), 3),
+        "edge": round(float(np.count_nonzero(edges) / edges.size), 5),
+        "laplacian": round(float(cv2.Laplacian(image, cv2.CV_64F).var()), 2),
+        "mean": round(float(np.mean(image)), 2),
+        "readable": True,
+    }
 
 
-def _decide(edge: float, lap: float, contours: int, cfg: FilterConfig) -> str:
-    """Return 'keep' or 'remove' based on heuristic thresholds."""
-    # Definite keep: high edge density OR many connected components
-    if edge > cfg.edge_keep or contours > cfg.contour_threshold:
-        return "keep"
-    # Definite remove: very low edge AND very low sharpness
-    if edge < cfg.edge_remove and lap < cfg.laplacian_remove:
-        return "remove"
-    # Ambiguous: keep (宁多勿少)
-    return "keep"
+def is_blank(metrics: dict, cfg: FilterConfig) -> bool:
+    return (
+        metrics["std"] < cfg.min_std
+        and metrics["edge"] < cfg.edge_remove
+        and metrics["laplacian"] < cfg.laplacian_remove
+    )
 
 
 def process(
-    input_dir: Path,
-    output_dir: Path,
-    config: FilterConfig,
-    console=None,
-) -> dict:
-    """
-    Filter slide images using parallel OpenCV heuristics.
-    Removed images go to removed/ subdirectory for review.
-    """
-    output_dir.mkdir(parents=True, exist_ok=True)
-    removed_dir = output_dir.parent / "removed"
+    project_root: Path,
+    slides: list[dict],
+    cfg: FilterConfig,
+) -> tuple[list[dict], list[str]]:
+    warnings: list[str] = []
+    removed_dir = project_root / "slides" / "removed"
+    if removed_dir.exists():
+        shutil.rmtree(removed_dir)
     removed_dir.mkdir(parents=True, exist_ok=True)
 
-    files = sorted(str(f) for f in input_dir.iterdir() if f.suffix == ".jpg")
-
-    if console:
-        console.print(f"Filtering {len(files)} images using {min(8, cpu_count())} workers...")
-
-    # Parallel scoring
-    with Pool(processes=min(8, cpu_count())) as pool:
-        results = pool.map(_score_image, files)
-
-    kept, removed = [], []
+    kept: list[dict] = []
+    removed: list[dict] = []
     report: dict[str, dict] = {}
 
-    for filepath, edge, lap, contours in results:
-        name = Path(filepath).name
-        decision = _decide(edge, lap, contours, config)
-        report[name] = {
-            "edge": round(edge, 4),
-            "lap": round(lap, 1),
-            "contours": contours,
-            "decision": decision,
-        }
-        if decision == "keep":
-            shutil.copy2(filepath, output_dir / name)
-            kept.append(filepath)
+    for slide in slides:
+        path = project_root / slide["thumbnail"]
+        metrics = score(path)
+        report[slide["slide_id"]] = metrics
+        if metrics["readable"] and is_blank(metrics, cfg):
+            destination = removed_dir / path.name
+            shutil.copy2(path, destination)
+            slide["status"] = "filtered"
+            removed.append(slide)
         else:
-            shutil.copy2(filepath, removed_dir / name)
-            removed.append(filepath)
+            slide["status"] = "ok"
+            kept.append(slide)
 
-    report_path = output_dir.parent / "filter_report.json"
-    with open(report_path, "w") as f:
-        json.dump(report, f, indent=2)
+    if slides and not kept:
+        warnings.append("all slides looked blank; keeping them instead of publishing none")
+        for slide in removed:
+            slide["status"] = "ok"
+        kept, removed = slides, []
+        shutil.rmtree(removed_dir, ignore_errors=True)
+        removed_dir.mkdir(parents=True, exist_ok=True)
 
-    return {
-        "input_count": len(files),
-        "kept": len(kept),
-        "removed": len(removed),
-        "report": str(report_path),
-    }
+    if len(removed) > max(3, len(slides) // 2):
+        warnings.append(
+            f"unusually many blank slides ({len(removed)}/{len(slides)}); review slides/removed"
+        )
+
+    checkpoint.atomic_write_json(
+        project_root / "slides" / "filter_report.json",
+        {
+            "schema_version": 2,
+            "input": len(slides),
+            "kept": len(kept),
+            "removed": len(removed),
+            "config": cfg.model_dump(),
+            "metrics": report,
+        },
+    )
+    checkpoint.atomic_write_json(project_root / "slides" / "filtered.json", kept)
+    return kept, warnings

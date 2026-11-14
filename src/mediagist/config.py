@@ -1,60 +1,124 @@
-"""Configuration management using Pydantic BaseSettings."""
+"""Configuration management using Pydantic."""
 
 from __future__ import annotations
+
 from pathlib import Path
-from pydantic import BaseModel
-from pydantic_settings import BaseSettings
+
+from pydantic import BaseModel, ConfigDict
 
 try:
     import tomllib
-except ImportError:
+except ImportError:  # pragma: no cover - Python < 3.11
     import tomli as tomllib  # type: ignore
 
 
-class AudioConfig(BaseModel):
+class Section(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+
+class AudioConfig(Section):
     bitrate: str = "64k"
     sample_rate: int = 16000
+    chunk_minutes: float = 10.0
+    silence_db: float = -40.0
+    min_silence_sec: float = 1.0
+    # Legacy keys kept so old config files still load.
     vad_threshold: float = 0.5
     silence_duration: float = 3.0
     max_file_mb: int = 200
 
 
-class SceneConfig(BaseModel):
+class SceneConfig(Section):
     threshold: float = 0.3
     scale: int = 360
+    min_gap_ms: int = 800
+    include_start: bool = True
+    periodic_sec: int = 3
+    # Legacy key.
     fps_limit: int = 1
 
 
-class DedupConfig(BaseModel):
+class DedupConfig(Section):
     phash_distance: int = 8
+    color_tolerance: float = 24.0
+    changed_pixel_ratio: float = 0.005
 
 
-class FilterConfig(BaseModel):
+class FilterConfig(Section):
+    min_std: float = 10.0
+    edge_remove: float = 0.002
+    laplacian_remove: float = 12.0
+    # Legacy keys.
     edge_keep: float = 0.06
-    edge_remove: float = 0.01
-    laplacian_remove: float = 50.0
     contour_threshold: int = 20
 
 
+class TranscribeConfig(Section):
+    provider: str = "auto"
+    model: str = "mlx-community/whisper-large-v3-turbo"
+    language: str = "auto"
+
+
+class OcrConfig(Section):
+    provider: str = "auto"
+    lang: str = "ch"
+    max_slides: int = 0  # 0 = all; talk profile caps expensive OCR
+
+
 class Config(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    profile: str = "slides"
     audio: AudioConfig = AudioConfig()
     scenes: SceneConfig = SceneConfig()
     dedup: DedupConfig = DedupConfig()
     filter: FilterConfig = FilterConfig()
+    transcribe: TranscribeConfig = TranscribeConfig()
+    ocr: OcrConfig = OcrConfig()
+
+    def apply_profile(self, name: str) -> "Config":
+        """Apply a preset for slide-heavy or talk/camera-heavy video.
+
+        An explicit preset intentionally overrides the corresponding config
+        sections.  Custom TOML values remain the default when no preset is given.
+        """
+        normalized = name.strip().lower()
+        if normalized == "slides":
+            self.profile = "slides"
+            self.scenes.periodic_sec = 3
+            self.scenes.threshold = 0.3
+            self.scenes.min_gap_ms = 800
+            self.dedup.changed_pixel_ratio = 0.005
+            self.dedup.color_tolerance = 24.0
+            self.ocr.max_slides = 0
+            return self
+        if normalized == "talk":
+            self.profile = "talk"
+            self.scenes.periodic_sec = 20
+            self.scenes.threshold = 0.45
+            self.scenes.min_gap_ms = 1500
+            self.dedup.changed_pixel_ratio = 0.02
+            self.dedup.color_tolerance = 30.0
+            self.ocr.max_slides = 120
+            return self
+        raise ValueError(f"unknown profile {name!r}; expected slides or talk")
 
     @classmethod
     def load(cls, config_path: Path | None = None) -> "Config":
-        """Load config from TOML file, falling back to defaults."""
-        paths_to_try = []
+        """Load config from TOML, falling back to defaults."""
+        paths: list[Path] = []
         if config_path:
-            paths_to_try.append(config_path)
-        paths_to_try.append(Path.home() / ".mediagist.toml")
-        paths_to_try.append(Path("config.toml"))
+            paths.append(config_path)
+        paths.append(Path.home() / ".mediagist.toml")
+        paths.append(Path("config.toml"))
 
-        for path in paths_to_try:
+        for path in paths:
             if path.exists():
-                with open(path, "rb") as f:
-                    data = tomllib.load(f)
+                with path.open("rb") as handle:
+                    data = tomllib.load(handle)
                 return cls.model_validate(data)
-
         return cls()
+
+    def section(self, name: str) -> dict:
+        value = getattr(self, name)
+        return value.model_dump()

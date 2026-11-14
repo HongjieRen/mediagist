@@ -1,0 +1,262 @@
+"""Versioned data contracts for evidence, transcripts, knowledge and run state.
+
+The contracts deliberately keep four things separate:
+
+* source facts (``SourceInfo``),
+* machine recognition output (``Transcript`` / OCR),
+* derived knowledge (``KnowledgePackage``),
+* processing state (``RunState``).
+
+A derived object must point back to evidence.  Keeping the layers apart makes it
+possible to correct a recognition mistake without silently rewriting history.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+SCHEMA_VERSION = 2
+
+Origin = Literal["source", "model", "user", "structure"]
+Severity = Literal["info", "warning", "error"]
+StageStatus = Literal["pending", "running", "complete", "failed", "skipped"]
+RelationType = Literal[
+    "part_of",
+    "solves",
+    "steps_to",
+    "supports",
+    "limits",
+    "contrasts",
+    "example_of",
+    "related",
+]
+UnitType = Literal[
+    "question",
+    "concept",
+    "claim",
+    "mechanism",
+    "method",
+    "example",
+    "evidence",
+    "condition",
+    "source_section",
+]
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+
+class Interval(Model):
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "Interval":
+        if self.end_ms <= self.start_ms:
+            raise ValueError(f"end_ms must be greater than start_ms: {self.start_ms}..{self.end_ms}")
+        return self
+
+
+class SourceInfo(Model):
+    path: str
+    size_bytes: int = Field(ge=0)
+    mtime_ns: int = Field(ge=0)
+    content_hash: str = Field(min_length=16)
+    duration_ms: int = Field(ge=0)
+    video_start_ms: int | None = None
+    audio_start_ms: int | None = None
+    has_video: bool = True
+    has_audio: bool = True
+
+
+class QualityIssue(Model):
+    code: str
+    message: str
+    severity: Severity = "warning"
+    ref: str | None = None
+
+
+class AudioInfo(Model):
+    file: str
+    duration_ms: int = Field(ge=0)
+    sample_rate: int = Field(gt=0)
+    bitrate: str
+    speech_intervals: list[Interval] = Field(default_factory=list)
+    silence_intervals: list[Interval] = Field(default_factory=list)
+    speech_ratio: float = Field(default=0.0, ge=0.0, le=1.0)
+    method: str = "ffmpeg-silencedetect"
+
+
+class SlideOccurrence(Model):
+    ts_ms: int = Field(ge=0)
+    thumbnail: str
+
+
+class SlideInfo(Model):
+    slide_id: str
+    file: str
+    ts_ms: int = Field(ge=0)
+    occurrences: list[SlideOccurrence] = Field(default_factory=list)
+    ocr_file: str | None = None
+    status: Literal["ok", "missing", "filtered"] = "ok"
+
+
+class EvidenceManifest(Model):
+    schema_version: int = SCHEMA_VERSION
+    generated_at: str = Field(default_factory=utc_now)
+    source: SourceInfo
+    audio: AudioInfo | None = None
+    slides: list[SlideInfo] = Field(default_factory=list)
+    stats: dict[str, int] = Field(default_factory=dict)
+    quality: list[QualityIssue] = Field(default_factory=list)
+    config: dict = Field(default_factory=dict)
+
+    @property
+    def duration_ms(self) -> int:
+        return self.source.duration_ms
+
+    def errors(self) -> list[QualityIssue]:
+        return [issue for issue in self.quality if issue.severity == "error"]
+
+
+class OutputArtifact(Model):
+    path: str
+    size_bytes: int = Field(ge=0)
+    mtime_ns: int = Field(ge=0)
+
+
+class StageState(Model):
+    status: StageStatus = "pending"
+    fingerprint: str = ""
+    started_at: str | None = None
+    finished_at: str | None = None
+    outputs: list[OutputArtifact] = Field(default_factory=list)
+    error: str | None = None
+    warnings: list[str] = Field(default_factory=list)
+
+
+class RunState(Model):
+    schema_version: int = SCHEMA_VERSION
+    source: SourceInfo
+    config_hash: str
+    stages: dict[str, StageState] = Field(default_factory=dict)
+    updated_at: str = Field(default_factory=utc_now)
+
+
+class Word(Model):
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(ge=0)
+    text: str
+
+
+class TranscriptSegment(Model):
+    id: str
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(ge=0)
+    text: str
+    words: list[Word] = Field(default_factory=list)
+    original_text: str | None = None
+    revision_note: str | None = None
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "TranscriptSegment":
+        if self.end_ms < self.start_ms:
+            raise ValueError(f"segment ends before it starts: {self.id}")
+        return self
+
+
+class Transcript(Model):
+    schema_version: int = SCHEMA_VERSION
+    generated_at: str = Field(default_factory=utc_now)
+    source_hash: str
+    provider: str
+    model: str
+    language: str | None = None
+    request_config: dict = Field(default_factory=dict)
+    segments: list[TranscriptSegment] = Field(default_factory=list)
+    quality: list[QualityIssue] = Field(default_factory=list)
+
+    @property
+    def text(self) -> str:
+        return "".join(segment.text for segment in self.segments)
+
+
+class EvidenceRef(Model):
+    kind: Literal["transcript", "slide", "source_span", "user_note"]
+    ref_id: str
+    start_ms: int | None = Field(default=None, ge=0)
+    end_ms: int | None = Field(default=None, ge=0)
+    note: str | None = None
+
+    @model_validator(mode="after")
+    def _range(self) -> "EvidenceRef":
+        if self.start_ms is not None and self.end_ms is not None and self.end_ms < self.start_ms:
+            raise ValueError(f"evidence range ends before it starts: {self.ref_id}")
+        return self
+
+
+class KnowledgeUnit(Model):
+    id: str
+    chapter_id: str
+    type: UnitType
+    title: str
+    summary: str
+    detail: str | None = None
+    conditions: list[str] = Field(default_factory=list)
+    evidence: list[EvidenceRef] = Field(default_factory=list)
+    origin: Origin = "source"
+    status: Literal["supported", "uncertain", "unsupported"] = "supported"
+    user_edited: bool = False
+
+
+class Relation(Model):
+    id: str
+    source_id: str
+    target_id: str
+    type: RelationType
+    evidence: list[EvidenceRef] = Field(default_factory=list)
+    origin: Origin = "structure"
+    note: str | None = None
+
+
+class Chapter(Model):
+    id: str
+    title: str
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(ge=0)
+    unit_ids: list[str] = Field(default_factory=list)
+    title_origin: Literal["source", "slide_ocr", "model", "user", "time_range"] = "time_range"
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "Chapter":
+        if self.end_ms < self.start_ms:
+            raise ValueError(f"chapter ends before it starts: {self.id}")
+        return self
+
+
+class KnowledgePackage(Model):
+    schema_version: int = SCHEMA_VERSION
+    generated_at: str = Field(default_factory=utc_now)
+    source_hash: str
+    mode: Literal["skeleton", "enriched"] = "skeleton"
+    chapters: list[Chapter] = Field(default_factory=list)
+    units: list[KnowledgeUnit] = Field(default_factory=list)
+    relations: list[Relation] = Field(default_factory=list)
+    quality: list[QualityIssue] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _unique_ids(self) -> "KnowledgePackage":
+        ids = [chapter.id for chapter in self.chapters]
+        ids += [unit.id for unit in self.units]
+        ids += [relation.id for relation in self.relations]
+        if len(ids) != len(set(ids)):
+            raise ValueError("duplicate ids in knowledge package")
+        return self

@@ -1,200 +1,317 @@
-"""Audio extraction and VAD processing.
+"""Timeline-preserving audio extraction and speech interval detection.
 
-Uses silero-vad with ONNX backend (no PyTorch required).
-Cross-platform: macOS ARM, Windows x64, Linux.
+The full audio track is kept.  Silence is *measured*, never removed in place, so
+every transcript timestamp can be mapped back to the original video.  Compressed
+chunks for speech recognition are derived artifacts with explicit offsets.
 """
 
 from __future__ import annotations
-import os
+
+import json
+import re
 import subprocess
-import tempfile
 from pathlib import Path
-from typing import Iterator
 
-import numpy as np
-import soundfile as sf
-from rich.progress import Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
-
+from . import checkpoint
 from .config import AudioConfig
+from .fingerprint import sha256_content
+from .models import AudioInfo, Interval, SourceInfo
+from .timeutil import seconds_to_ms
+
+_SILENCE_START = re.compile(r"silence_start:\s*(-?\d+(?:\.\d+)?)")
+_SILENCE_END = re.compile(r"silence_end:\s*(-?\d+(?:\.\d+)?)")
 
 
-def _ffmpeg_extract_wav(video_path: Path, wav_path: Path, sample_rate: int) -> None:
-    """Extract audio from video to 16kHz mono WAV."""
-    subprocess.run([
-        "ffmpeg", "-y", "-i", str(video_path),
-        "-vn", "-ac", "1", "-ar", str(sample_rate),
-        "-f", "wav", str(wav_path),
-    ], check=True, capture_output=True)
+class AudioError(RuntimeError):
+    pass
 
 
-def _load_vad_model():
-    """Load silero-vad using ONNX backend (no torch.hub, cross-platform)."""
+def _ffmpeg(args: list[str], *, capture: bool = True) -> subprocess.CompletedProcess:
+    result = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-nostdin", "-y", *args],
+        capture_output=capture,
+        text=True,
+    )
+    if result.returncode != 0:
+        message = (result.stderr or "").strip().splitlines()[-5:]
+        raise AudioError("ffmpeg failed: " + " | ".join(message))
+    return result
+
+
+def probe_duration_ms(path: Path) -> int:
+    result = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+    )
     try:
-        # silero-vad v5+ supports direct ONNX loading
-        from silero_vad import load_silero_vad
-        return load_silero_vad(onnx=True)
-    except (ImportError, TypeError):
-        # Fallback: torch.hub with trust_repo
-        import torch
-        model, utils = torch.hub.load(
-            repo_or_dir="snakers4/silero-vad",
-            model="silero_vad",
-            force_reload=False,
-            trust_repo=True,
-        )
-        return model
+        return seconds_to_ms(float(result.stdout.strip())) or 0
+    except ValueError as exc:
+        raise AudioError(f"cannot read duration of {path}") from exc
 
 
-def _get_speech_segments(
-    wav_path: Path,
-    model,
-    config: AudioConfig,
-) -> list[dict]:
-    """Run VAD and return speech timestamp segments."""
-    try:
-        from silero_vad import get_speech_timestamps, read_audio
-        wav = read_audio(str(wav_path), sampling_rate=config.sample_rate)
-    except (ImportError, RuntimeError):
-        # Fallback: soundfile + torch tensor
-        import torch
-        audio_data, _ = sf.read(str(wav_path), dtype="float32")
-        wav = torch.from_numpy(audio_data)
-        from silero_vad import get_speech_timestamps
+def _merge_intervals(intervals: list[Interval], gap_ms: int = 0) -> list[Interval]:
+    if not intervals:
+        return []
+    ordered = sorted(intervals, key=lambda item: (item.start_ms, item.end_ms))
+    merged = [ordered[0]]
+    for current in ordered[1:]:
+        previous = merged[-1]
+        if current.start_ms <= previous.end_ms + gap_ms:
+            merged[-1] = Interval(
+                start_ms=previous.start_ms,
+                end_ms=max(previous.end_ms, current.end_ms),
+            )
+        else:
+            merged.append(current)
+    return merged
 
-    return get_speech_timestamps(
-        wav, model,
-        sampling_rate=config.sample_rate,
-        threshold=config.vad_threshold,
-        min_speech_duration_ms=500,
-        min_silence_duration_ms=1000,
-        speech_pad_ms=200,
+
+def _silence_intervals(audio_path: Path, cfg: AudioConfig) -> list[Interval]:
+    result = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-nostdin",
+            "-i",
+            str(audio_path),
+            "-af",
+            f"silencedetect=noise={cfg.silence_db}dB:d={cfg.min_silence_sec}",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise AudioError((result.stderr or "silencedetect failed").strip().splitlines()[-1])
+
+    duration = probe_duration_ms(audio_path)
+    intervals: list[Interval] = []
+    current_start: int | None = None
+    for line in result.stderr.splitlines():
+        start_match = _SILENCE_START.search(line)
+        if start_match:
+            current_start = max(0, seconds_to_ms(float(start_match.group(1))) or 0)
+            continue
+        end_match = _SILENCE_END.search(line)
+        if end_match and current_start is not None:
+            end = min(duration, seconds_to_ms(float(end_match.group(1))) or duration)
+            if end > current_start:
+                intervals.append(Interval(start_ms=current_start, end_ms=end))
+            current_start = None
+    if current_start is not None and duration > current_start:
+        intervals.append(Interval(start_ms=current_start, end_ms=duration))
+    return _merge_intervals(intervals, gap_ms=200)
+
+
+def _complement(duration_ms: int, silence: list[Interval]) -> list[Interval]:
+    speech: list[Interval] = []
+    cursor = 0
+    for interval in silence:
+        if interval.start_ms > cursor:
+            speech.append(Interval(start_ms=cursor, end_ms=interval.start_ms))
+        cursor = max(cursor, interval.end_ms)
+    if cursor < duration_ms:
+        speech.append(Interval(start_ms=cursor, end_ms=duration_ms))
+    return _merge_intervals(speech, gap_ms=300)
+
+
+def extract(
+    video_path: Path,
+    project_root: Path,
+    cfg: AudioConfig,
+    source: SourceInfo,
+) -> AudioInfo:
+    """Extract a continuous mono audio track and measure speech intervals."""
+    if not source.has_audio:
+        raise AudioError("source has no audio stream")
+
+    audio_dir = project_root / "audio"
+    audio_dir.mkdir(parents=True, exist_ok=True)
+    audio_path = audio_dir / "full.mp3"
+
+    _ffmpeg(
+        [
+            "-i",
+            str(video_path),
+            "-map",
+            "0:a:0",
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            str(cfg.sample_rate),
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            cfg.bitrate,
+            str(audio_path),
+        ]
     )
 
+    duration_ms = probe_duration_ms(audio_path)
+    silence = _silence_intervals(audio_path, cfg)
+    speech = _complement(duration_ms, silence)
+    speech_ms = sum(item.end_ms - item.start_ms for item in speech)
+    ratio = round(speech_ms / duration_ms, 4) if duration_ms else 0.0
 
-def _concat_segments(
-    source_mp3: Path,
-    segments: list[dict],
-    output_path: Path,
-    sample_rate: int,
-    bitrate: str,
-    tmp_dir: str,
-) -> None:
-    """Extract speech segments from source and concatenate."""
-    seg_files = []
-    for i, ts in enumerate(segments):
-        start = ts["start"] / sample_rate
-        end = ts["end"] / sample_rate
-        seg_file = os.path.join(tmp_dir, f"seg_{i:05d}.mp3")
-        subprocess.run([
-            "ffmpeg", "-y", "-i", str(source_mp3),
-            "-ss", str(start), "-to", str(end),
-            "-c", "copy", seg_file,
-        ], capture_output=True)
-        seg_files.append(seg_file)
-
-    concat_list = os.path.join(tmp_dir, "concat.txt")
-    with open(concat_list, "w") as f:
-        for sf_path in seg_files:
-            f.write(f"file '{sf_path}'\n")
-
-    subprocess.run([
-        "ffmpeg", "-y", "-f", "concat", "-safe", "0",
-        "-i", concat_list, "-c", "copy", str(output_path),
-    ], check=True, capture_output=True)
-
-
-def _split_if_needed(audio_path: Path, max_mb: int, bitrate: str) -> list[Path]:
-    """Split audio file if it exceeds max_mb. Returns list of output paths."""
-    size_mb = audio_path.stat().st_size / 1024 / 1024
-    if size_mb <= max_mb:
-        return [audio_path]
-
-    # Probe duration
-    result = subprocess.run([
-        "ffprobe", "-v", "error", "-show_entries", "format=duration",
-        "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path),
-    ], capture_output=True, text=True, check=True)
-    duration = float(result.stdout.strip())
-
-    # Calculate segment duration to stay under max_mb
-    n_parts = int(size_mb / max_mb) + 1
-    seg_duration = duration / n_parts
-
-    stem = audio_path.stem
-    parent = audio_path.parent
-    subprocess.run([
-        "ffmpeg", "-y", "-i", str(audio_path),
-        "-f", "segment", "-segment_time", str(int(seg_duration)),
-        "-c", "copy", str(parent / f"{stem}_part%03d.mp3"),
-    ], check=True, capture_output=True)
-
-    # Remove original, return parts
-    audio_path.unlink()
-    return sorted(parent.glob(f"{stem}_part*.mp3"))
-
-
-def process(
-    video_path: Path,
-    output_dir: Path,
-    config: AudioConfig,
-    console=None,
-) -> dict:
-    """
-    Full audio pipeline: extract → remove silence → VAD speech-only → split if needed.
-    Returns dict with output paths and stats.
-    """
-    output_dir.mkdir(parents=True, exist_ok=True)
-    stem = video_path.stem
-
-    with Progress(
-        SpinnerColumn(),
-        TextColumn("[progress.description]{task.description}"),
-        TimeElapsedColumn(),
-        console=console,
-        transient=True,
-    ) as progress:
-
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            # Step 1: Extract + silence remove in one ffmpeg pass
-            task = progress.add_task("Extracting audio + removing silence...", total=None)
-            raw_mp3 = Path(tmp_dir) / "raw.mp3"
-            subprocess.run([
-                "ffmpeg", "-y", "-i", str(video_path),
-                "-vn", "-ac", "1", "-ar", str(config.sample_rate),
-                "-ab", config.bitrate,
-                "-af", f"silenceremove=stop_periods=-1:stop_duration={config.silence_duration}:stop_threshold=-40dB",
-                str(raw_mp3),
-            ], check=True, capture_output=True)
-            progress.update(task, completed=True)
-
-            # Step 2: Convert to WAV for VAD
-            task = progress.add_task("Running VAD (speech/music detection)...", total=None)
-            wav_path = Path(tmp_dir) / "input.wav"
-            _ffmpeg_extract_wav(raw_mp3, wav_path, config.sample_rate)
-
-            # Step 3: Load VAD + detect speech
-            model = _load_vad_model()
-            segments = _get_speech_segments(wav_path, model, config)
-
-            total_audio = wav_path.stat().st_size / (config.sample_rate * 2)  # approx
-            total_speech_sec = sum(t["end"] - t["start"] for t in segments) / config.sample_rate
-            progress.update(task, completed=True)
-
-            # Step 4: Concatenate speech segments
-            task = progress.add_task("Concatenating speech segments...", total=None)
-            speech_mp3 = output_dir / f"{stem}_speech.mp3"
-            _concat_segments(raw_mp3, segments, speech_mp3, config.sample_rate, config.bitrate, tmp_dir)
-            progress.update(task, completed=True)
-
-        # Step 5: Split if over size limit
-        output_files = _split_if_needed(speech_mp3, config.max_file_mb, config.bitrate)
-
-    size_mb = sum(f.stat().st_size for f in output_files) / 1024 / 1024
-
-    return {
-        "files": [str(f) for f in output_files],
-        "size_mb": round(size_mb, 1),
-        "speech_min": round(total_speech_sec / 60, 1),
-        "segments": len(segments),
-        "bitrate": config.bitrate,
+    summary = {
+        "method": "ffmpeg-silencedetect",
+        "noise_db": cfg.silence_db,
+        "min_silence_sec": cfg.min_silence_sec,
+        "duration_ms": duration_ms,
+        "speech_ratio": ratio,
+        "speech_intervals": [item.model_dump() for item in speech],
+        "silence_intervals": [item.model_dump() for item in silence],
     }
+    checkpoint.atomic_write_json(audio_dir / "speech_intervals.json", summary)
+
+    info = AudioInfo(
+        file=str(audio_path.relative_to(project_root)),
+        duration_ms=duration_ms,
+        sample_rate=cfg.sample_rate,
+        bitrate=cfg.bitrate,
+        speech_intervals=speech,
+        silence_intervals=silence,
+        speech_ratio=ratio,
+    )
+    checkpoint.atomic_write_json(audio_dir / "info.json", info.model_dump(mode="json"))
+    return info
+
+
+def _choose_boundary(
+    start_ms: int,
+    target_ms: int,
+    duration_ms: int,
+    silence: list[Interval],
+    *,
+    minimum_gap_ms: int = 60_000,
+    search_window_ms: int = 90_000,
+) -> int:
+    """Pick a boundary inside silence near the target, else hard-cut."""
+    if target_ms >= duration_ms - 1_000:
+        return duration_ms
+    best: int | None = None
+    best_distance = search_window_ms + 1
+    for interval in silence:
+        midpoint = (interval.start_ms + interval.end_ms) // 2
+        if midpoint <= start_ms + minimum_gap_ms:
+            continue
+        distance = abs(midpoint - target_ms)
+        if distance <= search_window_ms and distance < best_distance:
+            best = midpoint
+            best_distance = distance
+    return best if best is not None else min(target_ms, duration_ms)
+
+
+def make_chunks(
+    project_root: Path,
+    audio: AudioInfo,
+    cfg: AudioConfig,
+    *,
+    force: bool = False,
+) -> list[dict]:
+    """Create speech-recognition chunks with explicit source offsets.
+
+    Chunk boundaries prefer the middle of a measured silence.  The returned
+    timestamps are offsets into the full audio timeline.
+    """
+    audio_path = project_root / audio.file
+    if not audio_path.is_file():
+        raise AudioError(f"audio file missing: {audio_path}")
+
+    chunk_dir = project_root / "audio" / "chunks"
+    index_path = project_root / "audio" / "chunks.json"
+    audio_hash = sha256_content(audio_path)
+    chunk_ms = max(1_000, int(cfg.chunk_minutes * 60_000))
+
+    if not force and index_path.is_file():
+        try:
+            existing = json.loads(index_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            existing = {}
+        same_config = (
+            existing.get("audio_hash") == audio_hash
+            and existing.get("chunk_ms") == chunk_ms
+            and existing.get("bitrate") == cfg.bitrate
+        )
+        files = [project_root / chunk["file"] for chunk in existing.get("chunks", [])]
+        if same_config and files and all(path.is_file() for path in files):
+            return existing["chunks"]
+
+    if chunk_dir.exists():
+        for old in chunk_dir.glob("chunk_*.mp3"):
+            old.unlink()
+    chunk_dir.mkdir(parents=True, exist_ok=True)
+
+    boundaries: list[tuple[int, int]] = []
+    start = 0
+    while start < audio.duration_ms:
+        target = start + chunk_ms
+        end = _choose_boundary(
+            start,
+            target,
+            audio.duration_ms,
+            audio.silence_intervals,
+            minimum_gap_ms=max(1_000, min(60_000, chunk_ms // 2)),
+        )
+        if end <= start:
+            end = min(start + chunk_ms, audio.duration_ms)
+        boundaries.append((start, end))
+        start = end
+
+    chunks: list[dict] = []
+    for index, (start_ms, end_ms) in enumerate(boundaries):
+        name = f"chunk_{index:04d}.mp3"
+        destination = chunk_dir / name
+        duration_sec = (end_ms - start_ms) / 1000
+        _ffmpeg(
+            [
+                "-ss",
+                f"{start_ms / 1000:.3f}",
+                "-i",
+                str(audio_path),
+                "-t",
+                f"{duration_sec:.3f}",
+                "-ac",
+                "1",
+                "-ar",
+                str(cfg.sample_rate),
+                "-c:a",
+                "libmp3lame",
+                "-b:a",
+                cfg.bitrate,
+                str(destination),
+            ]
+        )
+        chunks.append(
+            {
+                "index": index,
+                "file": str(destination.relative_to(project_root)),
+                "start_ms": start_ms,
+                "end_ms": end_ms,
+            }
+        )
+
+    checkpoint.atomic_write_json(
+        index_path,
+        {
+            "schema_version": 2,
+            "audio_hash": audio_hash,
+            "chunk_ms": chunk_ms,
+            "bitrate": cfg.bitrate,
+            "chunks": chunks,
+        },
+    )
+    return chunks
