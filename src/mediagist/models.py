@@ -73,6 +73,7 @@ class SourceInfo(Model):
     duration_ms: int = Field(ge=0)
     video_start_ms: int | None = None
     audio_start_ms: int | None = None
+    format_start_ms: int = 0
     has_video: bool = True
     has_audio: bool = True
 
@@ -131,6 +132,7 @@ class OutputArtifact(Model):
     path: str
     size_bytes: int = Field(ge=0)
     mtime_ns: int = Field(ge=0)
+    content_hash: str | None = None
 
 
 class StageState(Model):
@@ -203,8 +205,72 @@ class EvidenceRef(Model):
         return self
 
 
+class Overview(Model):
+    """Whole-material orientation.  Every claim group must cite evidence."""
+
+    thesis: str
+    key_questions: list[str] = Field(default_factory=list)
+    takeaways: list[str] = Field(default_factory=list)
+    limits: list[str] = Field(default_factory=list)
+    evidence: list[EvidenceRef] = Field(default_factory=list)
+
+
+class ComparisonRow(Model):
+    label: str
+    values: list[str]
+
+
+class VisualEdge(Model):
+    source: str
+    target: str
+    label: str | None = None
+
+
+class Visual(Model):
+    """A small, validated diagram.  Text is rendered, never executed."""
+
+    id: str
+    chapter_id: str
+    kind: Literal["steps", "comparison", "relations"]
+    title: str
+    steps: list[str] = Field(default_factory=list)
+    columns: list[str] = Field(default_factory=list)
+    rows: list[ComparisonRow] = Field(default_factory=list)
+    nodes: list[str] = Field(default_factory=list)
+    edges: list[VisualEdge] = Field(default_factory=list)
+    evidence: list[EvidenceRef] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _shape(self) -> "Visual":
+        if not self.evidence:
+            raise ValueError(f"visual {self.id} has no evidence")
+        if self.kind == "steps":
+            if len(self.steps) < 2 or len(self.steps) > 8:
+                raise ValueError(f"visual {self.id} needs 2-8 steps")
+        elif self.kind == "comparison":
+            if not 2 <= len(self.columns) <= 4:
+                raise ValueError(f"visual {self.id} needs 2-4 columns")
+            if not 1 <= len(self.rows) <= 12:
+                raise ValueError(f"visual {self.id} needs 1-12 rows")
+            if any(len(row.values) != len(self.columns) for row in self.rows):
+                raise ValueError(f"visual {self.id} row width mismatch")
+        else:
+            if not 2 <= len(self.nodes) <= 12:
+                raise ValueError(f"visual {self.id} needs 2-12 nodes")
+            names = set(self.nodes)
+            if len(self.edges) > 24:
+                raise ValueError(f"visual {self.id} has too many edges")
+            if any(
+                edge.source not in names or edge.target not in names
+                for edge in self.edges
+            ):
+                raise ValueError(f"visual {self.id} edge points outside nodes")
+        return self
+
+
 class KnowledgeUnit(Model):
     id: str
+    key: str = ""
     chapter_id: str
     type: UnitType
     title: str
@@ -229,7 +295,9 @@ class Relation(Model):
 
 class Chapter(Model):
     id: str
+    key: str = ""
     title: str
+    summary: str | None = None
     start_ms: int = Field(ge=0)
     end_ms: int = Field(ge=0)
     unit_ids: list[str] = Field(default_factory=list)
@@ -243,13 +311,17 @@ class Chapter(Model):
 
 
 class KnowledgePackage(Model):
-    schema_version: int = SCHEMA_VERSION
+    schema_version: int = 3
     generated_at: str = Field(default_factory=utc_now)
     source_hash: str
     mode: Literal["skeleton", "enriched"] = "skeleton"
+    overview: Overview | None = None
     chapters: list[Chapter] = Field(default_factory=list)
     units: list[KnowledgeUnit] = Field(default_factory=list)
     relations: list[Relation] = Field(default_factory=list)
+    visuals: list[Visual] = Field(default_factory=list)
+    coverage: dict[str, int] = Field(default_factory=dict)
+    generator: dict[str, str] = Field(default_factory=dict)
     quality: list[QualityIssue] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -257,6 +329,7 @@ class KnowledgePackage(Model):
         ids = [chapter.id for chapter in self.chapters]
         ids += [unit.id for unit in self.units]
         ids += [relation.id for relation in self.relations]
+        ids += [visual.id for visual in self.visuals]
         if len(ids) != len(set(ids)):
             raise ValueError("duplicate ids in knowledge package")
         return self

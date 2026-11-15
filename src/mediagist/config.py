@@ -65,6 +65,30 @@ class OcrConfig(Section):
     max_slides: int = 0  # 0 = all; talk profile caps expensive OCR
 
 
+class EnrichConfig(Section):
+    """One pipeline, two interchangeable backends.
+
+    ``local`` and ``cloud`` speak the same OpenAI-compatible protocol.  The
+    backend name only picks a default address and a stricter credential rule;
+    the knowledge pipeline never branches on it.
+    """
+
+    backend: str = "none"  # none | local | cloud
+    base_url: str = ""
+    model: str = ""
+    api_key_env: str = "MEDIAGIST_API_KEY"
+    timeout_sec: float = 120.0
+    max_retries: int = 2
+    temperature: float = 0.2
+    context_chars: int = 128000
+    block_chars: int = 12000
+    block_seconds: int = 600
+    max_blocks_per_call: int = 4
+    max_blocks: int = 0
+    max_calls: int = 40
+    language: str = "zh"
+
+
 class Config(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -75,6 +99,7 @@ class Config(BaseModel):
     filter: FilterConfig = FilterConfig()
     transcribe: TranscribeConfig = TranscribeConfig()
     ocr: OcrConfig = OcrConfig()
+    enrich: EnrichConfig = EnrichConfig()
 
     def apply_profile(self, name: str) -> "Config":
         """Apply a preset for slide-heavy or talk/camera-heavy video.
@@ -116,7 +141,13 @@ class Config(BaseModel):
             if path.exists():
                 with path.open("rb") as handle:
                     data = tomllib.load(handle)
-                return cls.model_validate(data)
+                defaults = cls().apply_profile(data.get("profile", "slides")).model_dump()
+                for key, value in data.items():
+                    if isinstance(value, dict) and isinstance(defaults.get(key), dict):
+                        defaults[key].update(value)
+                    else:
+                        defaults[key] = value
+                return cls.model_validate(defaults)
         return cls()
 
     def section(self, name: str) -> dict:

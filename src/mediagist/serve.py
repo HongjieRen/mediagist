@@ -1,0 +1,556 @@
+"""Local-only study workspace.
+
+Binds to loopback, serves one small page and a JSON API.  Mutating requests need
+a per-run token so another local web page cannot quietly rewrite a project.
+"""
+
+from __future__ import annotations
+
+import json
+import mimetypes
+import os
+import re
+import secrets
+import threading
+import time
+import traceback
+import urllib.parse
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from queue import Queue
+from typing import Any
+
+from . import __version__, export, knowledge, manifest, ocr as ocr_mod, project
+from . import revisions, transcribe as transcribe_mod, verify as verify_mod
+from .config import Config
+from .enrich import resolve_provider
+from .timeutil import ms_to_hms
+
+TOKEN_HEADER = "X-Mediagist-Token"
+MAX_BODY = 1_000_000
+
+
+class JobManager:
+    def __init__(self, root: Path, cfg: Config) -> None:
+        self.root = root
+        self.cfg = cfg
+        self.path = root / ".mediagist" / "jobs.json"
+        self.lock = threading.Lock()
+        self.queue: Queue[dict] = Queue()
+        self.jobs: dict[str, dict] = self._load()
+        self._active: dict | None = None
+        for job in self.jobs.values():
+            if job.get("status") in {"queued", "running"}:
+                job["status"] = "failed"
+                job["error"] = "server stopped before the job finished"
+                job["stage"] = "interrupted"
+        self._save()
+        self.thread = threading.Thread(target=self._worker, daemon=True)
+        self.thread.start()
+
+    def _load(self) -> dict[str, dict]:
+        if not self.path.is_file():
+            return {}
+        try:
+            payload = json.loads(self.path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return {}
+        return payload if isinstance(payload, dict) else {}
+
+    def _save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_suffix(".tmp")
+        temporary.write_text(
+            json.dumps(self.jobs, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        os.replace(temporary, self.path)
+
+    def list(self) -> list[dict]:
+        with self.lock:
+            return sorted(
+                self.jobs.values(), key=lambda item: item.get("created_at", ""), reverse=True
+            )
+
+    def submit(self, spec: dict) -> dict:
+        job_id = f"job_{int(time.time() * 1000)}_{secrets.token_hex(3)}"
+        job = {
+            "id": job_id,
+            "status": "queued",
+            "stage": "queued",
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "started_at": None,
+            "finished_at": None,
+            "error": None,
+            **spec,
+        }
+        with self.lock:
+            self.jobs[job_id] = job
+            self._save()
+        self.queue.put(job)
+        return job
+
+    def cancel(self, job_id: str) -> bool:
+        with self.lock:
+            job = self.jobs.get(job_id)
+            if job is None or job["status"] not in {"queued", "running"}:
+                return False
+            job["cancel_requested"] = True
+            self._save()
+            return True
+
+    def _update(self, job: dict, **changes: Any) -> None:
+        with self.lock:
+            job.update(changes)
+            self._save()
+
+    def _worker(self) -> None:
+        while True:
+            job = self.queue.get()
+            if job.get("cancel_requested"):
+                self._update(job, status="cancelled", stage="cancelled")
+                continue
+            self._update(
+                job,
+                status="running",
+                stage="starting",
+                started_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
+            )
+            self._active = job
+            try:
+                self._run(job)
+                if job.get("cancel_requested"):
+                    self._update(job, status="cancelled", stage="cancelled")
+                else:
+                    self._update(
+                        job,
+                        status="done",
+                        stage="done",
+                        finished_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
+                    )
+            except Exception as exc:  # the job boundary must report, not crash
+                self._update(
+                    job,
+                    status="failed",
+                    error=str(exc),
+                    stage=job.get("stage", "failed"),
+                    finished_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
+                    traceback=traceback.format_exc()[-2000:],
+                )
+            finally:
+                self._active = None
+
+    def _run(self, job: dict) -> None:
+        project_dir = Path(job["project"]).resolve()
+        provider = None
+        if job.get("enrich"):
+            provider = resolve_provider(self.cfg)
+        if job["kind"] == "import":
+            video = Path(job["video"]).expanduser()
+            if not video.is_file():
+                raise FileNotFoundError(f"video not found: {video}")
+            cfg = self.cfg.model_copy(deep=True)
+            if job.get("profile"):
+                cfg.apply_profile(str(job["profile"]))
+            self._update(job, stage="extracting evidence")
+            project.process(
+                video,
+                project_dir,
+                cfg,
+                force=bool(job.get("force")),
+                progress=lambda message: self._update(job, stage=message),
+            )
+            if job.get("cancel_requested"):
+                return
+            if job.get("transcribe"):
+                self._update(job, stage="transcribing audio")
+                transcribe_mod.transcribe_project(project_dir, cfg)
+            if job.get("cancel_requested"):
+                return
+            if job.get("ocr"):
+                self._update(job, stage="reading slides")
+                ocr_mod.ocr_project(project_dir, cfg)
+            self._finish(project_dir, cfg, provider)
+        else:
+            cfg = self.cfg
+            self._finish(project_dir, cfg, provider)
+        self._update(job, stage="verifying")
+        report = verify_mod.verify(project_dir)
+        if not report.ok:
+            raise RuntimeError("verification failed: " + "; ".join(report.errors[:5]))
+        self._update(job, stage="done", warnings=report.warnings)
+
+    def _finish(self, project_dir: Path, cfg: Config, provider) -> None:
+        self._update_current(stage="organizing knowledge")
+        knowledge.build(project_dir, provider=provider, cfg=cfg)
+        self._update_current(stage="writing exports")
+        export.export_all(project_dir)
+
+    def _update_current(self, **changes: Any) -> None:
+        # Called from the worker thread; the active job is tracked by _worker.
+        current = getattr(self, "_active", None)
+        if current is not None:
+            self._update(current, **changes)
+
+
+def _safe_project(root: Path, name: str) -> Path:
+    candidate = (root / name).resolve()
+    if not candidate.is_dir() or root.resolve() not in candidate.parents:
+        raise ValueError(f"unknown project: {name}")
+    if not (candidate / "run.json").is_file():
+        raise ValueError(f"not a mediagist project: {name}")
+    return candidate
+
+
+def _safe_child(base: Path, relative: str) -> Path:
+    candidate = (base / relative).resolve()
+    if candidate != base and base not in candidate.parents:
+        raise ValueError("path escapes the project")
+    return candidate
+
+
+class Server(ThreadingHTTPServer):
+    def __init__(self, address, handler, root: Path, cfg: Config) -> None:
+        super().__init__(address, handler)
+        self.root = root
+        self.token = secrets.token_urlsafe(18)
+        self.jobs = JobManager(root, cfg)
+        self.webapp = (Path(__file__).parent / "webapp.html").read_bytes()
+
+
+class Handler(BaseHTTPRequestHandler):
+    server: Server
+
+    def log_message(self, fmt: str, *args) -> None:  # quieter default logging
+        return
+
+    # ---------- helpers ----------
+    def _json(self, payload: Any, status: int = 200) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _error(self, status: int, message: str) -> None:
+        self._json({"error": message}, status)
+
+    def _authorized(self) -> bool:
+        supplied = self.headers.get(TOKEN_HEADER)
+        if not supplied:
+            query = urllib.parse.parse_qs(
+                urllib.parse.urlparse(self.path).query
+            )
+            supplied = query.get("token", [None])[0]
+        if supplied != self.server.token:
+            self._error(HTTPStatus.FORBIDDEN, "missing or invalid token")
+            return False
+        origin = self.headers.get("Origin")
+        if origin:
+            allowed = {
+                f"http://127.0.0.1:{self.server.server_port}",
+                f"http://localhost:{self.server.server_port}",
+            }
+            if origin not in allowed:
+                self._error(HTTPStatus.FORBIDDEN, "origin not allowed")
+                return False
+        return True
+
+    def _body(self) -> dict:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0 or length > MAX_BODY:
+            raise ValueError("invalid request size")
+        payload = json.loads(self.rfile.read(length).decode("utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("request body must be an object")
+        return payload
+
+    def _project(self, name: str) -> Path:
+        return _safe_project(self.server.root, name)
+
+    def _project_summary(self, name: str) -> dict:
+        root = self._project(name)
+        evidence = manifest.load(root)
+        package = None
+        package_path = root / "knowledge" / "knowledge.json"
+        if package_path.is_file():
+            package = knowledge.load(root)
+        store = revisions.load(root, evidence.source.content_hash)
+        transcript = knowledge.load_transcript(root)
+        items = revisions.statuses(store, transcript, package)
+        return {
+            "name": name,
+            "duration_ms": evidence.duration_ms,
+            "duration": ms_to_hms(evidence.duration_ms),
+            "slides": len(evidence.slides),
+            "segments": len(transcript.segments) if transcript else 0,
+            "mode": package.mode if package else None,
+            "chapters": len(package.chapters) if package else 0,
+            "units": len(package.units) if package else 0,
+            "revisions": [item.model_dump() for item in items],
+            "quality": [issue.model_dump() for issue in evidence.quality]
+            + ([issue.model_dump() for issue in package.quality] if package else []),
+            "video": evidence.source.path,
+            "updated_at": package.generated_at if package else evidence.generated_at,
+        }
+
+    # ---------- routing ----------
+    def do_GET(self) -> None:  # noqa: N802
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        query = urllib.parse.parse_qs(parsed.query)
+        try:
+            if path in {"/", "/index.html"}:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(self.server.webapp)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(self.server.webapp)
+                return
+            if path == "/api/health":
+                self._json({"ok": True, "version": __version__})
+                return
+            if not self._authorized():
+                return
+            if path == "/api/projects":
+                names = sorted(
+                    item.name
+                    for item in self.server.root.iterdir()
+                    if item.is_dir() and (item / "run.json").is_file()
+                )
+                self._json({"projects": [self._project_summary(name) for name in names]})
+                return
+            if path == "/api/project":
+                self._json(self._project_summary(query.get("name", [""])[0]))
+                return
+            if path == "/api/knowledge":
+                project_dir = self._project(query.get("name", [""])[0])
+                evidence = manifest.load(project_dir)
+                package = None
+                if (project_dir / "knowledge/knowledge.json").is_file():
+                    package = knowledge.load(project_dir)
+                package_units = package.units if package else []
+                package_chapters = package.chapters if package else []
+                package_hash = package.source_hash if package else ""
+                self._json(
+                    {
+                        "package": package.model_dump(mode="json") if package else None,
+                        "manifest": evidence.model_dump(mode="json"),
+                        "ocr": export._ocr_texts(project_dir),
+                        "keys": {
+                            "units": {
+                                unit.id: revisions.unit_identity(package_hash, unit)
+                                for unit in package_units
+                            },
+                            "chapters": {
+                                chapter.id: revisions.chapter_identity(
+                                    package_hash, chapter
+                                )
+                                for chapter in package_chapters
+                            },
+                        },
+                    }
+                )
+                return
+            if path == "/api/transcript":
+                project_dir = self._project(query.get("name", [""])[0])
+                transcript = knowledge.load_transcript(project_dir)
+                if transcript is None:
+                    self._json({"segments": []})
+                    return
+                store = revisions.load(project_dir, transcript.source_hash)
+                effective, issues = revisions.apply_transcript(transcript, store)
+                self._json(
+                    {
+                        "segments": [
+                            segment.model_dump(mode="json")
+                            for segment in effective.segments
+                        ],
+                        "keys": {
+                            segment.id: revisions.transcript_key(
+                                transcript.source_hash,
+                                segment.start_ms,
+                                segment.end_ms,
+                            )
+                            for segment in transcript.segments
+                        },
+                        "issues": [issue.model_dump() for issue in issues],
+                    }
+                )
+                return
+            if path == "/api/jobs":
+                self._json({"jobs": self.server.jobs.list()})
+                return
+            if path == "/media/video":
+                self._serve_video(self._project(query.get("name", [""])[0]))
+                return
+            if path == "/media/slide":
+                project_dir = self._project(query.get("name", [""])[0])
+                target = _safe_child(project_dir, query.get("file", [""])[0])
+                self._serve_file(target)
+                return
+            self._error(HTTPStatus.NOT_FOUND, "not found")
+        except Exception as exc:
+            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+
+    def do_POST(self) -> None:  # noqa: N802
+        path = urllib.parse.urlparse(self.path).path
+        if not self._authorized():
+            return
+        try:
+            payload = self._body()
+            if path == "/api/import":
+                video = Path(str(payload.get("video", ""))).expanduser()
+                if not video.is_file():
+                    self._error(HTTPStatus.BAD_REQUEST, f"video not found: {video}")
+                    return
+                name = re.sub(r"[^\w\u4e00-\u9fff.-]+", "_", video.stem)[:60]
+                if not name:
+                    name = "project"
+                suffix = 1
+                base = name
+                while (self.server.root / name).exists():
+                    suffix += 1
+                    name = f"{base}_{suffix}"
+                project_dir = self.server.root / name
+                job = self.server.jobs.submit(
+                    {
+                        "kind": "import",
+                        "project": str(project_dir),
+                        "name": name,
+                        "video": str(video),
+                        "profile": payload.get("profile") or None,
+                        "transcribe": bool(payload.get("transcribe")),
+                        "ocr": bool(payload.get("ocr")),
+                        "enrich": bool(payload.get("enrich")),
+                        "force": bool(payload.get("force")),
+                    }
+                )
+                self._json({"job": job})
+                return
+            if path == "/api/rebuild":
+                project_dir = self._project(payload.get("name", ""))
+                job = self.server.jobs.submit(
+                    {
+                        "kind": "rebuild",
+                        "project": str(project_dir),
+                        "name": project_dir.name,
+                        "enrich": bool(payload.get("enrich")),
+                    }
+                )
+                self._json({"job": job})
+                return
+            if path in {"/api/jobs/cancel"}:
+                ok = self.server.jobs.cancel(str(payload.get("id", "")))
+                self._json({"cancelled": ok})
+                return
+            if path == "/api/revision":
+                project_dir = self._project(payload.get("name", ""))
+                revision = revisions.add_edit(
+                    project_dir,
+                    kind=payload.get("kind", ""),
+                    key=payload.get("key", ""),
+                    field=payload.get("field", ""),
+                    value=payload.get("value", ""),
+                    note=payload.get("note") or None,
+                )
+                self._json({"revision": revision.model_dump()})
+                return
+            if path == "/api/revision/delete":
+                project_dir = self._project(payload.get("name", ""))
+                ok = revisions.delete_edit(project_dir, str(payload.get("id", "")))
+                self._json({"deleted": ok})
+                return
+            if path == "/api/export":
+                project_dir = self._project(payload.get("name", ""))
+                paths = export.export_all(project_dir)
+                self._json({"paths": paths})
+                return
+            self._error(HTTPStatus.NOT_FOUND, "not found")
+        except Exception as exc:
+            self._error(HTTPStatus.BAD_REQUEST, str(exc))
+
+    # ---------- files ----------
+    def _serve_file(self, target: Path) -> None:
+        if not target.is_file():
+            self._error(HTTPStatus.NOT_FOUND, "file not found")
+            return
+        content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        size = target.stat().st_size
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(size))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        with target.open("rb") as handle:
+            while chunk := handle.read(1024 * 256):
+                self.wfile.write(chunk)
+
+    def _serve_video(self, project_dir: Path) -> None:
+        evidence = manifest.load(project_dir)
+        target = Path(evidence.source.path)
+        if not target.is_file():
+            self._error(HTTPStatus.NOT_FOUND, "source video is missing")
+            return
+        size = target.stat().st_size
+        content_type = mimetypes.guess_type(target.name)[0] or "video/mp4"
+        start, end = 0, size - 1
+        header = self.headers.get("Range")
+        status = HTTPStatus.OK
+        if header and header.startswith("bytes="):
+            match = re.match(r"bytes=(\d*)-(\d*)", header)
+            if match:
+                if match.group(1):
+                    start = int(match.group(1))
+                if match.group(2):
+                    end = min(int(match.group(2)), size - 1)
+                if start <= end:
+                    status = HTTPStatus.PARTIAL_CONTENT
+        length = end - start + 1
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(length))
+        if status == HTTPStatus.PARTIAL_CONTENT:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        with target.open("rb") as handle:
+            handle.seek(start)
+            remaining = length
+            while remaining > 0:
+                chunk = handle.read(min(1024 * 256, remaining))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
+
+
+def run(
+    root: Path,
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    config_file: Path | None = None,
+    open_browser: bool = True,
+) -> None:
+    if host not in {"127.0.0.1", "localhost", "::1"}:
+        raise ValueError("the workspace only binds to loopback addresses")
+    root = root.expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    cfg = Config.load(config_file)
+    server = Server((host, port), Handler, root, cfg)
+    url = f"http://{host}:{port}/?token={server.token}"
+    print(f"mediagist workspace: {url}")
+    print("keep this token private; the server stops when this process exits")
+    if open_browser:
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()

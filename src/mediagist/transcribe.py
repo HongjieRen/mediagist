@@ -11,9 +11,9 @@ from pathlib import Path
 from typing import Protocol
 
 from . import audio as audio_mod
-from . import checkpoint, manifest
+from . import checkpoint, manifest, revisions
 from .config import Config
-from .fingerprint import sha256_content, stage_fingerprint
+from .fingerprint import file_hash, stage_fingerprint
 from .models import (
     EvidenceManifest,
     QualityIssue,
@@ -107,7 +107,7 @@ def transcribe_project(
     fingerprint = stage_fingerprint(
         source=evidence.source,
         stage_config={**cfg.section("transcribe"), "chunk_minutes": cfg.audio.chunk_minutes},
-        extra={"audio": sha256_content(audio_path)},
+        extra={"audio": file_hash(audio_path), "audio_info": evidence.audio.model_dump(mode="json")},
     )
     transcript_path = project_root / "transcript" / "transcript.json"
     state = checkpoint.load(project_root)
@@ -117,6 +117,32 @@ def transcribe_project(
         project_root, state, "transcribe", fingerprint
     ):
         return Transcript.model_validate_json(transcript_path.read_text(encoding="utf-8"))
+
+    if transcript_path.is_file():
+        existing = Transcript.model_validate_json(transcript_path.read_text(encoding="utf-8"))
+        store = revisions.load(project_root, existing.source_hash)
+        stored = {
+            transcripted_key
+            for transcripted_key in (
+                revisions.transcript_key(
+                    existing.source_hash, segment.start_ms, segment.end_ms
+                )
+                for segment in existing.segments
+                if segment.original_text is not None or segment.revision_note is not None
+            )
+        }
+        covered = {
+            revision.target.key
+            for revision in store.revisions
+            if revision.target.kind == "transcript" and revision.target.field == "text"
+        }
+        if not force and stored - covered:
+            raise TranscriptError(
+                "transcript contains manual edits that are not stored as revisions; "
+                "save them as revisions, or use --force to back up and replace them."
+            )
+        if force or stored:
+            checkpoint.backup(project_root, transcript_path, "transcript")
 
     checkpoint.begin(project_root, state, "transcribe", fingerprint)
 
@@ -213,6 +239,7 @@ def transcribe_project(
             transcript_path,
             plain_text_path,
             project_root / "audio" / "chunks.json",
+            *[project_root / chunk["file"] for chunk in chunks],
         ],
         warnings=[issue.message for issue in quality],
     )

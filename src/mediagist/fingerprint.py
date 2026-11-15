@@ -44,6 +44,15 @@ def sha256_content(path: Path, window: int = HASH_WINDOW) -> str:
     return digest.hexdigest()
 
 
+def file_hash(path: Path) -> str:
+    """Full streaming digest for derived artifacts, not a sampled source identity."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def probe_media(path: Path) -> dict[str, Any]:
     result = subprocess.run(
         [
@@ -96,6 +105,7 @@ def source_info(path: Path) -> SourceInfo:
         duration_ms=_duration_ms(probe),
         video_start_ms=seconds_to_ms(video.get("start_time")) if video else None,
         audio_start_ms=seconds_to_ms(audio.get("start_time")) if audio else None,
+        format_start_ms=seconds_to_ms(probe.get("format", {}).get("start_time")) or 0,
         has_video=video is not None,
         has_audio=audio is not None,
     )

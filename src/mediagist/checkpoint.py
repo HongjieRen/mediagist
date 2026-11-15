@@ -4,7 +4,7 @@ A stage is reusable only when all of these hold:
 
 1. its fingerprint matches the current source, config and tool version;
 2. it finished successfully;
-3. every recorded output still exists and is non-empty.
+3. every recorded output still exists, is non-empty and matches its full digest.
 
 Anything else is re-run.  This prevents stale artifacts from being mistaken for
 fresh results after a video, model or config change.
@@ -16,9 +16,10 @@ import json
 import os
 import tempfile
 from pathlib import Path
+from uuid import uuid4
 
 from .models import OutputArtifact, RunState, SourceInfo, StageState, utc_now
-from .fingerprint import stable_hash
+from .fingerprint import file_hash, stable_hash
 
 RUN_FILE = "run.json"
 
@@ -50,6 +51,17 @@ def atomic_write_json(path: Path, payload: dict | list) -> None:
         os.replace(temp_path, path)
     finally:
         temp_path.unlink(missing_ok=True)
+
+
+def backup(root: Path, path: Path, label: str) -> Path:
+    """Keep an immutable, byte-for-byte copy before an explicit overwrite."""
+    target = root / "backups" / f"{label}-{uuid4().hex}.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("xb") as handle:
+        handle.write(path.read_bytes())
+        handle.flush()
+        os.fsync(handle.fileno())
+    return target
 
 
 def load(root: Path) -> RunState | None:
@@ -115,7 +127,12 @@ def _validate_output(root: Path, artifact: OutputArtifact) -> bool:
     if not path.exists():
         return False
     if path.is_file():
-        return path.stat().st_size > 0
+        return (
+            path.stat().st_size > 0
+            and path.stat().st_size == artifact.size_bytes
+            and artifact.content_hash is not None
+            and file_hash(path) == artifact.content_hash
+        )
     if path.is_dir():
         return any(child.is_file() for child in path.rglob("*"))
     return False
@@ -144,6 +161,7 @@ def artifacts_for(root: Path, paths: list[Path]) -> list[OutputArtifact]:
                     path=str(path.relative_to(root)),
                     size_bytes=stat.st_size,
                     mtime_ns=stat.st_mtime_ns,
+                    content_hash=file_hash(path),
                 )
             )
         else:
@@ -155,6 +173,7 @@ def artifacts_for(root: Path, paths: list[Path]) -> list[OutputArtifact]:
                             path=str(child.relative_to(root)),
                             size_bytes=stat.st_size,
                             mtime_ns=stat.st_mtime_ns,
+                            content_hash=file_hash(child),
                         )
                     )
     return artifacts

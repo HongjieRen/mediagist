@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mediagist · 学习工作台</title>
+<style>
+:root { --ink:#1d2329; --muted:#5d6a75; --line:#dde3e8; --bg:#f7f8f6; --card:#fff; --accent:#0b6b5d; }
+* { box-sizing:border-box; }
+body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans CJK SC",sans-serif; color:var(--ink); background:var(--bg); line-height:1.6; }
+.layout { display:grid; grid-template-columns:270px minmax(0,1fr); min-height:100vh; }
+aside { position:sticky; top:0; height:100vh; overflow:auto; padding:18px 14px; background:#eef2ef; border-right:1px solid var(--line); }
+aside h1 { font-size:15px; margin:0 0 2px; }
+aside .sub { color:var(--muted); font-size:11px; margin-bottom:14px; }
+aside input[type=text], aside select { width:100%; padding:7px 9px; border:1px solid var(--line); border-radius:7px; margin-bottom:8px; font:inherit; font-size:13px; background:#fff; }
+.project { display:block; width:100%; text-align:left; border:1px solid transparent; background:none; padding:7px 8px; border-radius:7px; cursor:pointer; font:inherit; font-size:13px; }
+.project:hover { background:#dfe8e2; }
+.project.active { background:#fff; border-color:var(--line); }
+.project .meta { color:var(--muted); font-size:11px; }
+main { padding:20px clamp(14px,3vw,36px) 70px; max-width:1080px; }
+.top { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px; }
+.top h2 { font-size:19px; margin:0 10px 0 0; }
+button.action { border:1px solid var(--line); background:var(--card); border-radius:999px; padding:5px 12px; cursor:pointer; font:inherit; font-size:12px; }
+button.action:hover { background:#e4efe9; }
+button.action.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+button.action:disabled { opacity:.5; cursor:default; }
+.video-wrap { position:sticky; top:0; z-index:6; background:var(--bg); padding:4px 0 10px; }
+video { width:100%; max-height:40vh; background:#000; border-radius:10px; }
+.tabs { display:flex; gap:4px; border-bottom:1px solid var(--line); margin:6px 0 16px; }
+.tab { border:0; background:none; padding:8px 12px; cursor:pointer; font:inherit; font-size:13px; color:var(--muted); border-bottom:2px solid transparent; }
+.tab.active { color:var(--ink); border-bottom-color:var(--accent); }
+.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-bottom:14px; }
+.card h3 { margin:0 0 4px; font-size:17px; }
+.chapter { margin:0 0 34px; }
+.chapter-head { border-bottom:2px solid var(--ink); padding-bottom:6px; margin:18px 0 12px; }
+.chapter-head h2 { font-size:21px; margin:0; }
+.muted { color:var(--muted); font-size:13px; }
+.badge { font-size:11px; font-weight:400; border-radius:999px; padding:2px 8px; vertical-align:middle; }
+.badge.model { background:#eef2f8; color:#3c5a7a; }
+.badge.user { background:#e4efe9; color:var(--accent); }
+.badge.warn { background:#fff4d8; color:#8a5a00; }
+.badge.err { background:#fde8e8; color:#a32222; }
+.seek { border:1px solid var(--line); background:#f4f7f5; color:var(--accent); border-radius:999px; padding:3px 9px; cursor:pointer; font:inherit; font-size:12px; white-space:nowrap; }
+.row { display:flex; gap:10px; align-items:baseline; justify-content:space-between; }
+.row .tools { display:flex; gap:4px; }
+figure { margin:10px 0; }
+figure img { max-width:100%; border:1px solid var(--line); border-radius:8px; }
+figcaption { color:var(--muted); font-size:12px; }
+.visual { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 16px; }
+.visual figcaption { font-weight:600; margin-bottom:8px; }
+.relations { width:100%; max-width:400px; height:auto; }
+table { border-collapse:collapse; width:100%; font-size:14px; }
+th, td { border:1px solid var(--line); padding:5px 9px; text-align:left; }
+pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:10px; border-radius:8px; font-family:inherit; font-size:13px; }
+.seg { border-bottom:1px solid var(--line); padding:8px 0; display:flex; gap:10px; align-items:flex-start; }
+.seg .time { color:var(--accent); font-size:12px; white-space:nowrap; padding-top:2px; }
+.seg .text { flex:1; }
+.seg.edited .text { background:#eef7f1; border-radius:6px; padding:2px 6px; }
+.job { border:1px solid var(--line); border-radius:9px; padding:8px 10px; margin-bottom:8px; font-size:13px; background:#fff; }
+.job.failed { border-color:#e7b4b4; }
+.job.done { border-color:#b9d9cb; }
+.modal { position:fixed; inset:0; background:rgba(20,30,36,.45); display:none; align-items:center; justify-content:center; z-index:30; padding:16px; }
+.modal.open { display:flex; }
+.modal .box { background:#fff; border-radius:14px; padding:18px; width:min(560px,100%); }
+.modal textarea { width:100%; min-height:110px; font:inherit; padding:9px; border:1px solid var(--line); border-radius:8px; }
+.modal input { width:100%; font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:8px; }
+.modal .actions { display:flex; gap:8px; justify-content:flex-end; margin-top:10px; }
+.empty { color:var(--muted); padding:20px 0; }
+.check { display:flex; gap:6px; align-items:center; font-size:12px; margin:4px 0 8px; }
+.check input { width:auto; margin:0; }
+.hidden { display:none !important; }
+@media (max-width:860px) {
+  .layout { grid-template-columns:1fr; }
+  aside { position:static; height:auto; border-right:0; border-bottom:1px solid var(--line); }
+  main { padding:16px 12px 60px; }
+}
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <h1>mediagist</h1>
+    <div class="sub">长视频 → 可核对的图文学习手册</div>
+    <input id="search" type="text" placeholder="搜索当前材料…">
+    <div id="projects"></div>
+    <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+    <div class="sub">导入新视频</div>
+    <input id="video" type="text" placeholder="/绝对路径/video.mp4">
+    <select id="profile">
+      <option value="talk">talk · 路演/访谈/电视</option>
+      <option value="slides">slides · 讲座/课程/PPT</option>
+    </select>
+    <label class="check"><input type="checkbox" id="do-transcribe" checked>语音转写（本地）</label>
+    <label class="check"><input type="checkbox" id="do-ocr">画面文字识别</label>
+    <label class="check"><input type="checkbox" id="do-enrich">模型整理成章节</label>
+    <button class="action primary" id="import-btn" style="width:100%">开始处理</button>
+    <div class="sub" style="margin-top:10px">模型后端在配置文件 [enrich] 中设置；未配置时只生成证据整理版。</div>
+  </aside>
+  <main>
+    <div class="top">
+      <h2 id="title">选择一个项目</h2>
+      <button class="action" id="refresh-btn">刷新</button>
+      <button class="action" id="rebuild-btn" disabled>重新整理</button>
+      <button class="action" id="export-btn" disabled>导出</button>
+      <span id="quality"></span>
+    </div>
+    <div class="video-wrap"><video id="player" controls preload="metadata"></video></div>
+    <div class="tabs">
+      <button class="tab active" data-tab="reader">阅读</button>
+      <button class="tab" data-tab="transcript">转写</button>
+      <button class="tab" data-tab="jobs">处理</button>
+    </div>
+    <div id="reader"><div class="empty">选择左侧项目，或导入一个视频。</div></div>
+    <div id="transcript" class="hidden"></div>
+    <div id="jobs" class="hidden"></div>
+  </main>
+</div>
+
+<div class="modal" id="modal">
+  <div class="box">
+    <h3 id="modal-title" style="margin-top:0">修订</h3>
+    <div class="muted" id="modal-sub" style="margin-bottom:8px"></div>
+    <textarea id="modal-value"></textarea>
+    <input id="modal-note" placeholder="修订说明（可选）" style="margin-top:8px">
+    <div class="actions">
+      <button class="action" id="modal-cancel">取消</button>
+      <button class="action primary" id="modal-save">保存修订</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const token = new URLSearchParams(location.search).get('token') || '';
+const state = { projects: [], current: null, detail: null, knowledge: null, transcript: null, jobs: [], poll: null };
+const $ = (id) => document.getElementById(id);
+const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const hms = (ms) => {
+  const total = Math.max(0, Math.floor((ms || 0) / 1000));
+  const h = String(Math.floor(total / 3600)).padStart(2, '0');
+  const m = String(Math.floor((total % 3600) / 60)).padStart(2, '0');
+  const s = String(total % 60).padStart(2, '0');
+  return `${h}:${m}:${s}`;
+};
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {
+    ...options,
+    headers: { 'Content-Type': 'application/json', 'X-Mediagist-Token': token, ...(options.headers || {}) },
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.error || `request failed: ${response.status}`);
+  return payload;
+}
+
+function setTab(name) {
+  document.querySelectorAll('.tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.tab === name));
+  $('reader').classList.toggle('hidden', name !== 'reader');
+  $('transcript').classList.toggle('hidden', name !== 'transcript');
+  $('jobs').classList.toggle('hidden', name !== 'jobs');
+  if (name === 'jobs') renderJobs();
+}
+
+function timeLink(ms, label) {
+  return `<button class="seek" data-ms="${ms}">${esc(label || hms(ms))}</button>`;
+}
+
+function player() { return $('player'); }
+function playAt(ms) {
+  const video = player();
+  if (!video.src) return;
+  video.currentTime = Math.max(0, ms / 1000);
+  video.play().catch(() => {});
+}
+
+async function loadProjects() {
+  const payload = await api('/api/projects');
+  state.projects = payload.projects;
+  $('projects').innerHTML = payload.projects.length
+    ? payload.projects.map((project) => `
+      <button class="project ${project.name === state.current ? 'active' : ''}" data-name="${esc(project.name)}">
+        <div>${esc(project.name)}</div>
+        <div class="meta">${esc(project.duration)} · ${project.units} 单元 · ${esc(project.mode || '未整理')}</div>
+      </button>`).join('')
+    : '<div class="muted">还没有项目。</div>';
+  document.querySelectorAll('.project').forEach((button) => {
+    button.addEventListener('click', () => selectProject(button.dataset.name));
+  });
+}
+
+async function selectProject(name) {
+  state.current = name;
+  await loadProjects();
+  state.detail = await api(`/api/project?name=${encodeURIComponent(name)}`);
+  $('title').textContent = name;
+  $('rebuild-btn').disabled = false;
+  $('export-btn').disabled = false;
+  const quality = [];
+  for (const issue of state.detail.quality || []) {
+    if (issue.severity === 'error') quality.push(`<span class="badge err">${esc(issue.message)}</span>`);
+    else if (issue.severity === 'warning') quality.push(`<span class="badge warn">${esc(issue.message)}</span>`);
+  }
+  $('quality').innerHTML = quality.slice(0, 3).join(' ');
+  player().src = `/media/video?name=${encodeURIComponent(name)}&token=${encodeURIComponent(token)}`;
+  const knowledgePayload = await api(`/api/knowledge?name=${encodeURIComponent(name)}`);
+  state.knowledge = knowledgePayload.package;
+  state.manifest = knowledgePayload.manifest;
+  state.keys = knowledgePayload.keys;
+  state.ocr = knowledgePayload.ocr;
+  state.transcript = await api(`/api/transcript?name=${encodeURIComponent(name)}`);
+  renderReader();
+  renderTranscript();
+  renderRevisions();
+  setTab('reader');
+}
+
+function renderReader() {
+  const pkg = state.knowledge;
+  if (!pkg) {
+    $('reader').innerHTML = '<div class="empty">还没有知识内容。点“重新整理”生成学习手册。</div>';
+    return;
+  }
+  const segments = new Map((state.transcript.segments || []).map((segment) => [segment.id, segment]));
+  const slides = new Map((state.manifest.slides || []).map((slide) => [slide.slide_id, slide]));
+  const visuals = new Map();
+  for (const visual of pkg.visuals || []) {
+    if (!visuals.has(visual.chapter_id)) visuals.set(visual.chapter_id, []);
+    visuals.get(visual.chapter_id).push(visual);
+  }
+  const units = new Map((pkg.units || []).map((unit) => [unit.id, unit]));
+  const parts = [];
+  if (pkg.overview) {
+    const overview = pkg.overview;
+    parts.push(`<section class="chapter"><div class="chapter-head"><h2>总览</h2></div>
+      <div class="card"><p style="font-size:17px">${esc(overview.thesis)}</p>
+      ${overview.key_questions?.length ? `<h4>关键问题</h4><ul>${overview.key_questions.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${overview.takeaways?.length ? `<h4>主要结论</h4><ul>${overview.takeaways.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${overview.limits?.length ? `<h4>阅读时注意</h4><ul>${overview.limits.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      </div></section>`);
+  }
+  for (const chapter of pkg.chapters || []) {
+    const chapterVisuals = (visuals.get(chapter.id) || []).map(renderVisual).join('');
+    const cards = (chapter.unit_ids || []).map((unitId) => {
+      const unit = units.get(unitId);
+      if (!unit) return '';
+      const start = unit.evidence?.[0]?.start_ms || chapter.start_ms;
+      const badge = unit.user_edited ? '<span class="badge user">人工修订</span>'
+        : unit.origin === 'model' ? '<span class="badge model">模型归纳</span>' : '';
+      const images = (unit.evidence || []).filter((ref) => ref.kind === 'slide')
+        .map((ref) => slides.get(ref.ref_id)).filter(Boolean)
+        .filter((slide) => !isNoise(state.ocr[slide.slide_id] || ''))
+        .slice(0, 2)
+        .map((slide) => `<figure><img loading="lazy" src="/media/slide?name=${encodeURIComponent(state.current)}&file=${encodeURIComponent(slide.file)}&token=${encodeURIComponent(token)}"><figcaption>${esc(hms(slide.ts_ms))}</figcaption></figure>`)
+        .join('');
+      const transcript = (unit.evidence || []).filter((ref) => ref.kind === 'transcript')
+        .map((ref) => segments.get(ref.ref_id)).filter(Boolean)
+        .map((segment) => `[${hms(segment.start_ms)}] ${segment.text}`).join('\n');
+      const ocr = [...new Set((unit.evidence || []).filter((ref) => ref.kind === 'slide').map((ref) => state.ocr[ref.ref_id]).filter(Boolean))].join('\n');
+      const detail = [transcript ? `【演讲原文】\n${transcript}` : '', ocr ? `【画面文字】\n${ocr}` : ''].filter(Boolean).join('\n\n');
+      return `<article class="card unit">
+        <div class="row"><h3>${esc(unit.title)} ${badge}</h3>
+          <div class="tools">
+            <button class="action edit-unit" data-id="${esc(unit.id)}" data-field="title">改标题</button>
+            <button class="action edit-unit" data-id="${esc(unit.id)}" data-field="summary">改摘要</button>
+            ${timeLink(start)}
+          </div></div>
+        <p>${esc(unit.summary)}</p>
+        ${unit.conditions?.length ? `<div class="muted">适用条件：${unit.conditions.map(esc).join('；')}</div>` : ''}
+        ${images}
+        ${detail ? `<details><summary>原文证据</summary><pre>${esc(detail)}</pre></details>` : ''}
+      </article>`;
+    }).join('');
+    parts.push(`<section class="chapter"><div class="chapter-head"><h2>${esc(chapter.title)}
+      ${chapter.title_origin === 'user' ? '<span class="badge user">人工修订</span>' : ''}</h2>
+      <div class="row"><span class="muted">${hms(chapter.start_ms)} – ${hms(chapter.end_ms)}</span>
+      <div class="tools"><button class="action edit-chapter" data-id="${esc(chapter.id)}">改标题</button>${timeLink(chapter.start_ms)}</div></div></div>
+      ${chapter.summary ? `<p class="muted">${esc(chapter.summary)}</p>` : ''}
+      ${chapterVisuals}${cards}</section>`);
+  }
+  $('reader').innerHTML = parts.join('') || '<div class="empty">还没有知识内容。运行“重新整理”。</div>';
+  document.querySelectorAll('#reader .seek').forEach((button) => {
+    button.addEventListener('click', () => playAt(Number(button.dataset.ms || 0)));
+  });
+  document.querySelectorAll('.edit-unit').forEach((button) => {
+    button.addEventListener('click', () => {
+      const unit = state.knowledge.units.find((item) => item.id === button.dataset.id);
+      openEdit('unit', state.keys.units[unit.id], button.dataset.field,
+        button.dataset.field === 'title' ? unit.title : unit.summary, unit.title);
+    });
+  });
+  document.querySelectorAll('.edit-chapter').forEach((button) => {
+    button.addEventListener('click', () => {
+      const chapter = state.knowledge.chapters.find((item) => item.id === button.dataset.id);
+      openEdit('chapter', state.keys.chapters[chapter.id], 'title', chapter.title, chapter.title);
+    });
+  });
+}
+
+function isNoise(text) {
+  const lines = String(text || '').split('\n').map((line) => line.trim()).filter(Boolean);
+  if (!lines.length) return false;
+  const blocked = new Set(['cmg','cctv','央视','央视频','中央广播电视总台','中央广电','赢在ai','赢在ai+','赢在a+','大优须']);
+  return !lines.some((line) => line.length >= 4 && !blocked.has(line.toLowerCase().replace(/\s+/g, '')));
+}
+
+function renderVisual(visual) {
+  let body = '';
+  if (visual.kind === 'steps') {
+    body = `<ol>${visual.steps.map((step) => `<li>${esc(step)}</li>`).join('')}</ol>`;
+  } else if (visual.kind === 'comparison') {
+    body = `<table><thead><tr><th></th>${visual.columns.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>
+      <tbody>${visual.rows.map((row) => `<tr><th>${esc(row.label)}</th>${row.values.map((v) => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  } else {
+    body = `<ul>${visual.edges.map((edge) => `<li>${esc(edge.source)} → ${esc(edge.target)}${edge.label ? `（${esc(edge.label)}）` : ''}</li>`).join('')}</ul>`;
+  }
+  return `<figure class="visual"><figcaption>${esc(visual.title)}</figcaption>${body}</figure>`;
+}
+
+function renderTranscript() {
+  const payload = state.transcript;
+  if (!payload) return;
+  const rows = (payload.segments || []).map((segment) => `
+    <div class="seg ${segment.original_text !== null && segment.original_text !== undefined ? 'edited' : ''}">
+      <div class="time">${hms(segment.start_ms)}</div>
+      <div class="text">${esc(segment.text)}</div>
+      <button class="action edit-seg" data-id="${esc(segment.id)}">修订</button>
+    </div>`).join('');
+  $('transcript').innerHTML = `
+    ${(payload.issues || []).map((issue) => `<div class="badge warn">${esc(issue.message)}</div>`).join('')}
+    <p class="muted">转写是机器识别结果。修订会按时间身份保存，重新转写后仍会提示是否还能匹配。</p>
+    ${rows || '<div class="empty">还没有转写。</div>'}`;
+  document.querySelectorAll('.edit-seg').forEach((button) => {
+    button.addEventListener('click', () => {
+      const segment = payload.segments.find((item) => item.id === button.dataset.id);
+      openEdit('transcript', payload.keys[segment.id], 'text', segment.text, `${hms(segment.start_ms)} 转写`);
+    });
+  });
+}
+
+function renderRevisions() {
+  if (!state.detail) return;
+  const items = state.detail.revisions || [];
+  $('jobs').innerHTML = `
+    <div class="card"><h3>处理状态</h3><div id="job-list"></div></div>
+    <div class="card"><h3>已保存的修订</h3>
+      ${items.length ? items.map((item) => `
+        <div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)">
+          <div><span class="badge ${item.status === 'active' ? 'user' : 'warn'}">${esc(item.status)}</span>
+            <span class="muted">${esc(item.kind)}/${esc(item.field)}</span> ${esc(item.value)}</div>
+          <button class="action del-rev" data-id="${esc(item.id)}">删除</button>
+        </div>`).join('') : '<div class="muted">还没有修订。</div>'}
+      <p class="muted">修改后需要点“重新整理”，知识页才会应用修订。</p>
+      <button class="action primary" id="rebuild-inline">重新整理</button>
+    </div>`;
+  document.querySelectorAll('.del-rev').forEach((button) => {
+    button.addEventListener('click', async () => {
+      await api('/api/revision/delete', { method: 'POST', body: JSON.stringify({ name: state.current, id: button.dataset.id }) });
+      await selectProject(state.current);
+    });
+  });
+  $('rebuild-inline').addEventListener('click', rebuild);
+  renderJobs();
+}
+
+function renderJobs() {
+  const target = document.getElementById('job-list');
+  if (!target) return;
+  const jobs = state.jobs.length ? state.jobs : [];
+  target.innerHTML = jobs.length ? jobs.map((job) => `
+    <div class="job ${esc(job.status)}">
+      <div class="row"><strong>${esc(job.name || job.id)}</strong><span class="muted">${esc(job.status)} · ${esc(job.stage || '')}</span></div>
+      ${job.error ? `<div class="badge err">${esc(job.error)}</div>` : ''}
+      ${['queued','running'].includes(job.status) ? `<button class="action cancel-job" data-id="${esc(job.id)}">取消</button>` : ''}
+    </div>`).join('') : '<div class="muted">没有处理任务。</div>';
+  document.querySelectorAll('.cancel-job').forEach((button) => {
+    button.addEventListener('click', async () => {
+      await api('/api/jobs/cancel', { method: 'POST', body: JSON.stringify({ id: button.dataset.id }) });
+      await pollJobs();
+    });
+  });
+}
+
+async function pollJobs() {
+  const payload = await api('/api/jobs');
+  state.jobs = payload.jobs;
+  renderJobs();
+  const active = state.jobs.some((job) => ['queued','running'].includes(job.status));
+  if (active && !state.poll) {
+    state.poll = setInterval(pollJobs, 1500);
+  } else if (!active && state.poll) {
+    clearInterval(state.poll);
+    state.poll = null;
+    await loadProjects();
+    if (state.current) await selectProject(state.current);
+  }
+}
+
+let editing = null;
+function openEdit(kind, key, field, value, label) {
+  editing = { kind, key, field };
+  $('modal-title').textContent = kind === 'transcript' ? '修订转写' : kind === 'chapter' ? '修订章节标题' : '修订知识单元';
+  $('modal-sub').textContent = label || '';
+  $('modal-value').value = value || '';
+  $('modal-note').value = '';
+  $('modal').classList.add('open');
+  $('modal-value').focus();
+}
+
+async function saveEdit() {
+  if (!editing) return;
+  const value = $('modal-value').value.trim();
+  if (!value) return;
+  await api('/api/revision', { method: 'POST', body: JSON.stringify({
+    name: state.current, kind: editing.kind, key: editing.key, field: editing.field,
+    value, note: $('modal-note').value.trim() || null,
+  }) });
+  $('modal').classList.remove('open');
+  editing = null;
+  await selectProject(state.current);
+  setTab('jobs');
+}
+
+async function rebuild() {
+  const enrich = $('do-enrich').checked;
+  const payload = await api('/api/rebuild', { method: 'POST', body: JSON.stringify({ name: state.current, enrich }) });
+  state.jobs.unshift(payload.job);
+  setTab('jobs');
+  await pollJobs();
+}
+
+async function importVideo() {
+  const video = $('video').value.trim();
+  if (!video) return;
+  const payload = await api('/api/import', { method: 'POST', body: JSON.stringify({
+    video, profile: $('profile').value,
+    transcribe: $('do-transcribe').checked,
+    ocr: $('do-ocr').checked,
+    enrich: $('do-enrich').checked,
+  }) });
+  state.jobs.unshift(payload.job);
+  setTab('jobs');
+  await pollJobs();
+}
+
+$('modal-cancel').addEventListener('click', () => { $('modal').classList.remove('open'); editing = null; });
+$('modal-save').addEventListener('click', () => saveEdit().catch((error) => alert(error.message)));
+$('import-btn').addEventListener('click', () => importVideo().catch((error) => alert(error.message)));
+$('rebuild-btn').addEventListener('click', () => rebuild().catch((error) => alert(error.message)));
+$('refresh-btn').addEventListener('click', () => loadProjects().catch((error) => alert(error.message)));
+$('export-btn').addEventListener('click', async () => {
+  try {
+    const payload = await api('/api/export', { method: 'POST', body: JSON.stringify({ name: state.current }) });
+    alert(`已导出：\n${payload.paths.html}\n${payload.paths.markdown}`);
+  } catch (error) { alert(error.message); }
+});
+$('search').addEventListener('input', () => {
+  const query = $('search').value.trim().toLowerCase();
+  document.querySelectorAll('#reader .unit').forEach((unit) => {
+    unit.style.display = !query || unit.textContent.toLowerCase().includes(query) ? '' : 'none';
+  });
+});
+document.querySelectorAll('.tab').forEach((tab) => tab.addEventListener('click', () => setTab(tab.dataset.tab)));
+
+(async function init() {
+  try {
+    await loadProjects();
+    if (state.projects.length) await selectProject(state.projects[0].name);
+    await pollJobs();
+  } catch (error) {
+    $('reader').innerHTML = `<div class="empty">无法连接本地服务：${esc(error.message)}</div>`;
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,8 +1,13 @@
-# mediagist 0.2
+# mediagist 0.3
 
-从长视频生成**可核对的图文学习材料**：保留原视频时间轴和画面证据，再在其上组织章节、图文页和可搜索的离线学习界面。
+把长视频变成**简洁、可核对、可纠错**的图文学习手册。
 
-这一版是“证据底座 + 学习界面”的第一阶段，不是完整的语义知识引擎。当前标记为 `skeleton`（证据整理版）的输出**不会伪造摘要、概念关系或练习题**。
+不是把识别文字塞进页面，也不是另一个全能笔记平台。每条重要归纳都能展开原文和画面，点击时间回到原片。
+
+当前提供两种整理模式：
+
+- **证据整理版（skeleton）**：只按时间和画面切分，不生成语义摘要。
+- **语义整理版（enriched）**：由可替换的模型后端生成主题章节、重点、方法、例子、必要图示；模型只能引用系统提供的证据块，不能编造时间或片段 ID。
 
 ---
 
@@ -17,195 +22,178 @@ python -m pip install -e '.[dev]'
 
 # 可选：真实语音识别与 OCR
 # python -m pip install -e '.[asr]'
-# python -m pip install -e '.[ocr]'
+# python -m pip install -e '.[ocr]'   # 同时安装 PaddleOCR 和 PaddlePaddle
 
 mediagist doctor
 ```
 
-如果不安装命令行脚本，也可以：
+### 一条命令打开工作台
 
 ```bash
-PYTHONPATH=src python -m mediagist doctor
+mediagist serve --root "/path/to/learning-projects"
 ```
 
-如果 Hugging Face 下载提示 `Using SOCKS proxy, but the 'socksio' package is not installed`：
+浏览器会打开 `http://127.0.0.1:8765/?token=...`。页面里可以：
+
+1. 输入视频绝对路径，选择 `talk` 或 `slides`。
+2. 勾选转写、OCR、模型整理。
+3. 查看进度、取消、重试。
+4. 阅读总览、章节、单元和图示。
+5. 点击时间跳转原片，展开原文证据。
+6. 修订标题、摘要或转写；重新整理后修订仍在。
+7. 导出 Markdown 和离线 HTML。
+
+服务只监听本机，写操作需要本次启动生成的令牌。令牌不要发给别人。
+
+### CLI 流程
 
 ```bash
-python -m pip install socksio
-```
-
-MLX Whisper 首次运行会下载模型；默认 `large-v3-turbo` 较大，验证流程可先用 `--model mlx-community/whisper-small-mlx`。
-
-### 处理视频
-
-```bash
-# PPT/讲座型：每 3 秒安全采样，尽量不漏页
-mediagist process /path/to/lecture.mp4 -o /path/to/out --profile slides
-
-# 电视/路演/摄像机型：采样更稀、硬切更严格、OCR 默认最多 120 张
-mediagist process /path/to/talk.mp4 -o /path/to/out --profile talk
-```
-
-`--profile` 会覆盖 `[scenes]`、`[dedup]` 和 `[ocr].max_slides` 的相关预设；不传时使用配置文件/默认值。
-
-输出目录包含：
-
-```text
-out/
-├── run.json                     # 阶段状态、输入指纹、输出清单
-├── manifest.json                # 证据清单（schema v2）
-├── audio/
-│   ├── full.mp3                 # 连续音频，不删除静音
-│   ├── info.json                # 时长、语音区间
-│   ├── speech_intervals.json    # 语音/静音区间
-│   └── chunks/                  # 转写分块（按静音边界）
-├── slides/
-│   ├── raw/                     # 360p 检测候选，带真实时间戳
-│   ├── deduped/                 # 去重后的缩略图
-│   ├── unique/                  # 从原视频提取的全分辨率画面
-│   ├── removed/                 # 被判定为空白的画面（不删除）
-│   ├── candidates.json
-│   ├── deduped.json
-│   └── filter_report.json
-├── transcript/                  # 可选：带时间戳转写
-├── ocr/                         # 可选：画面文字识别
-└── knowledge/
-    ├── knowledge.json           # 章节、单元、证据引用
-    ├── notes.md                 # Markdown 学习笔记
-    └── index.html               # 离线图文学习界面
-```
-
-### 生成学习材料
-
-```bash
-mediagist transcribe out/        # 需要 mlx-whisper
-mediagist ocr out/               # 需要 paddleocr
-mediagist knowledge out/
+mediagist process video.mp4 -o out --profile talk
+mediagist transcribe out/ --model mlx-community/whisper-small-mlx --language zh
+mediagist ocr out/ --max-slides 20
+mediagist knowledge out/                    # 证据整理版
+mediagist knowledge out/ --enrich           # 语义整理版（需配置模型）
 mediagist export out/
 mediagist verify out/
 ```
 
-`transcribe` / `ocr` 默认继承 `process` 时保存的模型与 OCR 数量设置；显式 `--config` 优先。`ocr --max-slides 0` 可强制识别全部画面。
-
-没有转写时也可以先生成“画面索引版”：`knowledge` 和 `export` 仍可用，但会明确提示缺少语音内容。
-
 ---
 
-## 命令
+## 模型后端：一套流程，两种部署
 
-| 命令 | 作用 |
-|---|---|
-| `mediagist info video` | 查看时长、大小、流信息 |
-| `mediagist process video -o out` | 提取连续音频、语音区间、画面、去重、清晰截图、证据清单 |
-| `mediagist transcribe out` | 分块转写并保存带时间戳的文本 |
-| `mediagist ocr out` | 对代表画面做 OCR |
-| `mediagist knowledge out` | 建立可追溯的章节/单元骨架 |
-| `mediagist export out` | 生成 Markdown 和离线 HTML |
-| `mediagist verify out` | 校验 schema、引用、时间范围和文件完整性 |
-| `mediagist doctor` | 检查 FFmpeg、OpenCV、ASR、OCR 环境 |
-
-常用参数：
-
-```bash
-mediagist process video -o out --no-resume   # 重跑全部阶段
-mediagist process video -o out --force       # 允许复用旧目录/更换源视频
-mediagist transcribe out --provider mlx-whisper
-```
-
----
-
-## 关键设计
-
-### 1. 原始证据与加工结果分层
-
-- **源媒体**：只读，不复制、不修改。
-- **机器识别**：转写、OCR，允许有错，必须可修订。
-- **加工知识**：章节、单元、关系，必须引用证据。
-- **学习记录**：后续扩展，不覆盖原文。
-
-任何知识单元都带 `evidence` 引用；`verify` 会检查引用是否真实存在、时间是否越界。来源支持只表示“忠于这份材料”，**不代表材料中的主张已经得到外部证实**。
-
-### 2. 时间轴优先
-
-- 音频保留完整时间轴，静音只测量、不删除。
-- 转写分块优先切在静音中间，每块保存源偏移。
-- 画面候选从 FFmpeg `showinfo` 读取真实出帧时间，不从文件名猜。
-- 幻灯片重复出现时保留全部 `occurrences`，只合并图片文件。
-- 全分辨率截图在去重之后从原视频提取，避免 360p 检测图损坏小字。
-
-### 3. 去重不是“看起来差不多就删”
-
-去重同时使用：
-
-1. 64 位 pHash；
-2. 平均颜色；
-3. 160×90 灰度图的局部像素变化比例。
-
-这样能区分“同一模板只改一行字”的页面，也能把真正的重复页合并，同时保留每一次出现的时间。
-
-### 4. 恢复必须可信
-
-`run.json` 记录每个阶段的：
-
-- 输入内容指纹；
-- 阶段配置指纹；
-- 工具版本；
-- 输出文件清单与大小；
-- 成功/失败状态。
-
-只有指纹匹配、状态成功、输出仍存在时才复用。修改视频、配置或删除输出会导致对应阶段及其下游重跑。
-
-### 5. 失败可见
-
-- ASR/OCR 依赖缺失时直接报错，不生成假文本。
-- 全分辨率截图失败时使用低清图并标记 `missing`，同时写入警告。
-- 空白画面移到 `slides/removed/`，不永久删除；如果全部被判定为空白，则保留全部并警告。
-- `verify` 以非零退出码报告引用缺失、时间越界、源文件变化和失败阶段。
-
----
-
-## 当前限制（重要）
-
-1. **知识层仍是骨架**：当前单元类型为 `source_section`，按时间和画面切分，引用原文和 OCR 文字；没有自动生成概念、因果关系、摘要或练习题。
-2. **语义增强尚未接入**：代码保留了 `mode="enriched"` 和 `EvidenceRef` 契约，但本轮没有接 LLM。接入时必须让每条摘要/关系可回溯，不能覆盖原文。
-3. **ASR 未实际运行**：当前只实现了 MLX Whisper 适配器；本机尚未安装 `mlx-whisper`，因此没有对目标视频做真实转写。
-4. **OCR 已用 PaddleOCR 验证**：本机 PaddleOCR 3.4 可运行；文字识别会有错，必须保留原始结果与修订入口。
-5. **区分幻灯片和电视/摄像机内容**：`--profile slides` 适合讲座、课程；`--profile talk` 适合路演、访谈、电视节目。真实路演样片中，3 分钟从 52 张降到 23 张候选画面；talk 模式仍会把舞台镜头当作画面，需要人工复核。
-6. **HTML 原片链接是相对路径**：移动视频或输出目录后需要重新导出/重新关联。
-7. **没有说话人分离、外部事实核查、Anki 导出、React 桌面端**。这些属于后续阶段。
-
----
-
-## 配置
-
-```bash
-cp config.example.toml ~/.mediagist.toml
-# 或 mediagist process ... --config config.toml
-```
-
-重点参数：
+`local` 和 `cloud` 共用同一套 OpenAI 兼容协议客户端。后端名称只决定默认地址和凭据规则，知识流程不分叉。
 
 ```toml
-profile = "slides"        # slides | talk；CLI --profile 也会覆盖相关预设
+[enrich]
+backend = "local"          # none | local | cloud
+base_url = ""              # local 默认 http://127.0.0.1:8080/v1
+model = "your-model"
+api_key_env = "MEDIAGIST_API_KEY"
+```
+
+- **本地后端**：连接你已有的本地模型服务；产品不负责下载或部署模型。
+- **云端后端**：必须显式填写 `base_url`，不假设任何厂商地址；密钥从环境变量读取。
+- 本地失败**不会**自动转云端。
+- 只发送转写和 OCR 文字，不发送视频、音频、图片。
+- 整片处理前先看 `max_calls` 和 `max_blocks` 预算；中途停止会明确标记为未覆盖，不假装完整。
+
+模型选择放在配置里，用户主要看到的是“整理成学习手册”。
+
+---
+
+## 证据契约
+
+分层保存：
+
+```text
+源视频（只读）
+  → 机器识别：转写、OCR
+  → 加工知识：章节、单元、关系、图示
+  → 用户修订：独立修订库
+  → 表达：Markdown、离线 HTML、工作台页面
+```
+
+规则：
+
+- 知识对象必须引用真实存在的转写片段或画面显示区间。
+- 模型只能引用请求中给出的 `block_id`；时间和片段 ID 由本地数据展开，模型无法伪造。
+- 可选逐字 `quote` 会把证据缩小到原句；找不到就明确提示并退回整段。
+- `origin` 区分原文、结构、模型和用户；模型归纳不标成事实。
+- 有明确步骤才画流程图，有明确维度才做对比表，有明确关系才连图；没有依据就不生成。
+- 章节、单元、关系、图示都通过结构、时间和引用校验。
+
+来源支持不等于事实核验。识别错误（例如“路演→路远”）会保留原文和修订入口。
+
+---
+
+## 修订不会被重建吞掉
+
+修订保存到 `revisions/revisions.json`，按稳定身份匹配，不按 `unit_00003` 这种顺序 ID：
+
+- 转写：源哈希 + 起止时间。
+- 知识单元：类型 + 证据区间。
+- 章节：源哈希 + 起止时间。
+
+行为：
+
+- 普通重建会应用修订，修订过的对象标记为人工修订。
+- 重建时按证据时间包含度、类型和标题相似度继承稳定身份；证据从整段缩到原句不会丢修订。
+- 两个旧单元同样匹配、无法判断时，新建身份并把修订标为 `orphaned`，由 `verify` 报错，绝不猜测套用。
+- 没有保存为修订的手工 JSON 修改会阻止重建；`--force` 先逐字节备份到 `backups/`。
+- 删除修订后重建，回到模型/识别结果。
+
+CLI：
+
+```bash
+mediagist revisions list out/
+mediagist revisions add out/ --kind transcript --key <key> --field text --value "路演"
+mediagist revisions delete out/ --id <id>
+mediagist revisions prune out/ --yes
+```
+
+工作台里直接点“修订”，不需要手改 JSON。
+
+---
+
+## 输出目录
+
+```text
+out/
+├── run.json                     # 阶段状态、指纹、输出清单
+├── manifest.json                # 证据清单
+├── audio/                       # 连续音轨、语音区间、ASR 分块
+├── slides/                      # 候选、去重、清晰截图、出现记录
+├── transcript/                  # 机器转写
+├── ocr/                         # 画面文字与图片身份
+├── enrich/                      # 每次模型请求/响应审计
+├── revisions/revisions.json     # 稳定身份修订库
+├── backups/                     # 显式覆盖前的逐字节备份
+└── knowledge/
+    ├── knowledge.json           # 总览、章节、单元、关系、图示、覆盖范围
+    ├── notes.md
+    └── index.html
+```
+
+---
+
+## 恢复与失败
+
+- 阶段指纹包含源、配置、工具版本、完整输入内容和上游产物摘要。
+- 输出必须存在且完整哈希匹配才复用；损坏的非空文件不会被当成有效缓存。
+- 源视频指纹是“首尾各 8 MiB + 大小”的快速采样，不是全文件哈希；加工产物使用完整哈希。
+- 换源、改配置、改转写或改修订都会让知识重建。
+- 知识输入变化后，`verify` 和 `export` 会要求先重建，不发布过期结果。
+- ASR/OCR 依赖缺失时直接报错，不生成假文本。
+- 模型调用失败不会覆盖上一份有效知识包。
+
+---
+
+## 配置重点
+
+```toml
+profile = "slides"        # slides | talk
 
 [scenes]
-periodic_sec = 3          # 文字型页面变化的安全采样；0 关闭
-threshold = 0.3           # 硬切场景分数
+periodic_sec = 3          # talk 预设为 20
+threshold = 0.3
 
 [dedup]
-phash_distance = 8
 changed_pixel_ratio = 0.005
 
 [audio]
 chunk_minutes = 10
-silence_db = -40.0
 
 [transcribe]
-provider = "auto"         # auto | mlx-whisper
+provider = "auto"
 language = "auto"
 
 [ocr]
-max_slides = 0            # 0 = 全部；talk 预设为 120
+max_slides = 0            # talk 预设为 120
+
+[enrich]
+backend = "none"
+max_calls = 40
+max_blocks = 0            # 0 = 全部证据块
 ```
 
 ---
@@ -216,55 +204,41 @@ max_slides = 0            # 0 = 全部；talk 预设为 120
 ruff check src tests
 mypy src/mediagist --ignore-missing-imports
 pytest -q
+pytest --cov=mediagist --cov-report=term-missing   # 门槛 80%
 ```
 
-测试覆盖：
+当前：**101 项测试通过**，覆盖率 87.09%，覆盖：
 
-- 时间格式化；
-- 输入/配置指纹；
-- 检查点失效、旧目录冲突、强制迁移；
-- 场景真实时间戳；
-- 连续音频与静音区间；
-- 分块偏移；
-- pHash + 颜色 + 像素差去重；
-- 重复出现记录；
-- 空白过滤和“不发布零页面”回退；
-- OCR 结果归一化；
-- 完整流程、转写、OCR、知识、导出、校验。
+- 时间线、重复/跨章节画面、延迟音轨；
+- 缓存内容变更、损坏产物、旧源隔离；
+- 稳定身份修订、孤立修订、重建保护与备份；
+- 模型请求协议、重试、引用展开、预算与非法引用；
+- 总览、章节、图示和导出；
+- 本地工作台令牌、来源校验、路径穿越、视频 Range、后台任务；
+- CLI 与真实短样片流程。
 
-当前：`26 passed`。
-
-### 真实样片验收（3 分钟路演片段）
-
-| 项目 | 结果 |
-|---|---|
-| `--profile slides` | 6 秒提取；74 候选 → 52 张画面 |
-| `--profile talk` | 5 秒提取；31 候选 → 23 张画面 |
-| OCR（slides，52 张） | 约 221 秒 |
-| OCR（talk，限制 10 张） | 约 49 秒 |
-| MLX Whisper small（含首次下载） | 63 秒，其中转写约 27 秒 |
-| 转写结果 | 75 段，中文可读 |
-| 知识包 | 1 章、22 单元，证据引用完整 |
-| `verify` | 通过 |
-
-已知识别错误包括“路演→路远”“之江→吃江”。这说明**机器识别必须保留原始结果并允许修订**，不能直接当成事实。
+真实 3 分钟路演样片已完成提取、MLX Whisper 转写、OCR、知识构建、导出和校验。
+工作台在 Chrome 完成：加载语义项目、搜索过滤、跳转 178.8 秒、保存人工修订、后台重建骨架项目、375px 无横向溢出。
+界面保存的修订在证据从“整段”缩到“原句”后仍应用到正确单元，并通过 `verify`。该语义内容来自本地协议桩，只验证链路，不代表真实模型质量。
 
 ---
 
-## 迁移说明
+内容质量验收方法见 `docs/EVAL.md`。
 
-旧版输出目录没有 `run.json`。为避免把旧结果误当新结果：
+## 当前限制
 
-- 推荐使用新的输出目录；
-- 或显式 `--force`，程序会备份 `run.json`/`manifest.json` 后再重建；
-- 旧目录中的历史实验文件不会被自动删除。
+1. **真实模型质量尚未验收**：本轮验证了协议、引用展开和失败处理，未连接外部模型做质量评测；两种后端都需要真实素材回归。
+2. **完整 5.2 小时视频尚未跑完**：耗材、耗时、内存和调用预算未知，不做承诺。
+3. **不做模型部署管理**：本地服务需自行启动。
+4. **不做说话人分离、外部事实核查、跨材料知识库、账号协作**。
+5. **修订不自动合并**：切分变化导致身份不匹配时报告冲突，不按顺序猜测。
+6. **离线 HTML 是导出物**：修订和重新整理在工作台完成，不在导出页完成。
 
 ---
 
-## 下一阶段
+## 从 0.2.x 升级
 
-1. **P5 语义增强**：接入可替换的 LLM 提供方，生成概念/关系/摘要/练习，但每条都保留证据引用和 `origin`。
-2. **学习闭环**：遮挡解释、关系补全、应用题、错题回看。
-3. **真实目标视频验收**：安装 MLX Whisper，测量 5 小时视频的转写时间、错误类型和内存占用；在此之前不给速度承诺。
-4. **跨材料**：多视频、讲义、笔记之间的概念合并与冲突保留。
-5. **交互界面**：在静态 HTML 验证需求后，再考虑 React/桌面端。
+- 知识包 schema 升到 3，新增总览、图示、覆盖范围和生成器信息。
+- 旧缓存没有新的完整哈希和修订指纹，会要求重建。
+- 建议用新输出目录，依次 `process → transcribe → ocr → knowledge → export → verify`。
+- 已有手工修改请先在工作台保存为修订，再重建。

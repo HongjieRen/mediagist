@@ -5,13 +5,14 @@ from __future__ import annotations
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Optional
+from typing import Optional, cast
 
 import typer
 from rich.console import Console
 from rich.table import Table
 
-from . import __version__, export, knowledge, manifest, ocr as ocr_mod, transcribe as transcribe_mod
+from . import __version__, export, knowledge, manifest, ocr as ocr_mod, revisions, transcribe as transcribe_mod
+from . import enrich as enrich_mod
 from . import project, verify as verify_mod
 from .config import Config
 from .models import Transcript
@@ -42,7 +43,7 @@ def _project_config(project_dir: Path, path: Optional[Path]) -> Config:
         evidence = manifest.load(project_dir)
     except Exception:
         return cfg
-    for section in ("transcribe", "ocr"):
+    for section in ("audio", "transcribe", "ocr"):
         saved = evidence.config.get(section, {})
         current = getattr(cfg, section)
         for key, value in saved.items():
@@ -228,11 +229,37 @@ def ocr(
 @app.command(name="knowledge")
 def knowledge_cmd(
     project_dir: Path = typer.Argument(..., help="Output directory from `process`"),
+    config_file: Optional[Path] = typer.Option(None, "--config", "-c"),
+    enrich: bool = typer.Option(
+        False, "--enrich/--skeleton", help="Use the configured model backend for semantic chapters"
+    ),
+    backend: Optional[str] = typer.Option(None, "--backend", help="local or cloud"),
+    model: Optional[str] = typer.Option(None, "--model"),
+    base_url: Optional[str] = typer.Option(None, "--base-url"),
+    max_calls: Optional[int] = typer.Option(None, "--max-calls"),
     force: bool = typer.Option(False, "--force"),
 ) -> None:
-    """Build the traceable knowledge skeleton from evidence."""
+    """Build the study manual: evidence-only skeleton, or model-enriched chapters."""
+    cfg = _config(config_file)
+    if backend:
+        cfg.enrich.backend = backend
+    if model:
+        cfg.enrich.model = model
+    if base_url:
+        cfg.enrich.base_url = base_url
+    if max_calls is not None:
+        cfg.enrich.max_calls = max_calls
+    provider = None
+    if enrich:
+        try:
+            provider = enrich_mod.resolve_provider(cfg)
+        except Exception as exc:
+            _handle(exc)
+            return
     try:
-        package = knowledge.build(project_dir, force=force)
+        package = knowledge.build(
+            project_dir, force=force, provider=provider, cfg=cfg
+        )
     except Exception as exc:
         _handle(exc)
         return
@@ -241,6 +268,106 @@ def knowledge_cmd(
         f"{len(package.units)} units · mode={package.mode}"
     )
     console.print(f"  {project_dir / 'knowledge' / 'knowledge.json'}")
+
+
+revisions_app = typer.Typer(help="List, add, delete or prune stable-identity corrections.")
+app.add_typer(revisions_app, name="revisions")
+
+
+@revisions_app.command("list")
+def revisions_list(project_dir: Path = typer.Argument(...)) -> None:
+    """Show every correction and whether it still matches current content."""
+    store = revisions.load(project_dir)
+    transcript = revisions._read_transcript(project_dir)
+    package = revisions._read_package(project_dir)
+    for item in revisions.statuses(store, transcript, package):
+        console.print(
+            f"[bold]{item.id}[/bold] {item.kind}/{item.field} "
+            f"[{'green' if item.status == 'active' else 'yellow'}]{item.status}"
+            f"[/] → {item.value[:60]}"
+        )
+
+
+@revisions_app.command("add")
+def revisions_add(
+    project_dir: Path = typer.Argument(...),
+    kind: str = typer.Option(..., "--kind", help="transcript | unit | chapter"),
+    key: str = typer.Option(..., "--key"),
+    field: str = typer.Option(..., "--field", help="text | title | summary | detail"),
+    value: str = typer.Option(..., "--value"),
+    note: Optional[str] = typer.Option(None, "--note"),
+) -> None:
+    """Store a correction against current content."""
+    try:
+        revision = revisions.add_edit(
+            project_dir,
+            kind=cast(revisions.TargetKind, kind),
+            key=key,
+            field=cast(revisions.TargetField, field),
+            value=value,
+            note=note,
+        )
+    except Exception as exc:
+        _handle(exc)
+        return
+    console.print(f"[green]✓[/green] {revision.id} stored")
+
+
+@revisions_app.command("delete")
+def revisions_delete(
+    project_dir: Path = typer.Argument(...),
+    revision_id: str = typer.Option(..., "--id"),
+) -> None:
+    """Remove a stored correction."""
+    if revisions.delete_edit(project_dir, revision_id):
+        console.print(f"[green]✓[/green] removed {revision_id}")
+    else:
+        _handle(KeyError(f"revision not found: {revision_id}"))
+
+
+@revisions_app.command("prune")
+def revisions_prune(
+    project_dir: Path = typer.Argument(...),
+    yes: bool = typer.Option(False, "--yes", help="Remove orphaned corrections"),
+) -> None:
+    """Remove corrections that no longer match rebuilt content."""
+    store = revisions.load(project_dir)
+    items = revisions.statuses(
+        store, revisions._read_transcript(project_dir), revisions._read_package(project_dir)
+    )
+    orphans = [item for item in items if item.status == "orphaned"]
+    if not orphans:
+        console.print("no orphaned corrections")
+        return
+    if not yes:
+        for item in orphans:
+            console.print(f"orphaned: {item.id} → {item.value[:60]}")
+        console.print("rerun with --yes to remove them")
+        return
+    for item in orphans:
+        revisions.remove(store, item.id)
+    revisions.save(project_dir, store)
+    console.print(f"[green]✓[/green] removed {len(orphans)} orphaned corrections")
+
+
+@app.command()
+def serve(
+    root: Path = typer.Option(Path("."), "--root", help="Directory containing project folders"),
+    host: str = typer.Option("127.0.0.1", "--host"),
+    port: int = typer.Option(8765, "--port"),
+    config_file: Optional[Path] = typer.Option(None, "--config", "-c"),
+    no_open: bool = typer.Option(False, "--no-open"),
+) -> None:
+    """Open the local study workspace (import, read, correct, export)."""
+    from . import serve as serve_mod
+
+    try:
+        serve_mod.run(
+            root, host=host, port=port, config_file=config_file,
+            open_browser=not no_open,
+        )
+    except Exception as exc:
+        _handle(exc)
 
 
 @app.command(name="export")
@@ -288,6 +415,7 @@ def doctor() -> None:
         ("pydantic", "pydantic"),
         ("mlx_whisper", "mlx-whisper (ASR)"),
         ("paddleocr", "paddleocr (OCR)"),
+        ("paddle", "paddlepaddle (OCR engine)"),
     ):
         try:
             imported = __import__(module)

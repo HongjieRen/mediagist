@@ -14,7 +14,7 @@ from typing import Protocol
 
 from . import checkpoint, manifest
 from .config import Config
-from .fingerprint import stable_hash, stage_fingerprint
+from .fingerprint import file_hash, stable_hash, stage_fingerprint
 from .models import EvidenceManifest, QualityIssue, SlideInfo
 
 
@@ -158,7 +158,13 @@ def ocr_project(
     fingerprint = stage_fingerprint(
         source=evidence.source,
         stage_config=cfg.section("ocr"),
-        extra={"slides": stable_hash([slide.slide_id for slide in slides])},
+        extra={
+            "slides": stable_hash([slide.model_dump(mode="json") for slide in slides]),
+            "selected": [
+                (slide.slide_id, file_hash(project_root / slide.file))
+                for slide in selected if (project_root / slide.file).is_file()
+            ],
+        },
     )
     index_path = project_root / "ocr" / "index.json"
     state = checkpoint.load(project_root)
@@ -170,6 +176,18 @@ def ocr_project(
             "slides": len(existing.get("slides", {})),
             "warnings": existing.get("warnings", []),
         }
+
+    # Preflight the entire selection before writing any page, not halfway through a run.
+    for slide in selected:
+        path = project_root / "ocr" / f"{slide.slide_id}.json"
+        if path.is_file():
+            existing = json.loads(path.read_text(encoding="utf-8"))
+            if not force and (
+                existing.get("user_edited") or existing.get("revision_note")
+                or any(line.get("original_text") is not None for line in existing.get("lines", []))
+            ):
+                raise OcrError("OCR contains user edits; use --force to back up and replace them")
+            checkpoint.backup(project_root, path, f"ocr-{slide.slide_id}")
 
     checkpoint.begin(project_root, state, "ocr", fingerprint)
     output_dir = project_root / "ocr"
@@ -210,6 +228,7 @@ def ocr_project(
                 "source_hash": evidence.source.content_hash,
                 "slide_id": slide.slide_id,
                 "file": slide.file,
+                "image_hash": file_hash(source),
                 "engine": active.name,
                 "language": cfg.ocr.lang,
                 "lines": lines,

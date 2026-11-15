@@ -15,8 +15,9 @@ import json
 from pathlib import Path
 from typing import Literal
 
-from . import checkpoint, manifest
-from .fingerprint import stable_hash, stage_fingerprint
+from . import checkpoint, manifest, revisions
+from . import enrich as enrich_mod
+from .fingerprint import file_hash, stable_hash, stage_fingerprint
 from .models import (
     Chapter,
     EvidenceManifest,
@@ -28,6 +29,7 @@ from .models import (
     SlideInfo,
     Transcript,
     TranscriptSegment,
+    Visual,
 )
 from .timeutil import ms_to_hms
 
@@ -47,13 +49,13 @@ def load_transcript(project_root: Path) -> Transcript | None:
 
 
 def _load_ocr(
-    project_root: Path, expected_source_hash: str
+    project_root: Path, evidence: EvidenceManifest
 ) -> tuple[dict[str, dict], list[QualityIssue]]:
     index_path = project_root / "ocr" / "index.json"
     if not index_path.is_file():
         return {}, []
     index = json.loads(index_path.read_text(encoding="utf-8"))
-    if index.get("source_hash") != expected_source_hash:
+    if index.get("source_hash") != evidence.source.content_hash:
         return {}, [
             QualityIssue(
                 code="ocr_source_mismatch",
@@ -62,11 +64,34 @@ def _load_ocr(
             )
         ]
     output: dict[str, dict] = {}
+    quality = [QualityIssue.model_validate(item) for item in index.get("warnings", [])]
+    slides = {slide.slide_id: slide for slide in evidence.slides}
     for slide_id, relative in index.get("slides", {}).items():
         path = project_root / relative
-        if path.is_file():
-            output[slide_id] = json.loads(path.read_text(encoding="utf-8"))
-    return output, []
+        slide = slides.get(slide_id)
+        if not path.is_file() or slide is None:
+            quality.append(QualityIssue(
+                code="ocr_artifact_missing", ref=slide_id,
+                message=f"OCR page or slide missing for {slide_id}; rerun `mediagist ocr`",
+            ))
+            continue
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        image = project_root / slide.file
+        if (
+            payload.get("source_hash") != evidence.source.content_hash
+            or payload.get("slide_id") != slide_id
+            or payload.get("file") != slide.file
+            or not image.is_file()
+            or payload.get("image_hash") != file_hash(image)
+        ):
+            quality.append(QualityIssue(
+                code="ocr_image_mismatch", ref=slide_id,
+                message=f"OCR image identity changed for {slide_id}; rerun `mediagist ocr`",
+                severity="warning",
+            ))
+            continue
+        output[slide_id] = payload
+    return output, quality
 
 
 def _split_chapters(segments: list[TranscriptSegment]) -> list[list[TranscriptSegment]]:
@@ -131,6 +156,27 @@ def _safe_range(start_ms: int, end_ms: int, duration_ms: int) -> tuple[int, int]
     return start, end
 
 
+def slide_timeline(evidence: EvidenceManifest) -> list[SlideInfo]:
+    """Expand all appearances, retaining changes and returns but not repeat samples."""
+    events: dict[int, SlideInfo] = {}
+    for slide in evidence.slides:
+        if slide.status == "filtered":
+            continue
+        for ts in {slide.ts_ms, *(occ.ts_ms for occ in slide.occurrences)}:
+            if evidence.duration_ms <= 0 or ts > evidence.duration_ms + 1000:
+                continue
+            ts = min(ts, evidence.duration_ms - 1)
+            if ts in events and events[ts].slide_id != slide.slide_id:
+                raise KnowledgeError(f"conflicting slide appearances at {ts} ms")
+            events[ts] = slide.model_copy(update={"ts_ms": ts})
+    timeline: list[SlideInfo] = []
+    for ts in sorted(events):
+        slide = events[ts]
+        if not timeline or timeline[-1].slide_id != slide.slide_id:
+            timeline.append(slide)
+    return timeline
+
+
 def _segments_within(
     segments: list[TranscriptSegment], start_ms: int, end_ms: int
 ) -> list[TranscriptSegment]:
@@ -167,29 +213,23 @@ def _build_with_transcript(
     segments = sorted(transcript.segments, key=lambda item: item.start_ms)
     grouped = _split_chapters(segments)
 
-    slide_by_ts = sorted(evidence.slides, key=lambda slide: slide.ts_ms)
+    slide_by_ts = slide_timeline(evidence)
 
     for chapter_index, chapter_segments in enumerate(grouped, start=1):
         chapter_id = f"chapter_{chapter_index:04d}"
         chapter_start = chapter_segments[0].start_ms
-        chapter_end = chapter_segments[-1].end_ms
+        chapter_end = max(segment.end_ms for segment in chapter_segments)
         chapter_title = f"{ms_to_hms(chapter_start)}–{ms_to_hms(chapter_end)}"
         title_origin: Literal["time_range", "slide_ocr"] = "time_range"
 
-        slides_in_chapter = [
-            slide
-            for slide in slide_by_ts
-            if chapter_start <= slide.ts_ms < chapter_end
-        ]
+        active = next((slide for slide in reversed(slide_by_ts) if slide.ts_ms <= chapter_start), None)
         chapter_unit_ids: list[str] = []
 
-        boundaries: list[tuple[int, object | None]] = [(chapter_start, None)]
-        for candidate_slide in slides_in_chapter:
-            if candidate_slide.ts_ms > chapter_start + 500:
-                boundaries.append((candidate_slide.ts_ms, candidate_slide))
-            else:
-                boundaries[0] = (chapter_start, candidate_slide)
-        boundaries.sort(key=lambda item: item[0])
+        boundaries: list[tuple[int, SlideInfo | None]] = [(chapter_start, active)]
+        boundaries.extend(
+            (slide.ts_ms, slide) for slide in slide_by_ts
+            if chapter_start < slide.ts_ms < chapter_end
+        )
 
         for block_index, (block_start, boundary_slide) in enumerate(boundaries):
             block_end = (
@@ -207,7 +247,7 @@ def _build_with_transcript(
                 slide_ocr = ocr.get(slide.slide_id, {})
                 ocr_text = str(slide_ocr.get("text", "")).strip()
                 ocr_title = _title_candidate(ocr_text) if use_ocr_titles else ""
-                title = ocr_title or f"画面 {ms_to_hms(slide.ts_ms)}"
+                title = ocr_title or f"画面 {ms_to_hms(block_start)}"
                 if title_origin == "time_range" and ocr_title:
                     chapter_title = ocr_title
                     title_origin = "slide_ocr"
@@ -215,7 +255,7 @@ def _build_with_transcript(
                     EvidenceRef(
                         kind="slide",
                         ref_id=slide.slide_id,
-                        start_ms=slide.ts_ms,
+                        start_ms=block_start,
                         end_ms=block_end,
                     )
                 ] + _transcript_refs(block_segments)
@@ -320,7 +360,7 @@ def _build_without_transcript(
     chapters: list[Chapter] = []
     units: list[KnowledgeUnit] = []
     relations: list[Relation] = []
-    slides = sorted(evidence.slides, key=lambda item: item.ts_ms)
+    slides = slide_timeline(evidence)
     groups = _group_slides(slides)
 
     for chapter_index, group in enumerate(groups, start=1):
@@ -401,21 +441,17 @@ def _build_without_transcript(
     return chapters, units, relations, quality
 
 
-def build(project_root: Path, *, force: bool = False) -> KnowledgePackage:
-    evidence = manifest.load(project_root)
-    transcript = load_transcript(project_root)
-    if transcript is not None and transcript.source_hash != evidence.source.content_hash:
-        raise KnowledgeError(
-            "transcript belongs to a different source; rerun `mediagist transcribe`"
-        )
-    ocr, ocr_quality = _load_ocr(project_root, evidence.source.content_hash)
-
-    state = checkpoint.load(project_root)
-    if state is None:
-        raise KnowledgeError("run state missing; run `mediagist process` first")
-    fingerprint = stage_fingerprint(
+def input_fingerprint(
+    evidence: EvidenceManifest,
+    transcript: Transcript | None,
+    ocr: dict[str, dict],
+    ocr_quality: list[QualityIssue],
+    revision_hash: str = "",
+    generator: dict | None = None,
+) -> str:
+    return stage_fingerprint(
         source=evidence.source,
-        stage_config={"knowledge": "skeleton-v1"},
+        stage_config={"knowledge": "skeleton-v3", "generator": generator or {}},
         extra={
             "transcript": stable_hash(
                 [segment.model_dump(mode="json") for segment in transcript.segments]
@@ -423,7 +459,75 @@ def build(project_root: Path, *, force: bool = False) -> KnowledgePackage:
             if transcript
             else None,
             "ocr": stable_hash(ocr),
+            "ocr_quality": [issue.model_dump(mode="json") for issue in ocr_quality],
+            "slides": [slide.model_dump(mode="json") for slide in evidence.slides],
+            "profile": evidence.config.get("profile", "slides"),
+            "revisions": revision_hash,
         },
+    )
+
+
+def validate_current(
+    project_root: Path, package: KnowledgePackage,
+    evidence: EvidenceManifest, transcript: Transcript | None,
+) -> None:
+    """Publishing must check both references and freshness, not just object IDs."""
+    validate(package, evidence, transcript)
+    ocr, quality = _load_ocr(project_root, evidence)
+    store = revisions.load(project_root, evidence.source.content_hash)
+    effective = transcript
+    if transcript is not None:
+        effective, _ = revisions.apply_transcript(transcript, store)
+    state = checkpoint.load(project_root)
+    record = state.stages.get("knowledge") if state else None
+    expected = input_fingerprint(
+        evidence, effective, ocr, quality,
+        revisions.hash_of(store), package.generator,
+    )
+    if (
+        record is None or record.status != "complete"
+        or record.fingerprint != expected
+    ):
+        raise KnowledgeError("knowledge is out of date; run `mediagist knowledge` before export")
+
+
+def build(
+    project_root: Path,
+    *,
+    force: bool = False,
+    provider: enrich_mod.EnrichmentProvider | None = None,
+    cfg=None,
+) -> KnowledgePackage:
+    from .config import Config
+
+    cfg = cfg or Config.load()
+    evidence = manifest.load(project_root)
+    raw_transcript = load_transcript(project_root)
+    if (
+        raw_transcript is not None
+        and raw_transcript.source_hash != evidence.source.content_hash
+    ):
+        raise KnowledgeError(
+            "transcript belongs to a different source; rerun `mediagist transcribe`"
+        )
+    store = revisions.load(project_root, evidence.source.content_hash)
+    transcript = raw_transcript
+    revision_issues: list[QualityIssue] = []
+    if raw_transcript is not None:
+        transcript, revision_issues = revisions.apply_transcript(raw_transcript, store)
+    ocr, ocr_quality = _load_ocr(project_root, evidence)
+    state = checkpoint.load(project_root)
+    if state is None:
+        raise KnowledgeError("run state missing; run `mediagist process` first")
+
+    generator = {
+        "mode": "enriched" if provider is not None else "skeleton",
+        "provider": getattr(provider, "name", "") if provider is not None else "",
+        "model": getattr(provider, "model", "") if provider is not None else "",
+        "prompt": enrich_mod.PROMPT_VERSION if provider is not None else "skeleton-v3",
+    }
+    fingerprint = input_fingerprint(
+        evidence, transcript, ocr, ocr_quality, revisions.hash_of(store), generator
     )
     knowledge_path = project_root / "knowledge" / "knowledge.json"
     if (
@@ -431,42 +535,117 @@ def build(project_root: Path, *, force: bool = False) -> KnowledgePackage:
         and checkpoint.is_complete(project_root, state, "knowledge", fingerprint)
         and knowledge_path.is_file()
     ):
-        return KnowledgePackage.model_validate_json(
+        cached = KnowledgePackage.model_validate_json(
             knowledge_path.read_text(encoding="utf-8")
         )
+        validate(cached, evidence, transcript)
+        return cached
+
+    previous = load(project_root) if knowledge_path.is_file() else None
+    if previous is not None:
+        lost = revisions.uncovered_edits(previous, store)
+        if lost and not force:
+            raise KnowledgeError(
+                "knowledge contains manual edits that are not stored as revisions "
+                f"({', '.join(lost[:5])}); save them as revisions, or use --force "
+                "to back up and replace them."
+            )
+        if force:
+            checkpoint.backup(project_root, knowledge_path, "knowledge")
 
     checkpoint.begin(project_root, state, "knowledge", fingerprint)
     try:
         use_ocr_titles = str(evidence.config.get("profile", "slides")) != "talk"
-        if transcript and transcript.segments:
-            chapters, units, relations, quality = _build_with_transcript(
+        quality: list[QualityIssue] = [*revision_issues]
+        overview = None
+        visuals: list[Visual] = []
+        coverage: dict[str, int] = {}
+        if provider is not None:
+            if transcript is None or not transcript.segments:
+                raise KnowledgeError("semantic enrichment needs a transcript")
+            result = enrich_mod.enrich(
+                evidence,
+                transcript,
+                ocr,
+                provider,
+                cfg,
+                root=project_root,
+                timeline=slide_timeline(evidence),
+            )
+            chapters = result.chapters
+            units = result.units
+            relations = result.relations
+            overview = result.overview
+            visuals = result.visuals
+            coverage = result.coverage
+            quality.extend(result.quality)
+            quality.append(
+                QualityIssue(
+                    code="enrichment_model",
+                    message=(
+                        f"章节与归纳由模型整理（{generator['model']}），"
+                        "每条均可展开原文核对；模型归纳不等于事实核验"
+                    ),
+                    severity="info",
+                )
+            )
+            if coverage.get("blocks_used", 0) < coverage.get("blocks_total", 0):
+                quality.append(
+                    QualityIssue(
+                        code="enrichment_partial",
+                        message=(
+                            f"仅整理了 {coverage.get('blocks_used', 0)}/"
+                            f"{coverage.get('blocks_total', 0)} 个证据块，"
+                            "未覆盖部分不会出现在正文"
+                        ),
+                        severity="warning",
+                    )
+                )
+        elif transcript and transcript.segments:
+            chapters, units, relations, structural = _build_with_transcript(
                 evidence, transcript, ocr, use_ocr_titles=use_ocr_titles
             )
+            quality.extend(structural)
         else:
-            chapters, units, relations, quality = _build_without_transcript(
+            chapters, units, relations, structural = _build_without_transcript(
                 evidence, ocr, use_ocr_titles=use_ocr_titles
             )
+            quality.extend(structural)
         quality = [*ocr_quality, *quality]
 
-        quality.insert(
-            0,
-            QualityIssue(
-                code="semantic_extraction_not_run",
-                message=(
-                    "当前为证据整理版：按时间和画面切分，未生成语义摘要、"
-                    "概念关系或练习题。原文、时间定位和画面均可核对。"
+        if provider is None:
+            quality.insert(
+                0,
+                QualityIssue(
+                    code="semantic_extraction_not_run",
+                    message=(
+                        "当前为证据整理版：按时间和画面切分，未生成语义摘要、"
+                        "概念关系或练习题。原文、时间定位和画面均可核对。"
+                    ),
+                    severity="info",
                 ),
-                severity="info",
-            ),
+            )
+        units, chapters = revisions.carry_identities(
+            evidence.source.content_hash,
+            units,
+            chapters,
+            previous.units if previous is not None else [],
+            previous.chapters if previous is not None else [],
         )
         package = KnowledgePackage(
             source_hash=evidence.source.content_hash,
-            mode="skeleton",
+            mode="enriched" if provider is not None else "skeleton",
+            overview=overview,
             chapters=chapters,
             units=units,
             relations=relations,
+            visuals=visuals,
+            coverage=coverage,
             quality=quality,
+            generator=generator,
         )
+        package, overlay_issues = revisions.apply_package(package, store)
+        package.quality = [*package.quality, *overlay_issues]
         validate(package, evidence, transcript)
         checkpoint.atomic_write_json(
             knowledge_path, package.model_dump(mode="json")
@@ -481,7 +660,7 @@ def build(project_root: Path, *, force: bool = False) -> KnowledgePackage:
         "knowledge",
         fingerprint,
         [knowledge_path],
-        warnings=[issue.message for issue in quality],
+        warnings=[issue.message for issue in package.quality],
     )
     return package
 
@@ -501,34 +680,95 @@ def validate(
     """Fail closed when a published object points at missing evidence."""
     errors: list[str] = []
     duration = evidence.duration_ms
-    segment_ids = {segment.id for segment in transcript.segments} if transcript else set()
-    slide_ids = {slide.slide_id for slide in evidence.slides}
+    segments = {segment.id: segment for segment in transcript.segments} if transcript else {}
+    slides = {slide.slide_id: slide for slide in evidence.slides}
     unit_ids = {unit.id for unit in package.units}
     chapter_ids = {chapter.id for chapter in package.chapters}
+    if package.source_hash != evidence.source.content_hash:
+        errors.append("knowledge belongs to a different source")
+    if transcript and transcript.source_hash != evidence.source.content_hash:
+        errors.append("transcript belongs to a different source")
+    timeline = slide_timeline(evidence)
+    display_ranges: dict[str, list[tuple[int, int]]] = {}
+    for index, slide in enumerate(timeline):
+        end = timeline[index + 1].ts_ms if index + 1 < len(timeline) else duration
+        display_ranges.setdefault(slide.slide_id, []).append((slide.ts_ms, end))
 
+    def check_ref(owner: str, ref: EvidenceRef) -> None:
+        start, end = ref.start_ms, ref.end_ms
+        if start is None or end is None or not 0 <= start < end <= duration:
+            errors.append(f"{owner} has missing or invalid evidence time range: {ref.ref_id}")
+            return
+        if ref.kind == "transcript":
+            segment = segments.get(ref.ref_id)
+            if segment is None:
+                errors.append(f"{owner} references missing transcript {ref.ref_id}")
+            elif not segment.start_ms <= start < end <= segment.end_ms:
+                errors.append(f"{owner} range does not match transcript {ref.ref_id}")
+        elif ref.kind == "slide":
+            if ref.ref_id not in slides:
+                errors.append(f"{owner} references missing slide {ref.ref_id}")
+            elif not any(a <= start < end <= b for a, b in display_ranges.get(ref.ref_id, [])):
+                errors.append(f"{owner} range does not match slide appearance {ref.ref_id}")
+        elif ref.kind == "source_span":
+            if ref.ref_id != evidence.source.content_hash:
+                errors.append(f"{owner} source_span references a different source")
+        else:
+            errors.append(f"{owner} references unresolved user note {ref.ref_id}")
+
+    unit_keys = [unit.key for unit in package.units if unit.key]
+    if len(unit_keys) != len(set(unit_keys)):
+        errors.append("duplicate unit identity keys")
+    chapter_keys = [chapter.key for chapter in package.chapters if chapter.key]
+    if len(chapter_keys) != len(set(chapter_keys)):
+        errors.append("duplicate chapter identity keys")
+
+    membership: dict[str, str] = {}
     for chapter in package.chapters:
-        if chapter.end_ms > duration + 1000:
-            errors.append(f"{chapter.id} ends beyond source duration")
+        if not 0 <= chapter.start_ms < chapter.end_ms <= duration:
+            errors.append(f"{chapter.id} has invalid chapter range")
         for unit_id in chapter.unit_ids:
             if unit_id not in unit_ids:
                 errors.append(f"{chapter.id} references missing unit {unit_id}")
+            if unit_id in membership:
+                errors.append(f"{unit_id} belongs to multiple chapter entries")
+            membership[unit_id] = chapter.id
 
     for unit in package.units:
         if unit.chapter_id not in chapter_ids:
             errors.append(f"{unit.id} references missing chapter {unit.chapter_id}")
+        if membership.get(unit.id) != unit.chapter_id:
+            errors.append(f"{unit.id} chapter membership is inconsistent")
         if not unit.evidence:
             errors.append(f"{unit.id} has no evidence")
         for ref in unit.evidence:
-            if ref.kind == "transcript" and ref.ref_id not in segment_ids:
-                errors.append(f"{unit.id} references missing transcript {ref.ref_id}")
-            if ref.kind == "slide" and ref.ref_id not in slide_ids:
-                errors.append(f"{unit.id} references missing slide {ref.ref_id}")
+            check_ref(unit.id, ref)
+
+    if package.overview is not None:
+        if not package.overview.thesis.strip():
+            errors.append("overview thesis is empty")
+        if not package.overview.evidence:
+            errors.append("overview has no evidence")
+        for ref in package.overview.evidence:
+            check_ref("overview", ref)
+    elif package.mode == "enriched":
+        errors.append("enriched material is missing its overview")
+
+    for visual in package.visuals:
+        if visual.chapter_id not in chapter_ids:
+            errors.append(f"{visual.id} references missing chapter {visual.chapter_id}")
+        for ref in visual.evidence:
+            check_ref(visual.id, ref)
 
     for relation in package.relations:
         if relation.source_id not in unit_ids and relation.source_id not in chapter_ids:
             errors.append(f"{relation.id} has missing source {relation.source_id}")
         if relation.target_id not in unit_ids and relation.target_id not in chapter_ids:
             errors.append(f"{relation.id} has missing target {relation.target_id}")
+        for ref in relation.evidence:
+            check_ref(relation.id, ref)
+        if relation.origin != "structure" and not relation.evidence:
+            errors.append(f"{relation.id} has no evidence")
 
     if errors:
         raise KnowledgeError("knowledge package failed validation: " + "; ".join(errors[:10]))

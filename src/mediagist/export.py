@@ -1,16 +1,33 @@
-"""Portable exports: Markdown notes and an offline HTML evidence viewer."""
+"""Portable exports: Markdown study notes and an offline HTML study manual."""
 
 from __future__ import annotations
 
 import html
+import json
 import os
 from pathlib import Path
 from urllib.parse import quote
 
 from . import knowledge as knowledge_mod
 from . import manifest
-from .models import EvidenceManifest, KnowledgeUnit
+from .knowledge import _NON_TITLE
+from .models import (
+    EvidenceManifest,
+    EvidenceRef,
+    KnowledgePackage,
+    KnowledgeUnit,
+    SlideInfo,
+    Visual,
+)
 from .timeutil import ms_to_hms
+
+
+def _load(project_root: Path) -> tuple[EvidenceManifest, KnowledgePackage]:
+    evidence = manifest.load(project_root)
+    package = knowledge_mod.load(project_root)
+    transcript = knowledge_mod.load_transcript(project_root)
+    knowledge_mod.validate_current(project_root, package, evidence, transcript)
+    return evidence, package
 
 
 def _video_relative(evidence: EvidenceManifest, export_dir: Path) -> str:
@@ -26,25 +43,84 @@ def _slide_relative(slide_file: str) -> str:
 
 
 def _source_link(evidence: EvidenceManifest, export_dir: Path, ts_ms: int) -> str:
-    relative = _video_relative(evidence, export_dir)
-    return f"{relative}#t={ts_ms / 1000:.1f}"
+    return f"{_video_relative(evidence, export_dir)}#t={ts_ms / 1000:.1f}"
+
+
+def _ocr_texts(project_root: Path) -> dict[str, str]:
+    index_path = project_root / "ocr" / "index.json"
+    if not index_path.is_file():
+        return {}
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    output: dict[str, str] = {}
+    for slide_id, relative in index.get("slides", {}).items():
+        path = project_root / relative
+        if path.is_file():
+            output[slide_id] = str(
+                json.loads(path.read_text(encoding="utf-8")).get("text", "")
+            )
+    return output
+
+
+def _is_noise(text: str) -> bool:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return False
+    meaningful = [
+        line
+        for line in lines
+        if len(line) >= 4
+        and line.lower().replace(" ", "") not in _NON_TITLE
+        and len(set(line)) > 2
+    ]
+    return not meaningful
+
+
+def _slide_refs(unit: KnowledgeUnit) -> list[EvidenceRef]:
+    return [ref for ref in unit.evidence if ref.kind == "slide"]
+
+
+def _unit_images(
+    unit: KnowledgeUnit,
+    evidence: EvidenceManifest,
+    ocr: dict[str, str],
+    limit: int = 2,
+) -> list[tuple[EvidenceRef, SlideInfo]]:
+    seen: list[tuple[EvidenceRef, SlideInfo]] = []
+    for ref in _slide_refs(unit):
+        slide = next(
+            (item for item in evidence.slides if item.slide_id == ref.ref_id), None
+        )
+        if slide is None or any(existing.slide_id == slide.slide_id for _, existing in seen):
+            continue
+        if _is_noise(ocr.get(slide.slide_id, "")):
+            continue
+        seen.append((ref, slide))
+        if len(seen) >= limit:
+            break
+    return seen
+
+
+def _ref_time(ref: EvidenceRef) -> int:
+    return ref.start_ms or 0
 
 
 def export_markdown(project_root: Path) -> Path:
-    evidence = manifest.load(project_root)
-    package = knowledge_mod.load(project_root)
+    evidence, package = _load(project_root)
     export_dir = project_root / "knowledge"
     export_dir.mkdir(parents=True, exist_ok=True)
     target = export_dir / "notes.md"
+    transcript = knowledge_mod.load_transcript(project_root)
+    segments = {segment.id: segment for segment in transcript.segments} if transcript else {}
+    ocr = _ocr_texts(project_root)
 
     lines: list[str] = []
     title = Path(evidence.source.path).stem
-    lines.append(f"# {title} · 学习笔记")
+    lines.append(f"# {title} · 学习手册")
     lines.append("")
     lines.append(
         f"> 时长 {ms_to_hms(evidence.duration_ms)} · "
         f"画面 {len(evidence.slides)} 张 · "
-        f"模式：{'证据整理版' if package.mode == 'skeleton' else '语义增强版'}"
+        f"模式：{'语义整理版' if package.mode == 'enriched' else '证据整理版'}"
     )
     lines.append("")
     for issue in package.quality:
@@ -52,7 +128,40 @@ def export_markdown(project_root: Path) -> Path:
             lines.append(f"> ⚠️ {issue.message}")
     lines.append("")
 
+    if package.overview is not None:
+        overview = package.overview
+        lines.append("## 总览")
+        lines.append("")
+        if overview.thesis:
+            lines.append(overview.thesis)
+            lines.append("")
+        if overview.key_questions:
+            lines.append("### 关键问题")
+            lines.append("")
+            lines.extend(f"- {item}" for item in overview.key_questions)
+            lines.append("")
+        if overview.takeaways:
+            lines.append("### 主要结论")
+            lines.append("")
+            lines.extend(f"- {item}" for item in overview.takeaways)
+            lines.append("")
+        if overview.limits:
+            lines.append("### 阅读时注意")
+            lines.append("")
+            lines.extend(f"- {item}" for item in overview.limits)
+            lines.append("")
+        if overview.evidence:
+            first = min(_ref_time(ref) for ref in overview.evidence)
+            lines.append(
+                f"[总览依据](<{_source_link(evidence, export_dir, first)}>)"
+            )
+            lines.append("")
+
     units_by_id = {unit.id: unit for unit in package.units}
+    visuals_by_chapter: dict[str, list[Visual]] = {}
+    for visual in package.visuals:
+        visuals_by_chapter.setdefault(visual.chapter_id, []).append(visual)
+
     for chapter in package.chapters:
         lines.append(f"## {chapter.title}")
         lines.append("")
@@ -61,32 +170,41 @@ def export_markdown(project_root: Path) -> Path:
             f"[打开原片](<{_source_link(evidence, export_dir, chapter.start_ms)}>)"
         )
         lines.append("")
+        if chapter.summary:
+            lines.append(chapter.summary)
+            lines.append("")
+        for visual in visuals_by_chapter.get(chapter.id, []):
+            lines.extend(_visual_markdown(visual))
         for unit_id in chapter.unit_ids:
             unit = units_by_id.get(unit_id)
             if unit is None:
                 continue
-            lines.append(f"### {unit.title}")
+            start = _ref_time(unit.evidence[0]) if unit.evidence else chapter.start_ms
+            badge = " · 人工修订" if unit.user_edited else (
+                " · 模型归纳" if unit.origin == "model" else ""
+            )
+            lines.append(f"### {unit.title}{badge}")
             lines.append("")
             lines.append(
-                f"`{ms_to_hms(unit.evidence[0].start_ms or 0)}` · "
-                f"[回看](<{_source_link(evidence, export_dir, unit.evidence[0].start_ms or 0)}>)"
+                f"`{ms_to_hms(start)}` · [回看](<{_source_link(evidence, export_dir, start)}>)"
             )
             lines.append("")
             lines.append(unit.summary)
             lines.append("")
-            slide_refs = [ref for ref in unit.evidence if ref.kind == "slide"]
-            for ref in slide_refs:
-                slide = next(
-                    (item for item in evidence.slides if item.slide_id == ref.ref_id), None
-                )
-                if slide:
-                    lines.append(f"![]({_slide_relative(slide.file)})")
-                    lines.append("")
-            if unit.detail:
-                lines.append("<details>")
-                lines.append("<summary>原文与画面文字</summary>")
+            if unit.conditions:
+                lines.append("适用条件：")
                 lines.append("")
-                lines.append(unit.detail)
+                lines.extend(f"- {item}" for item in unit.conditions)
+                lines.append("")
+            for ref, slide in _unit_images(unit, evidence, ocr):
+                lines.append(f"![]({_slide_relative(slide.file)})")
+                lines.append("")
+            detail = _unit_detail(unit, segments, ocr)
+            if detail:
+                lines.append("<details>")
+                lines.append("<summary>原文证据</summary>")
+                lines.append("")
+                lines.append(detail)
                 lines.append("")
                 lines.append("</details>")
                 lines.append("")
@@ -97,60 +215,222 @@ def export_markdown(project_root: Path) -> Path:
     return target
 
 
-def _render_unit(unit: KnowledgeUnit, evidence: EvidenceManifest, export_dir: Path) -> str:
-    start = unit.evidence[0].start_ms if unit.evidence else 0
-    start = start or 0
-    slide_refs = [ref for ref in unit.evidence if ref.kind == "slide"]
-    images: list[str] = []
-    for ref in slide_refs:
-        slide = next((item for item in evidence.slides if item.slide_id == ref.ref_id), None)
-        if slide:
-            images.append(
-                '<figure><img loading="lazy" src="{}" alt="{}">'
-                '<figcaption>{}</figcaption></figure>'.format(
-                    html.escape(_slide_relative(slide.file)),
-                    html.escape(slide.slide_id),
-                    html.escape(ms_to_hms(slide.ts_ms)),
-                )
+def _unit_detail(
+    unit: KnowledgeUnit,
+    segments: dict,
+    ocr: dict[str, str],
+) -> str:
+    parts: list[str] = []
+    transcript_refs = [ref for ref in unit.evidence if ref.kind == "transcript"]
+    if transcript_refs:
+        text = "\n".join(
+            f"[{ms_to_hms(segment.start_ms)}] {segment.text}"
+            for segment in (
+                segments.get(ref.ref_id) for ref in transcript_refs
             )
-    detail = ""
-    if unit.detail:
-        detail = (
-            "<details><summary>原文与画面文字</summary><pre>{}</pre></details>".format(
-                html.escape(unit.detail)
-            )
+            if segment is not None
         )
+        if text:
+            parts.append(f"【演讲原文】\n{text}")
+    slide_refs = [ref for ref in unit.evidence if ref.kind == "slide"]
+    slide_text = "\n".join(
+        f"[{ref.ref_id}] {ocr.get(ref.ref_id, '')}".strip()
+        for ref in slide_refs
+        if ocr.get(ref.ref_id)
+    )
+    if slide_text:
+        parts.append(f"【画面文字】\n{slide_text}")
+    return "\n\n".join(parts)
+
+
+def _unit_detail_html(unit: KnowledgeUnit, segments: dict, ocr: dict[str, str]) -> str:
+    detail = _unit_detail(unit, segments, ocr)
+    if not detail:
+        return ""
+    return (
+        "<details><summary>原文证据</summary>"
+        f"<pre>{html.escape(detail)}</pre></details>"
+    )
+
+
+def _visual_markdown(visual: Visual) -> list[str]:
+    lines = [f"**{visual.title}**", ""]
+    if visual.kind == "steps":
+        lines.extend(f"{index}. {step}" for index, step in enumerate(visual.steps, 1))
+    elif visual.kind == "comparison":
+        lines.append("| " + " | ".join(visual.columns) + " |")
+        lines.append("|" + "|".join(["---"] * len(visual.columns)) + "|")
+        for row in visual.rows:
+            lines.append(f"| {row.label} | " + " | ".join(row.values) + " |")
+    else:
+        lines.extend(
+            f"- {edge.source} → {edge.target}"
+            + (f"（{edge.label}）" if edge.label else "")
+            for edge in visual.edges
+        )
+    lines.append("")
+    return lines
+
+
+def _svg_relations(visual: Visual) -> str:
+    import math
+
+    count = max(1, len(visual.nodes))
+    positions = {}
+    for index, node in enumerate(visual.nodes):
+        angle = (2 * math.pi * index / count) - math.pi / 2
+        positions[node] = (160 + 95 * math.cos(angle), 110 + 82 * math.sin(angle))
+    parts = [
+        '<svg viewBox="0 0 320 220" class="relations" role="img" '
+        f'aria-label="{html.escape(visual.title)}">',
+        '<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" '
+        'orient="auto"><path d="M0,0 L7,3 L0,6 Z" fill="#5d6a75"/></marker></defs>',
+    ]
+    for edge in visual.edges:
+        x1, y1 = positions[edge.source]
+        x2, y2 = positions[edge.target]
+        parts.append(
+            f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" '
+            'stroke="#8a97a1" stroke-width="1.5" marker-end="url(#arrow)"/>'
+        )
+    for node, (x, y) in positions.items():
+        parts.append(
+            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="34" fill="#e4efe9" '
+            'stroke="#0b6b5d"/>'
+        )
+        parts.append(
+            f'<text x="{x:.1f}" y="{y + 4:.1f}" text-anchor="middle" '
+            f'font-size="10">{html.escape(node[:18])}</text>'
+        )
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def _visual_html(visual: Visual) -> str:
+    if visual.kind == "steps":
+        body = "<ol class='steps'>" + "".join(
+            f"<li>{html.escape(step)}</li>" for step in visual.steps
+        ) + "</ol>"
+    elif visual.kind == "comparison":
+        head = "".join(f"<th>{html.escape(column)}</th>" for column in visual.columns)
+        rows = "".join(
+            "<tr><th>{}</th>{}</tr>".format(
+                html.escape(row.label),
+                "".join(f"<td>{html.escape(value)}</td>" for value in row.values),
+            )
+            for row in visual.rows
+        )
+        body = f"<table><thead><tr><th></th>{head}</tr></thead><tbody>{rows}</tbody></table>"
+    else:
+        body = _svg_relations(visual)
+    return (
+        f"<figure class='visual'><figcaption>{html.escape(visual.title)}</figcaption>"
+        f"{body}</figure>"
+    )
+
+
+def _render_unit(
+    unit: KnowledgeUnit,
+    evidence: EvidenceManifest,
+    export_dir: Path,
+    segments: dict,
+    ocr: dict[str, str],
+) -> str:
+    start = _ref_time(unit.evidence[0]) if unit.evidence else 0
+    images = "".join(
+        "<figure><img loading='lazy' src='{}' alt='{}'>"
+        "<figcaption>{}</figcaption></figure>".format(
+            html.escape(_slide_relative(slide.file)),
+            html.escape(slide.slide_id),
+            html.escape(ms_to_hms(_ref_time(ref))),
+        )
+        for ref, slide in _unit_images(unit, evidence, ocr)
+    )
+    badge = ""
+    if unit.user_edited:
+        badge = "<span class='badge user'>人工修订</span>"
+    elif unit.origin == "model":
+        badge = "<span class='badge model'>模型归纳</span>"
+    conditions = ""
+    if unit.conditions:
+        conditions = "<ul class='conditions'>" + "".join(
+            f"<li>{html.escape(item)}</li>" for item in unit.conditions
+        ) + "</ul>"
     return f"""
     <article class="unit" data-search="{html.escape((unit.title + ' ' + unit.summary + ' ' + (unit.detail or '')).lower())}">
       <header>
-        <h3>{html.escape(unit.title)}</h3>
+        <h3>{html.escape(unit.title)} {badge}</h3>
         <button class="seek" data-ms="{start}">{html.escape(ms_to_hms(start))}</button>
       </header>
       <p class="summary">{html.escape(unit.summary)}</p>
-      {''.join(images)}
-      {detail}
+      {conditions}
+      {images}
+      {_unit_detail_html(unit, segments, ocr)}
     </article>
     """
 
 
 def export_html(project_root: Path) -> Path:
-    evidence = manifest.load(project_root)
-    package = knowledge_mod.load(project_root)
+    evidence, package = _load(project_root)
     export_dir = project_root / "knowledge"
     export_dir.mkdir(parents=True, exist_ok=True)
     target = export_dir / "index.html"
+    transcript = knowledge_mod.load_transcript(project_root)
+    segments = {segment.id: segment for segment in transcript.segments} if transcript else {}
+    ocr = _ocr_texts(project_root)
 
     units_by_id = {unit.id: unit for unit in package.units}
-    chapters_html: list[str] = []
+    visuals_by_chapter: dict[str, list[Visual]] = {}
+    for visual in package.visuals:
+        visuals_by_chapter.setdefault(visual.chapter_id, []).append(visual)
+
     nav_html: list[str] = []
-    for chapter in package.chapters:
-        nav_html.append(
-            f'<a href="#{chapter.id}">{html.escape(chapter.title)}</a>'
+    chapters_html: list[str] = []
+    if package.overview is not None:
+        nav_html.append('<a href="#overview">总览</a>')
+        overview = package.overview
+        blocks = []
+        if overview.thesis:
+            blocks.append(f"<p class='thesis'>{html.escape(overview.thesis)}</p>")
+        for heading, items in (
+            ("关键问题", overview.key_questions),
+            ("主要结论", overview.takeaways),
+            ("阅读时注意", overview.limits),
+        ):
+            if items:
+                blocks.append(
+                    f"<h3>{heading}</h3><ul>"
+                    + "".join(f"<li>{html.escape(item)}</li>" for item in items)
+                    + "</ul>"
+                )
+        if overview.evidence:
+            first = min(_ref_time(ref) for ref in overview.evidence)
+            blocks.append(
+                f"<button class='seek' data-ms='{first}'>总览依据 {html.escape(ms_to_hms(first))}</button>"
+            )
+        chapters_html.append(
+            "<section class='chapter overview' id='overview'>"
+            "<header class='chapter-head'><h2>总览</h2></header>"
+            + "".join(blocks)
+            + "</section>"
         )
-        cards = "".join(
-            _render_unit(units_by_id[unit_id], evidence, export_dir)
+
+    for chapter in package.chapters:
+        nav_html.append(f'<a href="#{chapter.id}">{html.escape(chapter.title)}</a>')
+        cards = [
+            _render_unit(
+                units_by_id[unit_id], evidence, export_dir, segments, ocr
+            )
             for unit_id in chapter.unit_ids
             if unit_id in units_by_id
+        ]
+        visuals = "".join(
+            _visual_html(visual) for visual in visuals_by_chapter.get(chapter.id, [])
+        )
+        summary = (
+            f"<p class='chapter-summary'>{html.escape(chapter.summary)}</p>"
+            if chapter.summary
+            else ""
         )
         chapters_html.append(
             f"""
@@ -159,29 +439,44 @@ def export_html(project_root: Path) -> Path:
                 <h2>{html.escape(chapter.title)}</h2>
                 <div class="meta">{html.escape(ms_to_hms(chapter.start_ms))} – {html.escape(ms_to_hms(chapter.end_ms))}</div>
               </header>
-              {cards}
+              {summary}
+              {visuals}
+              {''.join(cards)}
             </section>
             """
         )
 
     quality_html = ""
     if package.quality:
-        items = "".join(
-            f"<li class='{issue.severity}'>{html.escape(issue.message)}</li>"
+        quality_items = "".join(
+            f"<li class='{html.escape(issue.severity)}'>{html.escape(issue.message)}</li>"
             for issue in package.quality
         )
-        quality_html = f"<details class='quality'><summary>处理说明与限制</summary><ul>{items}</ul></details>"
+        quality_html = (
+            "<details class='quality'><summary>处理说明与限制</summary>"
+            f"<ul>{quality_items}</ul></details>"
+        )
 
     video_src = _video_relative(evidence, export_dir)
     title = html.escape(Path(evidence.source.path).stem)
-    mode_label = "证据整理版 · 未生成语义摘要" if package.mode == "skeleton" else "语义增强版"
+    mode_label = (
+        "语义整理版 · 每条均可展开证据"
+        if package.mode == "enriched"
+        else "证据整理版 · 未生成语义摘要"
+    )
+    coverage = ""
+    if package.coverage:
+        coverage = (
+            f"<br>证据块 {package.coverage.get('blocks_used', 0)}/"
+            f"{package.coverage.get('blocks_total', 0)}"
+        )
 
     document = f"""<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title} · 学习笔记</title>
+<title>{title} · 学习手册</title>
 <style>
 :root {{ --ink:#1d2329; --muted:#5d6a75; --line:#dde3e8; --bg:#f7f8f6; --card:#fff; --accent:#0b6b5d; }}
 * {{ box-sizing:border-box; }}
@@ -201,15 +496,26 @@ main {{ padding:28px clamp(16px,4vw,48px) 80px; max-width:980px; }}
 .chapter {{ margin:0 0 42px; scroll-margin-top:20px; }}
 .chapter-head {{ border-bottom:2px solid var(--ink); padding-bottom:8px; margin-bottom:16px; }}
 .chapter-head h2 {{ font-size:22px; margin:0; }}
-.meta {{ color:var(--muted); font-size:13px; }}
+.meta, .chapter-summary {{ color:var(--muted); font-size:14px; }}
+.overview .thesis {{ font-size:18px; }}
 .unit {{ background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin-bottom:16px; }}
 .unit header {{ display:flex; align-items:baseline; justify-content:space-between; gap:12px; }}
 .unit h3 {{ font-size:17px; margin:0 0 4px; }}
 .summary {{ margin:6px 0 10px; }}
+.badge {{ font-size:11px; font-weight:400; border-radius:999px; padding:2px 8px; vertical-align:middle; }}
+.badge.model {{ background:#eef2f8; color:#3c5a7a; }}
+.badge.user {{ background:#e4efe9; color:var(--accent); }}
+.conditions {{ font-size:13px; color:var(--muted); margin:6px 0 10px; }}
 .seek {{ border:1px solid var(--line); background:#f4f7f5; color:var(--accent); border-radius:999px; padding:4px 10px; cursor:pointer; font:inherit; font-size:12px; white-space:nowrap; }}
 .seek:hover {{ background:#e4efe9; }}
 figure {{ margin:12px 0; }}
 figure img {{ max-width:100%; border:1px solid var(--line); border-radius:8px; }}
+.visual {{ background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 16px; }}
+.visual figcaption {{ font-weight:600; margin-bottom:8px; }}
+.relations {{ width:100%; max-width:420px; height:auto; }}
+table {{ border-collapse:collapse; width:100%; font-size:14px; }}
+th, td {{ border:1px solid var(--line); padding:6px 10px; text-align:left; }}
+.steps {{ margin:0; padding-left:20px; }}
 figcaption {{ color:var(--muted); font-size:12px; }}
 pre {{ white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:12px; border-radius:8px; font-family:inherit; font-size:14px; }}
 details summary {{ cursor:pointer; color:var(--accent); font-size:13px; }}
@@ -228,7 +534,7 @@ video {{ width:100%; max-height:42vh; background:#000; border-radius:10px; }}
 <div class="layout">
   <aside>
     <h1>{title}</h1>
-    <div class="sub">{html.escape(mode_label)}<br>{html.escape(ms_to_hms(evidence.duration_ms))} · {len(evidence.slides)} 张画面</div>
+    <div class="sub">{html.escape(mode_label)}{coverage}<br>{html.escape(ms_to_hms(evidence.duration_ms))} · {len(evidence.slides)} 张画面</div>
     <input id="search" type="search" placeholder="搜索文字…" aria-label="搜索">
     <nav>{''.join(nav_html)}</nav>
   </aside>

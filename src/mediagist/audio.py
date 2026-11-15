@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import checkpoint
 from .config import AudioConfig
-from .fingerprint import sha256_content
+from .fingerprint import file_hash, stable_hash
 from .models import AudioInfo, Interval, SourceInfo
 from .timeutil import seconds_to_ms
 
@@ -143,11 +143,18 @@ def extract(
 
     _ffmpeg(
         [
+            "-copyts",
             "-i",
             str(video_path),
             "-map",
             "0:a:0",
             "-vn",
+            "-af",
+            (
+                f"asetpts=PTS-({source.format_start_ms / 1000:.6f})/TB,"
+                "aresample=async=1:first_pts=0,apad,"
+                f"atrim=duration={source.duration_ms / 1000:.6f}"
+            ),
             "-ac",
             "1",
             "-ar",
@@ -233,7 +240,8 @@ def make_chunks(
 
     chunk_dir = project_root / "audio" / "chunks"
     index_path = project_root / "audio" / "chunks.json"
-    audio_hash = sha256_content(audio_path)
+    audio_hash = file_hash(audio_path)
+    config_hash = stable_hash({"audio": audio.model_dump(mode="json"), "config": cfg.model_dump()})
     chunk_ms = max(1_000, int(cfg.chunk_minutes * 60_000))
 
     if not force and index_path.is_file():
@@ -243,11 +251,16 @@ def make_chunks(
             existing = {}
         same_config = (
             existing.get("audio_hash") == audio_hash
+            and existing.get("config_hash") == config_hash
             and existing.get("chunk_ms") == chunk_ms
             and existing.get("bitrate") == cfg.bitrate
         )
-        files = [project_root / chunk["file"] for chunk in existing.get("chunks", [])]
-        if same_config and files and all(path.is_file() for path in files):
+        cached_chunks = existing.get("chunks", [])
+        if same_config and cached_chunks and all(
+            (project_root / chunk["file"]).is_file()
+            and chunk.get("content_hash") == file_hash(project_root / chunk["file"])
+            for chunk in cached_chunks
+        ):
             return existing["chunks"]
 
     if chunk_dir.exists():
@@ -301,6 +314,7 @@ def make_chunks(
                 "file": str(destination.relative_to(project_root)),
                 "start_ms": start_ms,
                 "end_ms": end_ms,
+                "content_hash": file_hash(destination),
             }
         )
 
@@ -309,6 +323,7 @@ def make_chunks(
         {
             "schema_version": 2,
             "audio_hash": audio_hash,
+            "config_hash": config_hash,
             "chunk_ms": chunk_ms,
             "bitrate": cfg.bitrate,
             "chunks": chunks,

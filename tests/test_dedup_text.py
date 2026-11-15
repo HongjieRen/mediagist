@@ -8,14 +8,11 @@ from mediagist import dedup
 from mediagist.config import DedupConfig
 
 
-FONT = "/System/Library/Fonts/Supplemental/Arial.ttf"
-
-
 def _slide(path: Path, text: str) -> None:
     image = Image.new("RGB", (640, 360), "#f7f5ef")
     draw = ImageDraw.Draw(image)
-    font = ImageFont.truetype(FONT, 48)
-    small = ImageFont.truetype(FONT, 24)
+    font = ImageFont.load_default(size=48)
+    small = ImageFont.load_default(size=24)
     draw.rectangle((0, 0, 640, 8), fill="#0b6b5d")
     draw.text((50, 120), text, font=font, fill="#1d2329")
     draw.text((50, 260), "same footer", font=small, fill="#555")

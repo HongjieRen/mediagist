@@ -85,6 +85,8 @@ def _detection_pass(
             "1",
             "-q:v",
             "3",
+            "-pix_fmt",
+            "yuvj420p",
             str(work_root / "%08d.jpg"),
         ]
     )
@@ -126,6 +128,8 @@ def _small_frame_at(video_path: Path, ts_ms: int, destination: Path, scale: int)
             f"scale={scale}:-1",
             "-q:v",
             "3",
+            "-pix_fmt",
+            "yuvj420p",
             str(destination),
         ],
         capture_output=True,
@@ -155,6 +159,8 @@ def extract_frame(
         "1",
         "-q:v",
         "2",
+        "-pix_fmt",
+        "yuvj420p",
         str(destination),
     ]
     result = subprocess.run(args, capture_output=True, text=True)

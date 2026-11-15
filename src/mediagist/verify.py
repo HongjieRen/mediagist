@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import checkpoint, knowledge as knowledge_mod, manifest
+from . import checkpoint, knowledge as knowledge_mod, manifest, revisions
 from .fingerprint import source_matches
 from .models import EvidenceManifest, KnowledgePackage, Transcript
 
@@ -155,7 +155,7 @@ def _check_knowledge(
         return None
     try:
         package = knowledge_mod.load(root)
-        knowledge_mod.validate(package, evidence, transcript)
+        knowledge_mod.validate_current(root, package, evidence, transcript)
     except Exception as exc:
         report.errors.append(f"knowledge: {exc}")
         return None
@@ -167,6 +167,35 @@ def _check_knowledge(
         f"knowledge ({len(package.chapters)} chapters, {len(package.units)} units)"
     )
     return package
+
+
+def _check_revisions(
+    evidence: EvidenceManifest,
+    transcript: Transcript | None,
+    root: Path,
+    report: VerifyReport,
+) -> None:
+    store = revisions.load(root, evidence.source.content_hash)
+    if not store.revisions:
+        return
+    package = None
+    if (root / "knowledge/knowledge.json").is_file():
+        try:
+            package = knowledge_mod.load(root)
+        except Exception:
+            package = None
+    items = revisions.statuses(store, transcript, package)
+    for item in items:
+        if item.status == "orphaned":
+            report.errors.append(
+                f"revision {item.id} no longer matches rebuilt content: {item.value[:60]}"
+            )
+    if package is not None:
+        for unit_id in revisions.uncovered_edits(package, store):
+            report.errors.append(
+                f"{unit_id} has manual edits that are not stored as revisions"
+            )
+    report.checks.append(f"revisions ({len(items)})")
 
 
 def _check_run(root: Path, report: VerifyReport):
@@ -181,6 +210,13 @@ def _check_run(root: Path, report: VerifyReport):
     for name, stage in state.stages.items():
         if stage.status == "failed":
             report.errors.append(f"stage {name} failed: {stage.error}")
+        if stage.status == "running":
+            report.errors.append(f"stage {name} is incomplete (running/interrupted)")
+        if stage.status == "complete":
+            for artifact in stage.outputs:
+                path = root / artifact.path
+                if not path.is_file() or path.stat().st_size == 0:
+                    report.errors.append(f"stage {name} output missing or empty: {artifact.path}")
     report.checks.append(f"run state ({len(state.stages)} stages)")
     return state
 
@@ -201,6 +237,16 @@ def verify(project_root: Path) -> VerifyReport:
     _check_audio(evidence, project_root, report)
     _check_slides(evidence, project_root, report)
     transcript = _check_transcript(evidence, project_root, report)
+    _check_revisions(evidence, transcript, project_root, report)
+    if (project_root / "ocr/index.json").is_file():
+        try:
+            pages, quality = knowledge_mod._load_ocr(project_root, evidence)
+            for issue in quality:
+                if issue.code in {"ocr_source_mismatch", "ocr_image_mismatch", "ocr_artifact_missing"}:
+                    report.errors.append(issue.message)
+            report.checks.append(f"OCR ({len(pages)} pages)")
+        except Exception as exc:
+            report.errors.append(f"OCR: {exc}")
     package = _check_knowledge(evidence, transcript, project_root, report)
 
     if package is not None:

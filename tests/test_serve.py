@@ -1,0 +1,206 @@
+from __future__ import annotations
+
+import json
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from mediagist import knowledge, project, serve
+from mediagist.config import Config
+
+
+def _call(base: str, path: str, *, token: str | None = None, method: str = "GET",
+          body: dict | None = None, origin: str | None = None,
+          headers: dict | None = None):
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(base + path, data=data, method=method)
+    if data is not None:
+        request.add_header("Content-Type", "application/json")
+    if token:
+        request.add_header(serve.TOKEN_HEADER, token)
+    if origin:
+        request.add_header("Origin", origin)
+    for key, value in (headers or {}).items():
+        request.add_header(key, value)
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            payload = response.read()
+            if response.headers.get("Content-Type", "").startswith("application/json"):
+                return response.status, json.loads(payload), response.headers
+            return response.status, payload, response.headers
+    except urllib.error.HTTPError as exc:
+        payload = exc.read()
+        try:
+            return exc.code, json.loads(payload), exc.headers
+        except json.JSONDecodeError:
+            return exc.code, payload, exc.headers
+
+
+@pytest.fixture()
+def workspace(synthetic_video: Path, tmp_path: Path):
+    root = tmp_path / "workspace"
+    root.mkdir()
+    project.process(synthetic_video, root / "demo", Config())
+    knowledge.build(root / "demo")
+    server = serve.Server(("127.0.0.1", 0), serve.Handler, root, Config())
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        yield {"base": base, "token": server.token, "root": root, "server": server}
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_health_needs_no_token(workspace) -> None:
+    status, payload, _ = _call(workspace["base"], "/api/health")
+    assert status == 200 and payload["ok"] is True
+
+
+def test_api_requires_token(workspace) -> None:
+    status, payload, _ = _call(workspace["base"], "/api/projects")
+    assert status == 403
+    status, payload, _ = _call(
+        workspace["base"], "/api/projects", token=workspace["token"]
+    )
+    assert status == 200
+    assert [item["name"] for item in payload["projects"]] == ["demo"]
+
+
+def test_project_detail_exposes_revision_keys(workspace) -> None:
+    token = workspace["token"]
+    status, detail, _ = _call(
+        workspace["base"], "/api/project?name=demo", token=token
+    )
+    assert status == 200 and detail["name"] == "demo"
+    status, knowledge, _ = _call(
+        workspace["base"], "/api/knowledge?name=demo", token=token
+    )
+    assert status == 200
+    assert knowledge["package"]["mode"] == "skeleton"
+    assert knowledge["keys"]["units"]
+    assert "slides" in knowledge["manifest"]
+
+
+def test_path_traversal_is_rejected(workspace) -> None:
+    status, payload, _ = _call(
+        workspace["base"], "/api/project?name=../etc", token=workspace["token"]
+    )
+    assert status == 400
+    status, payload, _ = _call(
+        workspace["base"],
+        "/media/slide?name=demo&file=../../etc/passwd",
+        token=workspace["token"],
+    )
+    assert status == 400
+
+
+def test_revision_write_checks_token_and_origin(workspace) -> None:
+    token = workspace["token"]
+    _, detail, _ = _call(workspace["base"], "/api/knowledge?name=demo", token=token)
+    unit = detail["package"]["units"][0]
+    key = detail["keys"]["units"][unit["id"]]
+    body = {
+        "name": "demo",
+        "kind": "unit",
+        "key": key,
+        "field": "title",
+        "value": "人工标题",
+        "note": "测试",
+    }
+    status, _, _ = _call(workspace["base"], "/api/revision", method="POST", body=body)
+    assert status == 403
+    status, _, _ = _call(
+        workspace["base"],
+        "/api/revision",
+        method="POST",
+        body=body,
+        token=token,
+        origin="https://evil.example",
+    )
+    assert status == 403
+    status, payload, _ = _call(
+        workspace["base"],
+        "/api/revision",
+        method="POST",
+        body=body,
+        token=token,
+        origin=workspace["base"],
+    )
+    assert status == 200
+    revision_id = payload["revision"]["id"]
+    status, detail, _ = _call(
+        workspace["base"], "/api/project?name=demo", token=token
+    )
+    assert detail["revisions"][0]["status"] == "active"
+    status, payload, _ = _call(
+        workspace["base"],
+        "/api/revision/delete",
+        method="POST",
+        body={"name": "demo", "id": revision_id},
+        token=token,
+    )
+    assert status == 200 and payload["deleted"] is True
+
+
+def test_video_range_request(workspace) -> None:
+    status, payload, headers = _call(
+        workspace["base"],
+        "/media/video?name=demo",
+        token=workspace["token"],
+        headers={"Range": "bytes=0-99"},
+    )
+    assert status == 206
+    assert len(payload) == 100
+    assert headers["Content-Range"].startswith("bytes 0-99/")
+
+
+def test_import_rejects_missing_video(workspace) -> None:
+    status, payload, _ = _call(
+        workspace["base"],
+        "/api/import",
+        method="POST",
+        body={"video": "/no/such/video.mp4"},
+        token=workspace["token"],
+    )
+    assert status == 400
+    assert "not found" in payload["error"]
+
+
+def test_rebuild_job_runs_and_reports(workspace) -> None:
+    token = workspace["token"]
+    status, payload, _ = _call(
+        workspace["base"],
+        "/api/rebuild",
+        method="POST",
+        body={"name": "demo", "enrich": False},
+        token=token,
+    )
+    assert status == 200
+    job_id = payload["job"]["id"]
+    deadline = time.time() + 30
+    job = None
+    while time.time() < deadline:
+        status, payload, _ = _call(workspace["base"], "/api/jobs", token=token)
+        job = next(item for item in payload["jobs"] if item["id"] == job_id)
+        if job["status"] in {"done", "failed", "cancelled"}:
+            break
+        time.sleep(0.1)
+    assert job is not None
+    assert job["status"] == "done", job
+    status, detail, _ = _call(
+        workspace["base"], "/api/project?name=demo", token=token
+    )
+    assert detail["units"] > 0
+
+
+def test_webapp_is_served(workspace) -> None:
+    status, payload, headers = _call(workspace["base"], "/")
+    assert status == 200
+    assert b"mediagist" in payload
+    assert b"X-Mediagist-Token" in payload

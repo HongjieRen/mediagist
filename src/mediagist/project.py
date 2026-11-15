@@ -11,7 +11,7 @@ from typing import Any, Callable
 from . import audio as audio_mod
 from . import checkpoint, dedup, filter as filter_mod, manifest, scenes
 from .config import Config
-from .fingerprint import source_info, stable_hash, stage_fingerprint
+from .fingerprint import file_hash, source_info, stable_hash, stage_fingerprint
 from .models import AudioInfo, EvidenceManifest, QualityIssue, SourceInfo
 
 
@@ -51,12 +51,11 @@ def _audio_stage(
     if skip:
         if not checkpoint.is_complete(root, state, "audio", fingerprint):
             checkpoint.skip(root, state, "audio", "audio skipped by user")
-        if info_path.is_file():
-            return AudioInfo.model_validate_json(info_path.read_text(encoding="utf-8")), []
-        return None, ["audio skipped and no previous audio info found"]
+            return None, ["audio skipped; no matching, intact audio checkpoint available"]
+        return AudioInfo.model_validate_json(info_path.read_text(encoding="utf-8")), state.stages["audio"].warnings
 
     if resume and checkpoint.is_complete(root, state, "audio", fingerprint):
-        return AudioInfo.model_validate_json(info_path.read_text(encoding="utf-8")), []
+        return AudioInfo.model_validate_json(info_path.read_text(encoding="utf-8")), state.stages["audio"].warnings
 
     checkpoint.begin(root, state, "audio", fingerprint)
     try:
@@ -65,6 +64,9 @@ def _audio_stage(
     except Exception as exc:
         checkpoint.fail(root, state, "audio", fingerprint, str(exc))
         raise
+    warnings = []
+    if info.speech_ratio < 0.02:
+        warnings.append("almost no speech detected in the audio track")
     checkpoint.complete(
         root,
         state,
@@ -75,10 +77,8 @@ def _audio_stage(
             root / "audio" / "speech_intervals.json",
             info_path,
         ],
+        warnings=warnings,
     )
-    warnings = []
-    if info.speech_ratio < 0.02:
-        warnings.append("almost no speech detected in the audio track")
     return info, warnings
 
 
@@ -97,12 +97,11 @@ def _scenes_stage(
     if skip:
         if not checkpoint.is_complete(root, state, "scenes", fingerprint):
             checkpoint.skip(root, state, "scenes", "slides skipped by user")
-        if candidates_path.is_file():
-            return _load_json(candidates_path), []
-        return [], ["slides skipped and no previous candidates found"]
+            return [], ["slides skipped; no matching, intact scene checkpoint available"]
+        return _load_json(candidates_path), state.stages["scenes"].warnings
 
     if resume and checkpoint.is_complete(root, state, "scenes", fingerprint):
-        return _load_json(candidates_path), []
+        return _load_json(candidates_path), state.stages["scenes"].warnings
 
     checkpoint.begin(root, state, "scenes", fingerprint)
     try:
@@ -134,11 +133,15 @@ def _dedup_stage(
     fingerprint = stage_fingerprint(
         source=source,
         stage_config=cfg.section("dedup"),
-        extra={"candidates": stable_hash(candidates)},
+        extra={
+            "candidates": stable_hash(candidates),
+            "images": [file_hash(root / item["thumbnail"]) for item in candidates],
+            "scenes": state.stages.get("scenes").fingerprint if "scenes" in state.stages else None,
+        },
     )
     occurrences_path = root / "slides" / "deduped_occurrences.json"
     if resume and checkpoint.is_complete(root, state, "dedup", fingerprint):
-        return _load_json(occurrences_path), []
+        return _load_json(occurrences_path), state.stages["dedup"].warnings
 
     checkpoint.begin(root, state, "dedup", fingerprint)
     try:
@@ -173,12 +176,15 @@ def _filter_stage(
     fingerprint = stage_fingerprint(
         source=source,
         stage_config=cfg.section("filter"),
-        extra={"slides": stable_hash(slides)},
+        extra={
+            "slides": stable_hash(slides),
+            "images": [file_hash(root / item["thumbnail"]) for item in slides],
+        },
     )
     report_path = root / "slides" / "filter_report.json"
     kept_path = root / "slides" / "filtered.json"
     if resume and checkpoint.is_complete(root, state, "filter", fingerprint):
-        return _load_json(kept_path), []
+        return _load_json(kept_path), state.stages["filter"].warnings
 
     checkpoint.begin(root, state, "filter", fingerprint)
     try:
@@ -208,22 +214,17 @@ def _representative_stage(
 ) -> tuple[list[dict], list[str]]:
     fingerprint = stage_fingerprint(
         source=source,
-        stage_config={"extractor": "ffmpeg-frame-v1"},
+        stage_config={"extractor": "ffmpeg-frame-v2"},
         extra={
             "slides": stable_hash(
-                [(slide["slide_id"], slide["ts_ms"]) for slide in slides]
+                slides
             )
         },
     )
     unique_dir = root / "slides" / "unique"
+    records_path = root / "slides" / "representatives.json"
     if resume and checkpoint.is_complete(root, state, "representatives", fingerprint):
-        # Rebuild the mapping from the recorded files instead of guessing names.
-        for slide in slides:
-            matches = sorted(unique_dir.glob(f"{slide['slide_id']}_*.jpg"))
-            if matches:
-                slide["file"] = str(matches[0].relative_to(root))
-                slide["status"] = "ok"
-        return slides, []
+        return _load_json(records_path), state.stages["representatives"].warnings
 
     checkpoint.begin(root, state, "representatives", fingerprint)
     unique_new = root / "slides" / "unique.new"
@@ -274,12 +275,13 @@ def _representative_stage(
     if old.exists():
         shutil.rmtree(old)
 
+    checkpoint.atomic_write_json(records_path, slides)
     checkpoint.complete(
         root,
         state,
         "representatives",
         fingerprint,
-        [unique_dir],
+        [unique_dir, records_path],
         warnings=warnings,
     )
     return slides, warnings
@@ -384,7 +386,7 @@ def process(
         stage_config={"manifest": 2},
         extra={
             "slides": stable_hash(
-                [(slide["slide_id"], slide["ts_ms"], slide["file"]) for slide in slides]
+                slides
             ),
             "audio": stable_hash(audio_info.model_dump()) if audio_info else None,
             "quality": stable_hash([issue.model_dump() for issue in quality]),

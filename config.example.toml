@@ -37,3 +37,20 @@ language = "auto"
 provider = "auto"          # auto | paddleocr
 lang = "ch"
 max_slides = 0             # 0 = all; talk profile caps this at 120
+
+# One enrichment pipeline, two interchangeable backends. Both speak the
+# OpenAI-compatible /chat/completions protocol. Only text is sent: no video,
+# audio or images. Local failure never falls back to the cloud automatically.
+[enrich]
+backend = "none"           # none | local | cloud
+base_url = ""              # local defaults to http://127.0.0.1:8080/v1
+model = ""                 # e.g. your local or hosted model name
+api_key_env = "MEDIAGIST_API_KEY"
+timeout_sec = 120
+max_retries = 2
+block_chars = 12000        # evidence block size
+block_seconds = 600
+max_blocks_per_call = 4
+max_blocks = 0             # 0 = every block
+max_calls = 40             # hard budget; partial runs are labeled
+language = "zh"
