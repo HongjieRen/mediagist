@@ -211,6 +211,8 @@ pytest -q
 pytest --cov=mediagist --cov-report=term-missing   # 门槛 80%
 # 可选：安装了 Playwright 的 Python + 系统 Chrome；服务仍使用项目 .venv
 python3 tests/browser_workspace.py
+python3 tests/browser_workspace.py --browser firefox
+python3 tests/browser_workspace.py --browser webkit
 ```
 
 当前：**129 项测试通过**，覆盖率 87.56%（门槛 80%），覆盖：
@@ -231,6 +233,7 @@ python3 tests/browser_workspace.py
 ---
 
 内容质量验收方法见 `docs/EVAL.md`。
+本轮真实素材、浏览器、模型与长视频验收状态见 `docs/ACCEPTANCE.md`。WebKit 的通过不等于原生 Safari 通过。
 
 ## 当前限制
 

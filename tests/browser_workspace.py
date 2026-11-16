@@ -1,6 +1,8 @@
-"""Chrome smoke test. Run with a Python that has Playwright and system Chrome.
+"""Browser smoke test. Run with a Python that has Playwright.
 
     python3 tests/browser_workspace.py
+    python3 tests/browser_workspace.py --browser firefox
+    python3 tests/browser_workspace.py --browser webkit
 
 The server uses .venv, synthetic media and a fake model. No network model calls.
 """
@@ -8,12 +10,13 @@ The server uses .venv, synthetic media and a fake model. No network model calls.
 from __future__ import annotations
 
 import json
+import argparse
 import os
 import subprocess
 import tempfile
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = '''
@@ -24,7 +27,7 @@ from mediagist.models import Transcript, TranscriptSegment
 from tests.test_enrich import FakeProvider, _cfg
 root, video, mode = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 root.mkdir()
-cfg = _cfg()
+cfg = _cfg(block_seconds=2, max_blocks_per_call=1)
 if mode == "demo":
     project.process(video, root / "demo", cfg)
     evidence = manifest.load(root / "demo")
@@ -52,6 +55,7 @@ def launch(root: Path, video: Path, mode: str):
 
 def loaded(page):
     page.wait_for_function('state.knowledge && state.transcript && document.querySelectorAll("#reader .unit").length > 0')
+    page.wait_for_function('document.getElementById("player").readyState >= 1')
 
 
 def rebuild(page, button="#rebuild-btn"):
@@ -61,11 +65,14 @@ def rebuild(page, button="#rebuild-btn"):
     assert response.value.request.post_data_json["enrich"] is True
     page.wait_for_function('id => state.jobs.some(j => j.id === id && ["done","failed"].includes(j.status))', arg=job["id"])
     assert page.evaluate('id => state.jobs.find(j => j.id === id).status', job["id"]) == "done"
+    # The job finishes before pollJobs finishes fetching/rendering its result.
+    # Reloading mid-refresh aborts those fetches in WebKit.
+    page.wait_for_selector('.tab.active[data-tab="reader"]')
     page.reload()
     loaded(page)
 
 
-def main():
+def main(browser_name="chrome"):
     temp_base = Path(tempfile.gettempdir()) / "opencode"
     temp_base.mkdir(exist_ok=True)
     temp = Path(tempfile.mkdtemp(prefix="mediagist-browser-", dir=temp_base))
@@ -76,14 +83,19 @@ def main():
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(video),
     ], check=True)
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True, channel="chrome")
+        engine = p.chromium if browser_name == "chrome" else getattr(p, browser_name)
+        options = {"channel": "chrome"} if browser_name == "chrome" else {}
+        browser = engine.launch(headless=True, **options)
         server, url = launch(temp / "workspace", video, "demo")
         try:
             page = browser.new_page(viewport={"width": 1280, "height": 900})
             errors = []
-            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("pageerror", lambda error: errors.append({"message": str(error), "stack": error.stack}))
             page.goto(url)
             loaded(page)
+            page.locator('#reader .seek[data-ms="3000"]').first.click()
+            page.wait_for_function('document.getElementById("player").currentTime >= 3 && document.getElementById("player").currentTime < 5')
+            page.locator('#player').evaluate('(video) => video.pause()')
             assert page.input_value("#rebuild-mode") == "enriched"
             assert not page.is_checked("#do-enrich")
             assert "待核对" in page.inner_text("#reader")
@@ -114,10 +126,12 @@ def main():
             page.wait_for_selector('.tab.active[data-tab="jobs"]')
             assert "内容已过期" in page.inner_text("#quality")
             rebuild(page)
-            page.locator("#reader details").first.locator("summary").click()
-            assert "第一段人工纠正文字" in page.inner_text("#reader")
-            assert "原始识别：第一段正确文字" in page.inner_text("#reader")
-            assert "纠正术语" in page.inner_text("#reader")
+            evidence = page.locator("#reader details").first
+            if evidence.get_attribute("open") is None:
+                evidence.locator("summary").click()
+            expect(evidence).to_contain_text("第一段人工纠正文字")
+            expect(evidence).to_contain_text("原始识别：第一段正确文字")
+            expect(evidence).to_contain_text("纠正术语")
             page.on("dialog", lambda dialog: dialog.accept())
             with page.expect_response(lambda r: "/api/export" in r.url) as response:
                 page.click("#export-btn")
@@ -131,6 +145,11 @@ def main():
             page.screenshot(path=str(temp / "reader-mobile.png"))
             assert not errors, errors
             page.close()
+        except Exception:
+            page.screenshot(path=str(temp / f"failure-{browser_name}.png"))
+            (temp / f"failure-{browser_name}.json").write_text(json.dumps(errors, ensure_ascii=False, indent=2))
+            print(f"Failure evidence: {temp}")
+            raise
         finally:
             server.terminate()
             server.wait(timeout=5)
@@ -151,8 +170,10 @@ def main():
             server.terminate()
             server.wait(timeout=5)
         browser.close()
-    print(f"Browser acceptance passed. Screenshots: {temp}")
+    print(f"Browser acceptance passed ({browser_name}). Screenshots: {temp}")
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--browser", choices=["chrome", "firefox", "webkit"], default="chrome")
+    main(parser.parse_args().browser)

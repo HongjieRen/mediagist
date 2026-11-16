@@ -51,3 +51,5 @@
 `python3 tests/browser_workspace.py` 使用合成视频与假模型，在系统 Chrome 验证默认重建模式、修订新增/删除/重建、转写修订的原文对照、过期提示、导出、375px 布局与首次导入任务列表。需运行该命令的 Python 已安装 Playwright，服务使用仓库 `.venv`。不自动安装浏览器，不连接真实模型。
 
 这些回归不替代上面的真实素材人工验收，也不代表已完成自测练习、图片关联编辑或模型配置界面。
+
+本轮逐项执行记录见 `ACCEPTANCE.md`。浏览器脚本支持 `--browser chrome|firefox|webkit`；WebKit 是引擎兼容性检查，不冒充原生 Safari 验收。
