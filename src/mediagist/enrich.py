@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -40,7 +41,7 @@ from .models import (
 )
 from .timeutil import ms_to_hms
 
-PROMPT_VERSION = "enrich-v2"
+PROMPT_VERSION = "enrich-v3"
 ALLOWED_UNIT_TYPES = {
     "concept",
     "claim",
@@ -337,17 +338,20 @@ SYSTEM_PROMPT = """你是严谨的学习材料编辑。你只能依据用户给�
                 {"kind": "comparison", "title": "", "block_ids": [],
                  "columns": [], "rows": [{"label": "", "values": []}]},
                 {"kind": "relations", "title": "", "block_ids": [],
-                 "nodes": [], "edges": [{"source": "", "target": "", "label": ""}]}]
+               "nodes": [], "edges": [{"source": "", "target": "", "label": ""}]}]
   }]
 }
 
 规则：
 - 每个章节、单元、关系、图示都必须给出 block_ids，且只能使用输入中存在的 block_id。
 - 每个单元必须提供 quote：逐字片段，最多 60 字，必须能在证据块原文中逐字找到；不要改写。找不到逐字依据就不要生成这个单元。
+- quote 必须直接复制识别原文，包括其中的错字；不要拿润色后的摘要充当引文。
 - 证据不足时不要写确定结论；用 status="uncertain" 并在 detail 说明缺什么。
+- 识别结果可能有错字或单位异常；不要把可疑数字写成确定知识。统计、预测和计划要注明是讲者说法，保留“不到、超过、可能、希望”等限定词。
 - 不要把时间先后、共同出现写成因果。只有明确步骤才用 steps；只有明确比较维度才用 comparison；只有明确关系才用 relations；否则不要生成图示。
 - 章节标题要概括主题，不要用“第一部分”“视频开头”这类空标题。
-- 一章 3-8 个单元；只保留对理解材料有用的内容。
+- 每章 1-6 个互不重复的单元，证据少时只写一个；不要为了凑类型把同一结论改名为概念、例子和机制。
+- 优先保留材料明确讲出的组成、机制、限制、里程碑与未来计划，不用空泛总结替代具体信息。
 - 简体中文输出，术语保留原文。"""
 
 
@@ -412,15 +416,21 @@ class _Builder:
                 raise EnrichmentError(f"{owner} cited unknown block {block_id!r}")
             selected.append(block)
         refs: list[EvidenceRef] = []
-        quote = " ".join(quote.split())
+        quote = "".join(quote.split())
         narrowed = False
         if quote:
             for block in selected:
-                matches = [
-                    segment
-                    for segment in block.segments
-                    if quote in " ".join(segment.text.split())
-                ]
+                # ASR boundaries are not sentence boundaries. Match against the
+                # contiguous text and map exact character spans back to segments.
+                texts = ["".join(segment.text.split()) for segment in block.segments]
+                spans = [match.span() for match in re.finditer(re.escape(quote), "".join(texts))]
+                offset = 0
+                matches = []
+                for segment, text in zip(block.segments, texts):
+                    end = offset + len(text)
+                    if any(offset < right and end > left for left, right in spans):
+                        matches.append(segment)
+                    offset = end
                 if matches:
                     refs.extend(
                         EvidenceRef(
@@ -583,7 +593,7 @@ class _Builder:
         if not block_ids or not title or not summary:
             return None
         unit_id = f"unit_{len(self.units) + 1:05d}"
-        quote = str(payload.get("quote", "") or "")[:120]
+        quote = str(payload.get("quote", "") or "").strip()
         if not quote:
             self.issues.append(
                 QualityIssue(
@@ -686,8 +696,8 @@ class _Builder:
                         id=visual_id,
                         chapter_id=chapter_id,
                         kind="steps",
-                        title=str(raw.get("title", "")).strip() or "步骤",
-                        steps=[str(item).strip() for item in raw.get("steps") or [] if str(item).strip()],
+                        title=raw.get("title") or "步骤",
+                        steps=raw.get("steps") or [],
                         evidence=self._refs(block_ids, "", visual_id),
                     )
                 elif kind == "comparison":
@@ -695,13 +705,10 @@ class _Builder:
                         id=visual_id,
                         chapter_id=chapter_id,
                         kind="comparison",
-                        title=str(raw.get("title", "")).strip() or "对比",
-                        columns=[str(item).strip() for item in raw.get("columns") or []],
+                        title=raw.get("title") or "对比",
+                        columns=raw.get("columns") or [],
                         rows=[
-                            ComparisonRow(
-                                label=str(row.get("label", "")).strip(),
-                                values=[str(item).strip() for item in row.get("values") or []],
-                            )
+                            ComparisonRow.model_validate(row)
                             for row in raw.get("rows") or []
                             if isinstance(row, dict)
                         ],
@@ -712,14 +719,10 @@ class _Builder:
                         id=visual_id,
                         chapter_id=chapter_id,
                         kind="relations",
-                        title=str(raw.get("title", "")).strip() or "关系",
-                        nodes=[str(item).strip() for item in raw.get("nodes") or []],
+                        title=raw.get("title") or "关系",
+                        nodes=raw.get("nodes") or [],
                         edges=[
-                            VisualEdge(
-                                source=str(edge.get("source", "")).strip(),
-                                target=str(edge.get("target", "")).strip(),
-                                label=str(edge.get("label", "")).strip() or None,
-                            )
+                            VisualEdge.model_validate(edge)
                             for edge in raw.get("edges") or []
                             if isinstance(edge, dict)
                         ],

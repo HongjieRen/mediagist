@@ -247,6 +247,8 @@ class Visual(Model):
         if self.kind == "steps":
             if len(self.steps) < 2 or len(self.steps) > 8:
                 raise ValueError(f"visual {self.id} needs 2-8 steps")
+            if any(not step.strip() for step in self.steps):
+                raise ValueError(f"visual {self.id} steps must not be blank")
         elif self.kind == "comparison":
             if not 2 <= len(self.columns) <= 4:
                 raise ValueError(f"visual {self.id} needs 2-4 columns")

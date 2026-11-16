@@ -215,7 +215,7 @@ python3 tests/browser_workspace.py --browser firefox
 python3 tests/browser_workspace.py --browser webkit
 ```
 
-当前：**129 项测试通过**，覆盖率 87.56%（门槛 80%），覆盖：
+当前：**131 项测试通过**，覆盖率 87.57%（门槛 80%），覆盖：
 
 - 时间线、重复/跨章节画面、延迟音轨；
 - 缓存内容变更、损坏产物、旧源隔离；

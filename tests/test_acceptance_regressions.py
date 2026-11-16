@@ -161,6 +161,27 @@ def test_unverified_quote_is_uncertain_and_visible_in_exports(evidence_project: 
     assert "待核对" in html and "细节A" in html
 
 
+def test_verbatim_quote_can_span_adjacent_asr_segments(evidence_project: Path) -> None:
+    _transcript(evidence_project, ["第一段原文", "第二段原文", "第三段不应引用"])
+    package = knowledge.build(evidence_project, provider=FakeProvider(quote="第一段原文第二段原文"), cfg=_cfg())
+    unit = package.units[0]
+    assert [r.ref_id for r in unit.evidence if r.kind == "transcript"] == ["seg_001", "seg_002"]
+    assert unit.status == "supported"
+    assert not any(q.code == "quote_not_found" and q.ref == unit.id for q in package.quality)
+
+
+def test_object_steps_are_rejected_instead_of_rendered_as_dict_text(evidence_project: Path) -> None:
+    class ObjectSteps(FakeProvider):
+        def complete(self, system, user):
+            payload = json.loads(super().complete(system, user))
+            payload["chapters"][0]["visuals"][0]["steps"] = [{"step": "提取证据"}, {"step": "整理"}]
+            return json.dumps(payload)
+
+    package = knowledge.build(evidence_project, provider=ObjectSteps(), cfg=_cfg())
+    assert not any(v.kind == "steps" for v in package.visuals)
+    assert any(q.code == "visual_dropped" for q in package.quality)
+
+
 class OverviewCoversAll(FakeProvider):
     def complete(self, system, user):
         payload = json.loads(super().complete(system, user))
