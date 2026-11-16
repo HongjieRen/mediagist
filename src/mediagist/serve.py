@@ -25,7 +25,7 @@ from typing import Any
 from . import __version__, export, knowledge, manifest, ocr as ocr_mod, project
 from . import revisions, transcribe as transcribe_mod, verify as verify_mod
 from .config import Config
-from .enrich import resolve_provider
+from .enrich import EnrichmentCancelled, check_cancelled, resolve_provider
 from .timeutil import ms_to_hms
 
 TOKEN_HEADER = "X-Mediagist-Token"
@@ -109,7 +109,7 @@ class JobManager:
         while True:
             job = self.queue.get()
             if job.get("cancel_requested"):
-                self._update(job, status="cancelled", stage="cancelled")
+                self._update(job, status="cancelled", stage="cancelled", finished_at=time.strftime("%Y-%m-%dT%H:%M:%S"))
                 continue
             self._update(
                 job,
@@ -121,7 +121,7 @@ class JobManager:
             try:
                 self._run(job)
                 if job.get("cancel_requested"):
-                    self._update(job, status="cancelled", stage="cancelled")
+                    self._update(job, status="cancelled", stage="cancelled", finished_at=time.strftime("%Y-%m-%dT%H:%M:%S"))
                 else:
                     self._update(
                         job,
@@ -129,6 +129,8 @@ class JobManager:
                         stage="done",
                         finished_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
                     )
+            except EnrichmentCancelled:
+                self._update(job, status="cancelled", stage="cancelled", finished_at=time.strftime("%Y-%m-%dT%H:%M:%S"))
             except Exception as exc:  # the job boundary must report, not crash
                 self._update(
                     job,
@@ -145,7 +147,7 @@ class JobManager:
         project_dir = Path(job["project"]).resolve()
         provider = None
         if job.get("enrich"):
-            provider = resolve_provider(self.cfg)
+            provider = resolve_provider(self.cfg, cancelled=lambda: bool(job.get("cancel_requested")))
         if job["kind"] == "import":
             video = Path(job["video"]).expanduser()
             if not video.is_file():
@@ -171,6 +173,7 @@ class JobManager:
             if job.get("ocr"):
                 self._update(job, stage="reading slides")
                 ocr_mod.ocr_project(project_dir, cfg)
+            check_cancelled(lambda: bool(job.get("cancel_requested")))
             self._finish(project_dir, cfg, provider)
         else:
             cfg = self.cfg
@@ -182,8 +185,13 @@ class JobManager:
         self._update(job, stage="done", warnings=report.warnings)
 
     def _finish(self, project_dir: Path, cfg: Config, provider) -> None:
+        def cancelled() -> bool:
+            return bool(self._active and self._active.get("cancel_requested"))
+
+        check_cancelled(cancelled)
         self._update_current(stage="organizing knowledge")
-        knowledge.build(project_dir, provider=provider, cfg=cfg)
+        knowledge.build(project_dir, provider=provider, cfg=cfg, cancelled=cancelled)
+        check_cancelled(cancelled)
         self._update_current(stage="writing exports")
         export.export_all(project_dir)
 
@@ -336,8 +344,16 @@ class Handler(BaseHTTPRequestHandler):
                 package_units = package.units if package else []
                 package_chapters = package.chapters if package else []
                 package_hash = package.source_hash if package else ""
+                stale_reason = None
+                if package is not None:
+                    try:
+                        knowledge.validate_current(project_dir, package, evidence, knowledge.load_transcript(project_dir))
+                    except knowledge.KnowledgeError as exc:
+                        stale_reason = str(exc)
                 self._json(
                     {
+                        "stale": stale_reason is not None,
+                        "stale_reason": stale_reason,
                         "package": package.model_dump(mode="json") if package else None,
                         "manifest": evidence.model_dump(mode="json"),
                         "ocr": export._ocr_texts(project_dir),
@@ -434,12 +450,18 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/rebuild":
                 project_dir = self._project(payload.get("name", ""))
+                enriched = payload.get("enrich")
+                if enriched is None:
+                    enriched = (
+                        (project_dir / "knowledge/knowledge.json").is_file()
+                        and knowledge.load(project_dir).mode == "enriched"
+                    )
                 job = self.server.jobs.submit(
                     {
                         "kind": "rebuild",
                         "project": str(project_dir),
                         "name": project_dir.name,
-                        "enrich": bool(payload.get("enrich")),
+                        "enrich": bool(enriched),
                     }
                 )
                 self._json({"job": job})
@@ -501,15 +523,25 @@ class Handler(BaseHTTPRequestHandler):
         start, end = 0, size - 1
         header = self.headers.get("Range")
         status = HTTPStatus.OK
-        if header and header.startswith("bytes="):
-            match = re.match(r"bytes=(\d*)-(\d*)", header)
-            if match:
-                if match.group(1):
-                    start = int(match.group(1))
-                if match.group(2):
-                    end = min(int(match.group(2)), size - 1)
-                if start <= end:
-                    status = HTTPStatus.PARTIAL_CONTENT
+        if header:
+            match = re.fullmatch(r"bytes=(\d*)-(\d*)", header)
+            valid = bool(match and (match[1] or match[2]) and size > 0)
+            if valid and match:
+                if match[1]:
+                    start = int(match[1])
+                    end = min(int(match[2]), size - 1) if match[2] else size - 1
+                else:
+                    suffix = int(match[2])
+                    start = max(0, size - suffix)
+                    valid = suffix > 0
+                valid = valid and 0 <= start <= end < size
+            if not valid:
+                self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            status = HTTPStatus.PARTIAL_CONTENT
         length = end - start + 1
         self.send_response(status)
         self.send_header("Content-Type", content_type)

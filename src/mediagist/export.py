@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import html
-import json
 import os
 from pathlib import Path
 from urllib.parse import quote
 
 from . import knowledge as knowledge_mod
-from . import manifest
+from . import manifest, revisions
 from .knowledge import _NON_TITLE
 from .models import (
     EvidenceManifest,
@@ -47,18 +46,16 @@ def _source_link(evidence: EvidenceManifest, export_dir: Path, ts_ms: int) -> st
 
 
 def _ocr_texts(project_root: Path) -> dict[str, str]:
-    index_path = project_root / "ocr" / "index.json"
-    if not index_path.is_file():
+    pages, _ = knowledge_mod._load_ocr(project_root, manifest.load(project_root))
+    return {key: str(page.get("text", "")) for key, page in pages.items()}
+
+
+def _effective_segments(project_root: Path) -> dict:
+    transcript = knowledge_mod.load_transcript(project_root)
+    if transcript is None:
         return {}
-    index = json.loads(index_path.read_text(encoding="utf-8"))
-    output: dict[str, str] = {}
-    for slide_id, relative in index.get("slides", {}).items():
-        path = project_root / relative
-        if path.is_file():
-            output[slide_id] = str(
-                json.loads(path.read_text(encoding="utf-8")).get("text", "")
-            )
-    return output
+    effective, _ = revisions.apply_transcript(transcript, revisions.load(project_root, transcript.source_hash))
+    return {segment.id: segment for segment in effective.segments}
 
 
 def _is_noise(text: str) -> bool:
@@ -109,8 +106,7 @@ def export_markdown(project_root: Path) -> Path:
     export_dir = project_root / "knowledge"
     export_dir.mkdir(parents=True, exist_ok=True)
     target = export_dir / "notes.md"
-    transcript = knowledge_mod.load_transcript(project_root)
-    segments = {segment.id: segment for segment in transcript.segments} if transcript else {}
+    segments = _effective_segments(project_root)
     ocr = _ocr_texts(project_root)
 
     lines: list[str] = []
@@ -123,6 +119,9 @@ def export_markdown(project_root: Path) -> Path:
         f"模式：{'语义整理版' if package.mode == 'enriched' else '证据整理版'}"
     )
     lines.append("")
+    if package.usage:
+        lines.append(f"> 模型请求 {package.usage.get('calls', 0)} 次（含重试）；输入 {package.usage.get('input_chars', 0)} 字符，非计费 token 数")
+        lines.append("")
     for issue in package.quality:
         if issue.severity in {"warning", "error"}:
             lines.append(f"> ⚠️ {issue.message}")
@@ -191,6 +190,10 @@ def export_markdown(project_root: Path) -> Path:
             lines.append("")
             lines.append(unit.summary)
             lines.append("")
+            if unit.status != "supported":
+                lines.extend(["**待核对**" if unit.status == "uncertain" else "**缺少支持**", ""])
+            if unit.detail:
+                lines.extend([unit.detail, ""])
             if unit.conditions:
                 lines.append("适用条件：")
                 lines.append("")
@@ -224,7 +227,7 @@ def _unit_detail(
     transcript_refs = [ref for ref in unit.evidence if ref.kind == "transcript"]
     if transcript_refs:
         text = "\n".join(
-            f"[{ms_to_hms(segment.start_ms)}] {segment.text}"
+            _segment_detail(segment)
             for segment in (
                 segments.get(ref.ref_id) for ref in transcript_refs
             )
@@ -243,6 +246,15 @@ def _unit_detail(
     return "\n\n".join(parts)
 
 
+def _segment_detail(segment) -> str:
+    text = f"[{ms_to_hms(segment.start_ms)}] {segment.text}"
+    if segment.original_text is not None:
+        text += f"\n  原始识别：{segment.original_text}\n  人工修订：{segment.text}"
+        if segment.revision_note:
+            text += f"\n  修订说明：{segment.revision_note}"
+    return text
+
+
 def _unit_detail_html(unit: KnowledgeUnit, segments: dict, ocr: dict[str, str]) -> str:
     detail = _unit_detail(unit, segments, ocr)
     if not detail:
@@ -258,8 +270,8 @@ def _visual_markdown(visual: Visual) -> list[str]:
     if visual.kind == "steps":
         lines.extend(f"{index}. {step}" for index, step in enumerate(visual.steps, 1))
     elif visual.kind == "comparison":
-        lines.append("| " + " | ".join(visual.columns) + " |")
-        lines.append("|" + "|".join(["---"] * len(visual.columns)) + "|")
+        lines.append("| 维度 | " + " | ".join(visual.columns) + " |")
+        lines.append("|" + "|".join(["---"] * (len(visual.columns) + 1)) + "|")
         for row in visual.rows:
             lines.append(f"| {row.label} | " + " | ".join(row.values) + " |")
     else:
@@ -351,6 +363,10 @@ def _render_unit(
         badge = "<span class='badge user'>人工修订</span>"
     elif unit.origin == "model":
         badge = "<span class='badge model'>模型归纳</span>"
+    if unit.status != "supported":
+        label = "待核对" if unit.status == "uncertain" else "缺少支持"
+        badge += f"<span class='badge warn'>{label}</span>"
+    detail = f"<p class='detail'>{html.escape(unit.detail)}</p>" if unit.detail else ""
     conditions = ""
     if unit.conditions:
         conditions = "<ul class='conditions'>" + "".join(
@@ -363,6 +379,7 @@ def _render_unit(
         <button class="seek" data-ms="{start}">{html.escape(ms_to_hms(start))}</button>
       </header>
       <p class="summary">{html.escape(unit.summary)}</p>
+      {detail}
       {conditions}
       {images}
       {_unit_detail_html(unit, segments, ocr)}
@@ -375,8 +392,7 @@ def export_html(project_root: Path) -> Path:
     export_dir = project_root / "knowledge"
     export_dir.mkdir(parents=True, exist_ok=True)
     target = export_dir / "index.html"
-    transcript = knowledge_mod.load_transcript(project_root)
-    segments = {segment.id: segment for segment in transcript.segments} if transcript else {}
+    segments = _effective_segments(project_root)
     ocr = _ocr_texts(project_root)
 
     units_by_id = {unit.id: unit for unit in package.units}
@@ -467,7 +483,7 @@ def export_html(project_root: Path) -> Path:
     coverage = ""
     if package.coverage:
         coverage = (
-            f"<br>证据块 {package.coverage.get('blocks_used', 0)}/"
+            f"<br>正文引用证据块 {package.coverage.get('blocks_used', 0)}/"
             f"{package.coverage.get('blocks_total', 0)}"
         )
 
@@ -505,6 +521,8 @@ main {{ padding:28px clamp(16px,4vw,48px) 80px; max-width:980px; }}
 .badge {{ font-size:11px; font-weight:400; border-radius:999px; padding:2px 8px; vertical-align:middle; }}
 .badge.model {{ background:#eef2f8; color:#3c5a7a; }}
 .badge.user {{ background:#e4efe9; color:var(--accent); }}
+.badge.warn {{ background:#fff4d8; color:#8a5a00; }}
+.detail, .thesis {{ white-space:pre-wrap; }}
 .conditions {{ font-size:13px; color:var(--muted); margin:6px 0 10px; }}
 .seek {{ border:1px solid var(--line); background:#f4f7f5; color:var(--accent); border-radius:999px; padding:4px 10px; cursor:pointer; font:inherit; font-size:12px; white-space:nowrap; }}
 .seek:hover {{ background:#e4efe9; }}
@@ -571,7 +589,7 @@ search.addEventListener('input', () => {{
   }});
   document.querySelectorAll('.chapter').forEach(section => {{
     const hasVisible = Array.from(section.querySelectorAll('.unit')).some(unit => unit.style.display !== 'none');
-    section.style.display = hasVisible ? '' : 'none';
+    section.style.display = !query || hasVisible ? '' : 'none';
   }});
   empty.style.display = visible === 0 ? 'block' : 'none';
 }});

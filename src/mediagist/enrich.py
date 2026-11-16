@@ -19,7 +19,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 from . import checkpoint
 from .config import Config
@@ -40,7 +40,7 @@ from .models import (
 )
 from .timeutil import ms_to_hms
 
-PROMPT_VERSION = "enrich-v1"
+PROMPT_VERSION = "enrich-v2"
 ALLOWED_UNIT_TYPES = {
     "concept",
     "claim",
@@ -64,6 +64,15 @@ ALLOWED_RELATIONS = {
 
 class EnrichmentError(RuntimeError):
     pass
+
+
+class EnrichmentCancelled(EnrichmentError):
+    pass
+
+
+def check_cancelled(cancelled: Callable[[], bool] | None) -> None:
+    if cancelled is not None and cancelled():
+        raise EnrichmentCancelled("processing cancelled")
 
 
 @dataclass
@@ -97,6 +106,7 @@ class OpenAICompatibleProvider:
         max_retries: int,
         temperature: float,
         context_chars: int,
+        cancelled: Callable[[], bool] | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
@@ -104,6 +114,9 @@ class OpenAICompatibleProvider:
         self.timeout_sec = max(5.0, timeout_sec)
         self.max_retries = max(0, max_retries)
         self.temperature = temperature
+        self.cancelled = cancelled
+        self.request_count = 0
+        self.request_limit: int | None = None
         self.capabilities = Capabilities(
             context_chars=context_chars, json_mode=True, images=False
         )
@@ -148,7 +161,11 @@ class OpenAICompatibleProvider:
     def complete(self, system: str, user: str) -> str:
         last: Exception | None = None
         for attempt in range(self.max_retries + 1):
+            check_cancelled(self.cancelled)
+            if self.request_limit is not None and self.request_count >= self.request_limit:
+                raise EnrichmentError("enrichment request budget exhausted during retry")
             try:
+                self.request_count += 1
                 return self._request(system, user)
             except urllib.error.HTTPError as exc:
                 detail = ""
@@ -173,7 +190,9 @@ class OpenAICompatibleProvider:
         raise EnrichmentError(str(last) if last else "model request failed")
 
 
-def resolve_provider(cfg: Config) -> EnrichmentProvider:
+def resolve_provider(
+    cfg: Config, *, cancelled: Callable[[], bool] | None = None,
+) -> EnrichmentProvider:
     backend = cfg.enrich.backend.strip().lower()
     if backend in {"", "none"}:
         raise EnrichmentError(
@@ -206,6 +225,7 @@ def resolve_provider(cfg: Config) -> EnrichmentProvider:
         max_retries=cfg.enrich.max_retries,
         temperature=cfg.enrich.temperature,
         context_chars=cfg.enrich.context_chars,
+        cancelled=cancelled,
     )
 
 
@@ -372,7 +392,17 @@ class _Builder:
         self.visuals: list[Visual] = []
         self.overview_blocks: list[Block] = []
         self.overview: Overview | None = None
-        self.cited: set[str] = set()
+        self.theses: list[str] = []
+        self.allowed_ids = set(self.by_id)
+
+    def _block_ids(self, payload: dict) -> list[str]:
+        ids = payload.get("block_ids") or []
+        if not isinstance(ids, list) or any(not isinstance(item, str) for item in ids):
+            raise EnrichmentError("block_ids must be a list of block identifiers")
+        unknown = set(ids) - self.allowed_ids
+        if unknown:
+            raise EnrichmentError(f"response cited block not supplied in this request: {sorted(unknown)}")
+        return list(dict.fromkeys(ids))
 
     def _refs(self, block_ids: list[str], quote: str, owner: str) -> list[EvidenceRef]:
         selected: list[Block] = []
@@ -381,7 +411,6 @@ class _Builder:
             if block is None:
                 raise EnrichmentError(f"{owner} cited unknown block {block_id!r}")
             selected.append(block)
-            self.cited.add(block_id)
         refs: list[EvidenceRef] = []
         quote = " ".join(quote.split())
         narrowed = False
@@ -421,7 +450,7 @@ class _Builder:
                 QualityIssue(
                     code="quote_not_found",
                     message=f"{owner} quote was not found verbatim; widened to the whole block",
-                    severity="info",
+                    severity="warning",
                     ref=owner,
                 )
             )
@@ -456,7 +485,8 @@ class _Builder:
             return 0, 0
         return min(b.start_ms for b in blocks), max(b.end_ms for b in blocks)
 
-    def add(self, payload: dict[str, Any]) -> None:
+    def add(self, payload: dict[str, Any], allowed_ids: set[str] | None = None) -> None:
+        self.allowed_ids = allowed_ids if allowed_ids is not None else set(self.by_id)
         overview = payload.get("overview") or {}
         if isinstance(overview, dict):
             self._add_overview(overview)
@@ -465,12 +495,13 @@ class _Builder:
                 self._add_chapter(chapter_payload)
 
     def _add_overview(self, payload: dict) -> None:
-        block_ids = [
-            item for item in payload.get("block_ids") or [] if item in self.by_id
-        ]
+        block_ids = self._block_ids(payload)
         if not block_ids:
             return
         evidence = self._refs(block_ids, "", "overview")
+        thesis = str(payload.get("thesis", "")).strip()
+        if thesis and thesis not in self.theses:
+            self.theses.append(thesis)
         if self.overview is None:
             self.overview = Overview(
                 thesis=str(payload.get("thesis", "")).strip(),
@@ -491,9 +522,7 @@ class _Builder:
         )
 
     def _add_chapter(self, payload: dict) -> None:
-        block_ids = [
-            item for item in payload.get("block_ids") or [] if item in self.by_id
-        ]
+        block_ids = self._block_ids(payload)
         title = " ".join(str(payload.get("title", "")).split())
         raw_units = [unit for unit in payload.get("units") or [] if isinstance(unit, dict)]
         if not block_ids or not title or not raw_units:
@@ -548,9 +577,7 @@ class _Builder:
         self._add_visuals(payload.get("visuals") or [], chapter_id)
 
     def _add_unit(self, payload: dict, chapter_id: str) -> KnowledgeUnit | None:
-        block_ids = [
-            item for item in payload.get("block_ids") or [] if item in self.by_id
-        ]
+        block_ids = self._block_ids(payload)
         title = " ".join(str(payload.get("title", "")).split())
         summary = " ".join(str(payload.get("summary", "")).split())
         if not block_ids or not title or not summary:
@@ -562,7 +589,7 @@ class _Builder:
                 QualityIssue(
                     code="unit_without_quote",
                     message=f"unit {title!r} has no verbatim quote; evidence stays block-wide",
-                    severity="info",
+                    severity="warning",
                     ref=unit_id,
                 )
             )
@@ -581,6 +608,10 @@ class _Builder:
             unit_type = "concept"
         status = str(payload.get("status", "supported"))
         if status not in {"supported", "uncertain", "unsupported"}:
+            status = "uncertain"
+        if status == "supported" and (
+            not quote or any(issue.code == "quote_not_found" and issue.ref == unit_id for issue in self.issues)
+        ):
             status = "uncertain"
         unit = KnowledgeUnit(
             id=unit_id,
@@ -610,9 +641,7 @@ class _Builder:
             source = unit_titles.get(str(raw.get("source_title", "")).casefold())
             target = unit_titles.get(str(raw.get("target_title", "")).casefold())
             relation_type = str(raw.get("type", ""))
-            block_ids = [
-                item for item in raw.get("block_ids") or [] if item in self.by_id
-            ]
+            block_ids = self._block_ids(raw)
             if (
                 source is None
                 or target is None
@@ -646,9 +675,7 @@ class _Builder:
         for raw in payload[:4]:
             if not isinstance(raw, dict):
                 continue
-            block_ids = [
-                item for item in raw.get("block_ids") or [] if item in self.by_id
-            ]
+            block_ids = self._block_ids(raw)
             visual_id = f"visual_{len(self.visuals) + 1:05d}"
             if not block_ids:
                 continue
@@ -745,6 +772,10 @@ class _Builder:
 
     def finish(self) -> tuple[Overview | None, list[Chapter], list[KnowledgeUnit], list[Relation], list[Visual]]:
         self.merge_chapters()
+        if self.overview is not None and self.theses:
+            self.overview.thesis = self.theses[0] if len(self.theses) == 1 else (
+                "分段主题（按原片顺序）：\n" + "\n".join(f"{i}. {text}" for i, text in enumerate(self.theses, 1))
+            )
         if self.overview is not None and self.overview_blocks:
             start = min(block.start_ms for block in self.overview_blocks)
             end = max(block.end_ms for block in self.overview_blocks)
@@ -806,6 +837,7 @@ def enrich(
     *,
     root: Path | None = None,
     timeline: list[SlideInfo] | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> EnrichmentResult:
     if not transcript.segments:
         raise EnrichmentError("no transcript segments to enrich")
@@ -817,30 +849,56 @@ def enrich(
     total = len(blocks)
     limit = cfg.enrich.max_blocks if cfg.enrich.max_blocks > 0 else total
     selected = blocks[:limit]
-    per_call = max(1, min(cfg.enrich.max_blocks_per_call, cfg.enrich.context_chars // max(1, cfg.enrich.block_chars)))
+    context_chars = min(cfg.enrich.context_chars, provider.capabilities.context_chars)
+    # Pack by the actual prompt size, including OCR and the system prompt.
+    groups: list[list[Block]] = []
+    group: list[Block] = []
+    for block in selected:
+        candidate = [*group, block]
+        if group and (
+            len(candidate) > max(1, cfg.enrich.max_blocks_per_call)
+            or len(SYSTEM_PROMPT) + len(_user_prompt(candidate, ocr, cfg.enrich.language)) > context_chars
+        ):
+            groups.append(group)
+            group = []
+        group.append(block)
+        if len(SYSTEM_PROMPT) + len(_user_prompt(group, ocr, cfg.enrich.language)) > context_chars:
+            raise EnrichmentError("one evidence block exceeds context_chars; reduce block_chars or split the oversized transcript segment")
+    if group:
+        groups.append(group)
     builder = _Builder(evidence, selected, ranges)
     quality: list[QualityIssue] = []
     calls = 0
+    sent = 0
     input_chars = output_chars = 0
+    request_start = getattr(provider, "request_count", 0)
+    if isinstance(provider, OpenAICompatibleProvider):
+        provider.request_limit = request_start + cfg.enrich.max_calls
 
-    for offset in range(0, len(selected), per_call):
-        if calls >= cfg.enrich.max_calls:
+    def requests_used() -> int:
+        return getattr(provider, "request_count", calls) - request_start
+
+    for group in groups:
+        check_cancelled(cancelled)
+        if requests_used() >= cfg.enrich.max_calls:
             quality.append(
                 QualityIssue(
                     code="enrichment_budget",
                     message=(
-                        f"stopped after {calls} model calls; "
-                        f"{len(selected) - offset} blocks were not processed"
+                        f"stopped after {requests_used()} model requests (including retries); "
+                        f"{len(selected) - sent} blocks were not processed"
                     ),
                     severity="warning",
                 )
             )
             break
-        group = selected[offset : offset + per_call]
         user = _user_prompt(group, ocr, cfg.enrich.language)
+        before_request = requests_used()
         raw = provider.complete(SYSTEM_PROMPT, user)
+        check_cancelled(cancelled)
         calls += 1
-        input_chars += len(user)
+        sent += len(group)
+        input_chars += (len(SYSTEM_PROMPT) + len(user)) * (requests_used() - before_request)
         output_chars += len(raw)
         if root is not None:
             checkpoint.atomic_write_json(
@@ -852,7 +910,7 @@ def enrich(
                 {"raw": raw},
             )
         payload = _parse_json(raw)
-        builder.add(payload)
+        builder.add(payload, {block.id for block in group})
 
     if limit < total:
         quality.append(
@@ -870,6 +928,8 @@ def enrich(
         raise EnrichmentError("model produced no usable chapters or units")
     if quality:
         builder.issues = [*quality, *builder.issues]
+    body_segments = {ref.ref_id for unit in units for ref in unit.evidence if ref.kind == "transcript"}
+    used = sum(any(segment.id in body_segments for segment in block.segments) for block in blocks)
     return EnrichmentResult(
         overview=overview,
         chapters=chapters,
@@ -877,6 +937,6 @@ def enrich(
         relations=relations,
         visuals=visuals,
         quality=builder.issues,
-        coverage={"blocks_total": total, "blocks_used": len(builder.cited)},
-        usage={"calls": calls, "input_chars": input_chars, "output_chars": output_chars},
+        coverage={"blocks_total": total, "blocks_sent": sent, "blocks_used": used},
+        usage={"calls": requests_used(), "input_chars": input_chars, "output_chars": output_chars},
     )

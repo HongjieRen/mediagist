@@ -281,6 +281,7 @@ class KnowledgeUnit(Model):
     origin: Origin = "source"
     status: Literal["supported", "uncertain", "unsupported"] = "supported"
     user_edited: bool = False
+    generated_title: str | None = None
 
 
 class Relation(Model):
@@ -302,6 +303,7 @@ class Chapter(Model):
     end_ms: int = Field(ge=0)
     unit_ids: list[str] = Field(default_factory=list)
     title_origin: Literal["source", "slide_ocr", "model", "user", "time_range"] = "time_range"
+    generated_title: str | None = None
 
     @model_validator(mode="after")
     def _ordered(self) -> "Chapter":
@@ -321,6 +323,7 @@ class KnowledgePackage(Model):
     relations: list[Relation] = Field(default_factory=list)
     visuals: list[Visual] = Field(default_factory=list)
     coverage: dict[str, int] = Field(default_factory=dict)
+    usage: dict[str, int] = Field(default_factory=dict)
     generator: dict[str, str] = Field(default_factory=dict)
     quality: list[QualityIssue] = Field(default_factory=list)
 

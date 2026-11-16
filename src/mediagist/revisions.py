@@ -8,7 +8,7 @@ it is reported, never silently re-attached to a different unit.
 
 from __future__ import annotations
 
-import difflib
+from collections import Counter
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -16,6 +16,7 @@ from uuid import uuid4
 from . import checkpoint
 from .fingerprint import stable_hash
 from .models import (
+    Chapter,
     EvidenceRef,
     KnowledgePackage,
     QualityIssue,
@@ -92,6 +93,8 @@ def chapter_identity(source_hash: str, chapter) -> str:
 
 
 def _span(unit) -> tuple[int, int]:
+    if isinstance(unit, Chapter):
+        return unit.start_ms, unit.end_ms
     starts = [ref.start_ms for ref in unit.evidence if ref.start_ms is not None]
     ends = [ref.end_ms for ref in unit.evidence if ref.end_ms is not None]
     if not starts or not ends:
@@ -107,12 +110,30 @@ def _carry_score(new, old) -> float:
     containment = overlap / min(left[1] - left[0], right[1] - right[0])
     if containment < 0.5:
         return 0.0
-    title = difflib.SequenceMatcher(
-        None, new.title.casefold(), old.title.casefold()
-    ).ratio()
+    # Fuzzy text similarity can miss a negation (下降 / 不下降). Do not guess.
+    title = "".join(new.title.casefold().split())
+    old_title = "".join((old.generated_title or old.title).casefold().split())
+    if title != old_title:
+        return 0.0
+    if not isinstance(new, Chapter) and new.evidence == old.evidence:
+        return 2.0
     scale = max(left[1] - left[0], right[1] - right[0])
     proximity = 1 - min(abs(left[0] - right[0]) / scale, 1)
-    return containment * 0.6 + title * 0.3 + proximity * 0.1
+    return containment * 0.9 + proximity * 0.1
+
+
+def _unique_matches(scores: list[list[float]]) -> dict[int, int]:
+    """Only inherit when both sides have a single, unambiguous candidate."""
+    proposals = {}
+    for index, row in enumerate(scores):
+        ranked = sorted(enumerate(row), key=lambda item: item[1], reverse=True)
+        if not ranked or ranked[0][1] < 0.6:
+            continue
+        if len(ranked) > 1 and ranked[0][1] - ranked[1][1] < 0.1:
+            continue
+        proposals[index] = ranked[0][0]
+    counts = Counter(proposals.values())
+    return {new: old for new, old in proposals.items() if counts[old] == 1}
 
 
 def carry_identities(
@@ -122,66 +143,35 @@ def carry_identities(
     previous_units: list,
     previous_chapters: list,
 ) -> tuple[list, list]:
-    """Carry stable keys across a rebuild by evidence overlap, refusing ambiguity.
+    """Match by title and evidence, never by time alone or list position.
 
-    A quote can narrow one unit from a whole block to one sentence.  The unit is
-    still the same unit, so keys follow time containment plus title similarity.
-    If two old units are equally plausible, a new identity is created and any
-    correction becomes an explicit orphan instead of being misapplied.
+    Unmatched objects get independent keys, even when they cite the same block.
+    Splits/merges do not arbitrarily inherit one side's corrections.
     """
-    new_units = []
-    for unit in units:
-        best = None
-        best_score = 0.0
-        second = 0.0
-        for previous in previous_units:
-            if previous.type != unit.type:
-                continue
-            score = _carry_score(unit, previous)
-            if score > best_score:
-                second = best_score
-                best = previous
-                best_score = score
-            elif score > second:
-                second = score
-        if best is not None and best_score >= 0.55 and best_score - second >= 0.05:
-            key = unit_identity(source_hash, best)
-        else:
-            key = unit_key(source_hash, unit.type, unit.evidence)
-        new_units.append(unit.model_copy(update={"key": key}))
-
-    unit_keys = {unit.id: unit.key for unit in new_units}
-    new_chapters = []
-    for chapter in chapters:
-        keys = sorted(
-            unit_keys[unit_id]
-            for unit_id in chapter.unit_ids
-            if unit_keys.get(unit_id)
-        )
-        key = (
-            stable_hash({"kind": "chapter", "source": source_hash, "units": keys})[:20]
-            if keys
-            else chapter_key(source_hash, chapter.start_ms, chapter.end_ms)
-        )
-        best = None
-        best_score = 0.0
-        for previous in previous_chapters:
-            overlap = max(
-                0,
-                min(chapter.end_ms, previous.end_ms)
-                - max(chapter.start_ms, previous.start_ms),
-            )
-            if overlap <= 0:
-                continue
-            score = overlap / min(
-                chapter.end_ms - chapter.start_ms,
-                previous.end_ms - previous.start_ms,
-            )
-            if score > best_score:
-                best, best_score = previous, score
-        if best is not None and best_score >= 0.6:
-            key = chapter_identity(source_hash, best)
-        new_chapters.append(chapter.model_copy(update={"key": key}))
+    matches = _unique_matches([
+        [_carry_score(unit, old) if unit.type == old.type else 0.0 for old in previous_units]
+        for unit in units
+    ])
+    new_units = [
+        unit.model_copy(update={
+            "key": unit_identity(source_hash, previous_units[matches[i]])
+            if i in matches else uuid4().hex[:20],
+            "generated_title": unit.title,
+        })
+        for i, unit in enumerate(units)
+    ]
+    matches = _unique_matches([
+        [_carry_score(ch, old) for old in previous_chapters]
+        for ch in chapters
+    ])
+    new_chapters = [
+        ch.model_copy(update={
+            "key": chapter_identity(source_hash, previous_chapters[matches[i]])
+            if i in matches else uuid4().hex[:20],
+            "generated_title": ch.title,
+        })
+        for i, ch in enumerate(chapters)
+    ]
     return new_units, new_chapters
 
 
@@ -425,7 +415,7 @@ def apply_package(
                 updates[field] = revision.value
         if updates:
             updates.update(
-                {"user_edited": True, "origin": "user", "status": "supported"}
+                {"user_edited": True, "origin": "user"}
             )
             unit = unit.model_copy(update=updates)
         units.append(unit)

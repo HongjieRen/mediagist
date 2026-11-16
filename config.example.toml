@@ -48,9 +48,10 @@ model = ""                 # e.g. your local or hosted model name
 api_key_env = "MEDIAGIST_API_KEY"
 timeout_sec = 120
 max_retries = 2
+context_chars = 128000     # actual system + evidence input characters, not model tokens
 block_chars = 12000        # evidence block size
 block_seconds = 600
 max_blocks_per_call = 4
 max_blocks = 0             # 0 = every block
-max_calls = 40             # hard budget; partial runs are labeled
+max_calls = 40             # request budget, includes HTTP retries; partial runs labeled
 language = "zh"

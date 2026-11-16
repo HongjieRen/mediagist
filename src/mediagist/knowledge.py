@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Literal
+from typing import Callable, Literal
 
 from . import checkpoint, manifest, revisions
 from . import enrich as enrich_mod
@@ -451,7 +451,7 @@ def input_fingerprint(
 ) -> str:
     return stage_fingerprint(
         source=evidence.source,
-        stage_config={"knowledge": "skeleton-v3", "generator": generator or {}},
+        stage_config={"knowledge": "skeleton-v4", "generator": generator or {}},
         extra={
             "transcript": stable_hash(
                 [segment.model_dump(mode="json") for segment in transcript.segments]
@@ -485,8 +485,9 @@ def validate_current(
         revisions.hash_of(store), package.generator,
     )
     if (
-        record is None or record.status != "complete"
+        state is None or record is None or record.status != "complete"
         or record.fingerprint != expected
+        or not checkpoint.is_complete(project_root, state, "knowledge", expected)
     ):
         raise KnowledgeError("knowledge is out of date; run `mediagist knowledge` before export")
 
@@ -497,10 +498,12 @@ def build(
     force: bool = False,
     provider: enrich_mod.EnrichmentProvider | None = None,
     cfg=None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> KnowledgePackage:
     from .config import Config
 
     cfg = cfg or Config.load()
+    enrich_mod.check_cancelled(cancelled)
     evidence = manifest.load(project_root)
     raw_transcript = load_transcript(project_root)
     if (
@@ -524,8 +527,14 @@ def build(
         "mode": "enriched" if provider is not None else "skeleton",
         "provider": getattr(provider, "name", "") if provider is not None else "",
         "model": getattr(provider, "model", "") if provider is not None else "",
-        "prompt": enrich_mod.PROMPT_VERSION if provider is not None else "skeleton-v3",
+        "prompt": enrich_mod.PROMPT_VERSION if provider is not None else "skeleton-v4",
     }
+    if provider is not None:
+        generator["settings"] = stable_hash({
+            "config": cfg.enrich.model_dump(),
+            "base_url": getattr(provider, "base_url", ""),
+            "capabilities": vars(provider.capabilities),
+        })
     fingerprint = input_fingerprint(
         evidence, transcript, ocr, ocr_quality, revisions.hash_of(store), generator
     )
@@ -543,7 +552,16 @@ def build(
 
     previous = load(project_root) if knowledge_path.is_file() else None
     if previous is not None:
-        lost = revisions.uncovered_edits(previous, store)
+        record = state.stages.get("knowledge")
+        unchanged = record is not None and any(
+            output.path == "knowledge/knowledge.json" and output.content_hash == file_hash(knowledge_path)
+            for output in record.outputs
+        )
+        # A deleted revision is not a hand edit: the last generated file is still
+        # byte-for-byte intact. Reuse the existing artifact hash, no second store.
+        lost = [] if unchanged else [
+            unit.id for unit in previous.units if unit.user_edited or unit.origin == "user"
+        ] + [chapter.id for chapter in previous.chapters if chapter.title_origin == "user"]
         if lost and not force:
             raise KnowledgeError(
                 "knowledge contains manual edits that are not stored as revisions "
@@ -553,6 +571,18 @@ def build(
         if force:
             checkpoint.backup(project_root, knowledge_path, "knowledge")
 
+        # Older packages lack generated_title; existing revision originals provide it.
+        original_titles = {
+            (edit.target.kind, edit.target.key): edit.original_value
+            for edit in store.revisions if edit.target.field == "title"
+        }
+        for unit in previous.units:
+            if unit.generated_title is None:
+                unit.generated_title = original_titles.get(("unit", revisions.unit_identity(previous.source_hash, unit)), unit.title)
+        for chapter in previous.chapters:
+            if chapter.generated_title is None:
+                chapter.generated_title = original_titles.get(("chapter", revisions.chapter_identity(previous.source_hash, chapter)), chapter.title)
+
     checkpoint.begin(project_root, state, "knowledge", fingerprint)
     try:
         use_ocr_titles = str(evidence.config.get("profile", "slides")) != "talk"
@@ -560,6 +590,7 @@ def build(
         overview = None
         visuals: list[Visual] = []
         coverage: dict[str, int] = {}
+        usage: dict[str, int] = {}
         if provider is not None:
             if transcript is None or not transcript.segments:
                 raise KnowledgeError("semantic enrichment needs a transcript")
@@ -571,6 +602,7 @@ def build(
                 cfg,
                 root=project_root,
                 timeline=slide_timeline(evidence),
+                cancelled=cancelled,
             )
             chapters = result.chapters
             units = result.units
@@ -578,6 +610,7 @@ def build(
             overview = result.overview
             visuals = result.visuals
             coverage = result.coverage
+            usage = result.usage
             quality.extend(result.quality)
             quality.append(
                 QualityIssue(
@@ -594,9 +627,9 @@ def build(
                     QualityIssue(
                         code="enrichment_partial",
                         message=(
-                            f"仅整理了 {coverage.get('blocks_used', 0)}/"
+                            f"正文仅引用了 {coverage.get('blocks_used', 0)}/"
                             f"{coverage.get('blocks_total', 0)} 个证据块，"
-                            "未覆盖部分不会出现在正文"
+                            "未引用部分不在正文中；引用覆盖不等于重点完整率"
                         ),
                         severity="warning",
                     )
@@ -629,8 +662,8 @@ def build(
             evidence.source.content_hash,
             units,
             chapters,
-            previous.units if previous is not None else [],
-            previous.chapters if previous is not None else [],
+            previous.units if previous is not None and previous.source_hash == evidence.source.content_hash else [],
+            previous.chapters if previous is not None and previous.source_hash == evidence.source.content_hash else [],
         )
         package = KnowledgePackage(
             source_hash=evidence.source.content_hash,
@@ -641,12 +674,14 @@ def build(
             relations=relations,
             visuals=visuals,
             coverage=coverage,
+            usage=usage,
             quality=quality,
             generator=generator,
         )
         package, overlay_issues = revisions.apply_package(package, store)
         package.quality = [*package.quality, *overlay_issues]
         validate(package, evidence, transcript)
+        enrich_mod.check_cancelled(cancelled)
         checkpoint.atomic_write_json(
             knowledge_path, package.model_dump(mode="json")
         )

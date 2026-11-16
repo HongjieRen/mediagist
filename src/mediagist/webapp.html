@@ -42,7 +42,8 @@ video { width:100%; max-height:40vh; background:#000; border-radius:10px; }
 .badge.err { background:#fde8e8; color:#a32222; }
 .seek { border:1px solid var(--line); background:#f4f7f5; color:var(--accent); border-radius:999px; padding:3px 9px; cursor:pointer; font:inherit; font-size:12px; white-space:nowrap; }
 .row { display:flex; gap:10px; align-items:baseline; justify-content:space-between; }
-.row .tools { display:flex; gap:4px; }
+.row .tools { display:flex; gap:4px; flex-wrap:wrap; }
+.detail, .thesis { white-space:pre-wrap; overflow-wrap:anywhere; }
 figure { margin:10px 0; }
 figure img { max-width:100%; border:1px solid var(--line); border-radius:8px; }
 figcaption { color:var(--muted); font-size:12px; }
@@ -73,6 +74,7 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
   .layout { grid-template-columns:1fr; }
   aside { position:static; height:auto; border-right:0; border-bottom:1px solid var(--line); }
   main { padding:16px 12px 60px; }
+  .row { flex-wrap:wrap; }
 }
 </style>
 </head>
@@ -100,6 +102,7 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
     <div class="top">
       <h2 id="title">选择一个项目</h2>
       <button class="action" id="refresh-btn">刷新</button>
+      <select id="rebuild-mode" aria-label="整理模式" disabled><option value="skeleton">证据整理版</option><option value="enriched">语义整理版</option></select>
       <button class="action" id="rebuild-btn" disabled>重新整理</button>
       <button class="action" id="export-btn" disabled>导出</button>
       <span id="quality"></span>
@@ -112,7 +115,10 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
     </div>
     <div id="reader"><div class="empty">选择左侧项目，或导入一个视频。</div></div>
     <div id="transcript" class="hidden"></div>
-    <div id="jobs" class="hidden"></div>
+    <div id="jobs" class="hidden">
+      <div class="card"><h3>处理状态</h3><div id="job-list"></div></div>
+      <div id="revision-list"></div>
+    </div>
   </main>
 </div>
 
@@ -207,6 +213,11 @@ async function selectProject(name) {
   state.keys = knowledgePayload.keys;
   state.ocr = knowledgePayload.ocr;
   state.transcript = await api(`/api/transcript?name=${encodeURIComponent(name)}`);
+  $('rebuild-mode').value = state.knowledge?.mode || 'skeleton';
+  $('rebuild-mode').disabled = false;
+  if (knowledgePayload.stale) {
+    $('quality').insertAdjacentHTML('afterbegin', '<span class="badge warn">内容已过期，请重新整理</span> ');
+  }
   renderReader();
   renderTranscript();
   renderRevisions();
@@ -228,10 +239,14 @@ function renderReader() {
   }
   const units = new Map((pkg.units || []).map((unit) => [unit.id, unit]));
   const parts = [];
+  if (pkg.coverage?.blocks_total) {
+    parts.push(`<p class="muted">正文引用证据块 ${pkg.coverage.blocks_used}/${pkg.coverage.blocks_total}（不代表重点完整率）
+      ${pkg.usage?.calls ? ` · ${esc(pkg.generator?.model || '')} · ${pkg.usage.calls} 次请求（含重试）` : ''}</p>`);
+  }
   if (pkg.overview) {
     const overview = pkg.overview;
     parts.push(`<section class="chapter"><div class="chapter-head"><h2>总览</h2></div>
-      <div class="card"><p style="font-size:17px">${esc(overview.thesis)}</p>
+      <div class="card"><p class="thesis" style="font-size:17px">${esc(overview.thesis)}</p>
       ${overview.key_questions?.length ? `<h4>关键问题</h4><ul>${overview.key_questions.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
       ${overview.takeaways?.length ? `<h4>主要结论</h4><ul>${overview.takeaways.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
       ${overview.limits?.length ? `<h4>阅读时注意</h4><ul>${overview.limits.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
@@ -242,28 +257,32 @@ function renderReader() {
     const cards = (chapter.unit_ids || []).map((unitId) => {
       const unit = units.get(unitId);
       if (!unit) return '';
-      const start = unit.evidence?.[0]?.start_ms || chapter.start_ms;
+      const start = unit.evidence?.[0]?.start_ms ?? chapter.start_ms;
       const badge = unit.user_edited ? '<span class="badge user">人工修订</span>'
         : unit.origin === 'model' ? '<span class="badge model">模型归纳</span>' : '';
+      const status = unit.status === 'uncertain' ? '<span class="badge warn">待核对</span>'
+        : unit.status === 'unsupported' ? '<span class="badge err">缺少支持</span>' : '';
       const images = (unit.evidence || []).filter((ref) => ref.kind === 'slide')
-        .map((ref) => slides.get(ref.ref_id)).filter(Boolean)
-        .filter((slide) => !isNoise(state.ocr[slide.slide_id] || ''))
+        .filter((ref, index, refs) => refs.findIndex((r) => r.ref_id === ref.ref_id) === index)
+        .map((ref) => ({slide: slides.get(ref.ref_id), ref})).filter(({slide}) => slide)
+        .filter(({slide}) => !isNoise(state.ocr[slide.slide_id] || ''))
         .slice(0, 2)
-        .map((slide) => `<figure><img loading="lazy" src="/media/slide?name=${encodeURIComponent(state.current)}&file=${encodeURIComponent(slide.file)}&token=${encodeURIComponent(token)}"><figcaption>${esc(hms(slide.ts_ms))}</figcaption></figure>`)
+        .map(({slide, ref}) => `<figure><img loading="lazy" alt="${esc(slide.slide_id)}" src="/media/slide?name=${encodeURIComponent(state.current)}&file=${encodeURIComponent(slide.file)}&token=${encodeURIComponent(token)}"><figcaption>${esc(hms(ref.start_ms))}</figcaption></figure>`)
         .join('');
       const transcript = (unit.evidence || []).filter((ref) => ref.kind === 'transcript')
         .map((ref) => segments.get(ref.ref_id)).filter(Boolean)
-        .map((segment) => `[${hms(segment.start_ms)}] ${segment.text}`).join('\n');
+        .map(segmentDetail).join('\n');
       const ocr = [...new Set((unit.evidence || []).filter((ref) => ref.kind === 'slide').map((ref) => state.ocr[ref.ref_id]).filter(Boolean))].join('\n');
       const detail = [transcript ? `【演讲原文】\n${transcript}` : '', ocr ? `【画面文字】\n${ocr}` : ''].filter(Boolean).join('\n\n');
       return `<article class="card unit">
-        <div class="row"><h3>${esc(unit.title)} ${badge}</h3>
+        <div class="row"><h3>${esc(unit.title)} ${badge} ${status}</h3>
           <div class="tools">
             <button class="action edit-unit" data-id="${esc(unit.id)}" data-field="title">改标题</button>
             <button class="action edit-unit" data-id="${esc(unit.id)}" data-field="summary">改摘要</button>
             ${timeLink(start)}
           </div></div>
         <p>${esc(unit.summary)}</p>
+        ${unit.detail ? `<p class="detail">${esc(unit.detail)}</p>` : ''}
         ${unit.conditions?.length ? `<div class="muted">适用条件：${unit.conditions.map(esc).join('；')}</div>` : ''}
         ${images}
         ${detail ? `<details><summary>原文证据</summary><pre>${esc(detail)}</pre></details>` : ''}
@@ -295,6 +314,15 @@ function renderReader() {
   });
 }
 
+function segmentDetail(segment) {
+  let text = `[${hms(segment.start_ms)}] ${segment.text}`;
+  if (segment.original_text !== null && segment.original_text !== undefined) {
+    text += `\n原始识别：${segment.original_text}\n人工修订：${segment.text}`;
+    if (segment.revision_note) text += `\n修订说明：${segment.revision_note}`;
+  }
+  return text;
+}
+
 function isNoise(text) {
   const lines = String(text || '').split('\n').map((line) => line.trim()).filter(Boolean);
   if (!lines.length) return false;
@@ -321,7 +349,9 @@ function renderTranscript() {
   const rows = (payload.segments || []).map((segment) => `
     <div class="seg ${segment.original_text !== null && segment.original_text !== undefined ? 'edited' : ''}">
       <div class="time">${hms(segment.start_ms)}</div>
-      <div class="text">${esc(segment.text)}</div>
+      <div class="text">${esc(segment.text)}
+        ${segment.original_text !== null && segment.original_text !== undefined ? `<details><summary>原始识别与修订说明</summary><pre>${esc(segmentDetail(segment))}</pre></details>` : ''}
+      </div>
       <button class="action edit-seg" data-id="${esc(segment.id)}">修订</button>
     </div>`).join('');
   $('transcript').innerHTML = `
@@ -339,8 +369,7 @@ function renderTranscript() {
 function renderRevisions() {
   if (!state.detail) return;
   const items = state.detail.revisions || [];
-  $('jobs').innerHTML = `
-    <div class="card"><h3>处理状态</h3><div id="job-list"></div></div>
+  $('revision-list').innerHTML = `
     <div class="card"><h3>已保存的修订</h3>
       ${items.length ? items.map((item) => `
         <div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)">
@@ -367,7 +396,7 @@ function renderJobs() {
   const jobs = state.jobs.length ? state.jobs : [];
   target.innerHTML = jobs.length ? jobs.map((job) => `
     <div class="job ${esc(job.status)}">
-      <div class="row"><strong>${esc(job.name || job.id)}</strong><span class="muted">${esc(job.status)} · ${esc(job.stage || '')}</span></div>
+      <div class="row"><strong>${esc(job.name || job.id)}</strong><span class="muted">${job.cancel_requested && ['queued','running'].includes(job.status) ? '正在取消，当前步骤结束后停止' : esc(job.status)} · ${esc(job.stage || '')}</span></div>
       ${job.error ? `<div class="badge err">${esc(job.error)}</div>` : ''}
       ${['queued','running'].includes(job.status) ? `<button class="action cancel-job" data-id="${esc(job.id)}">取消</button>` : ''}
     </div>`).join('') : '<div class="muted">没有处理任务。</div>';
@@ -381,12 +410,14 @@ function renderJobs() {
 
 async function pollJobs() {
   const payload = await api('/api/jobs');
+  const completed = payload.jobs.some((job) => ['done','failed','cancelled'].includes(job.status)
+    && state.jobs.some((old) => old.id === job.id && ['queued','running'].includes(old.status)));
   state.jobs = payload.jobs;
   renderJobs();
   const active = state.jobs.some((job) => ['queued','running'].includes(job.status));
   if (active && !state.poll) {
     state.poll = setInterval(pollJobs, 1500);
-  } else if (!active && state.poll) {
+  } else if (!active && (state.poll || completed)) {
     clearInterval(state.poll);
     state.poll = null;
     await loadProjects();
@@ -420,7 +451,9 @@ async function saveEdit() {
 }
 
 async function rebuild() {
-  const enrich = $('do-enrich').checked;
+  const mode = $('rebuild-mode').value;
+  if (state.knowledge && state.knowledge.mode !== mode && !confirm('这会切换当前项目的整理模式，确认继续？')) return;
+  const enrich = mode === 'enriched';
   const payload = await api('/api/rebuild', { method: 'POST', body: JSON.stringify({ name: state.current, enrich }) });
   state.jobs.unshift(payload.job);
   setTab('jobs');

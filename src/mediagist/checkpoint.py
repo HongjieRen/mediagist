@@ -184,6 +184,7 @@ def begin(root: Path, state: RunState, stage: str, fingerprint: str) -> None:
         status="running",
         fingerprint=fingerprint,
         started_at=utc_now(),
+        outputs=state.stages.get(stage, StageState()).outputs,
     )
     save(root, state)
 
@@ -214,6 +215,7 @@ def fail(root: Path, state: RunState, stage: str, fingerprint: str, error: str) 
         started_at=state.stages.get(stage, StageState()).started_at,
         finished_at=utc_now(),
         error=error,
+        outputs=state.stages.get(stage, StageState()).outputs,
     )
     save(root, state)
 
