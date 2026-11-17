@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 import json
-import re
 import threading
 import urllib.error
 from pathlib import Path
 
 import pytest
 
-from mediagist import checkpoint, enrich, export, knowledge, revisions, serve
+from mediagist import checkpoint, enrich, export, knowledge, revisions, serve, verify
 from mediagist.models import Chapter, EvidenceRef, KnowledgeUnit
-from tests.test_enrich import FakeProvider, _cfg, _transcript
+from tests.test_enrich import FakeProvider, _cfg, _request_blocks, _transcript
 from tests.test_serve import _call
 
 
@@ -50,8 +49,8 @@ def test_split_identities_are_unique_and_do_not_arbitrarily_pick_a_child() -> No
 class SameType(FakeProvider):
     def complete(self, system, user):
         payload = json.loads(super().complete(system, user))
-        payload["chapters"][0]["units"][1]["type"] = "concept"
-        return json.dumps(payload)
+        payload["units"][1]["type"] = "concept"
+        return json.dumps(payload, ensure_ascii=False)
 
 
 def test_two_concepts_can_share_one_evidence_block(evidence_project: Path) -> None:
@@ -83,10 +82,14 @@ def test_other_manual_field_is_not_covered_by_title_revision(evidence_project: P
 
 def test_actual_quote_narrowing_keeps_edited_title_identity(evidence_project: Path) -> None:
     _transcript(evidence_project, ["第一段原文", "第二段原文", "第三段原文"])
-    package = knowledge.build(evidence_project, provider=FakeProvider(), cfg=_cfg())
+    # The spanning quote anchors evidence across two segments; narrowing the
+    # quote must not orphan a stored title revision.
+    package = knowledge.build(
+        evidence_project, provider=FakeProvider(quote="第一段原文第二段原文"), cfg=_cfg()
+    )
     key = package.units[0].key
     revisions.add_edit(evidence_project, kind="unit", key=key, field="title", value="与模型标题完全不同的用户标题")
-    knowledge.build(evidence_project, provider=FakeProvider(), cfg=_cfg())
+    knowledge.build(evidence_project, provider=FakeProvider(quote="第一段原文第二段原文"), cfg=_cfg())
     package = knowledge.build(evidence_project, provider=FakeProvider(quote="第二段原文"), cfg=_cfg(), force=True)
     assert package.units[0].key == key
     assert package.units[0].title == "与模型标题完全不同的用户标题"
@@ -117,7 +120,69 @@ def test_legacy_revision_title_is_not_used_as_model_identity(evidence_project: P
     assert rebuilt.units[0].title == "完全不同的人工标题"
 
 
-@pytest.mark.parametrize("field,value", [("max_calls", 10), ("language", "en"), ("base_url", "http://localhost:9999/v1")])
+def test_quote_from_context_is_dropped(evidence_project: Path) -> None:
+    _transcript(evidence_project, ["本块原文内容", "相邻块上下文内容"])
+
+    class ContextQuote(FakeProvider):
+        def complete(self, system, user):
+            self.calls.append(user)
+            blocks = _request_blocks(user)
+            first = blocks[0]
+            context_after = "".join(
+                str(segment.get("text", "")) for segment in first.get("context_after", [])
+            )
+            own = "".join(str(segment.get("text", "")) for segment in first.get("segments", []))
+            return json.dumps(
+                {
+                    "units": [
+                        {
+                            "type": "concept",
+                            "title": f"引用上下文{len(self.calls)}",
+                            "summary": "摘要",
+                            "block_ids": [first["block_id"]],
+                            "quote": context_after or "这段上下文不存在",
+                        },
+                        {
+                            "type": "method",
+                            "title": f"引用本块{len(self.calls)}",
+                            "summary": "摘要",
+                            "block_ids": [first["block_id"]],
+                            "quote": own[:20],
+                        },
+                    ]
+                },
+                ensure_ascii=False,
+            )
+
+    package = knowledge.build(
+        evidence_project,
+        provider=ContextQuote(),
+        cfg=_cfg(block_chars=5, block_seconds=1, max_blocks_per_call=1),
+    )
+    # Context may disambiguate the topic but never counts as quote evidence.
+    assert [unit.title for unit in package.units] == ["引用本块1", "引用本块2"]
+    assert all(unit.status == "supported" for unit in package.units)
+    assert sum(1 for q in package.quality if q.code == "quote_not_found") == 2
+    assert verify.verify(evidence_project).ok
+
+
+def test_quote_matches_revised_transcript_text(evidence_project: Path) -> None:
+    transcript = knowledge.load_transcript(evidence_project)
+    assert transcript is not None
+    segment = transcript.segments[0]
+    revisions.add_edit(
+        evidence_project, kind="transcript",
+        key=revisions.transcript_key(transcript.source_hash, segment.start_ms, segment.end_ms),
+        field="text", value="人工纠正文字", note="纠正术语",
+    )
+    package = knowledge.build(
+        evidence_project, provider=FakeProvider(quote="人工纠正文字"), cfg=_cfg()
+    )
+    assert package.units[0].evidence[0].ref_id == "seg_1"
+    assert package.units[0].status == "supported"
+
+
+@pytest.mark.parametrize("field,value", [("max_calls", 10), ("language", "en"), ("base_url", "http://localhost:9999/v1"), ("context_seconds", 30)])
 def test_enrichment_settings_invalidate_cache(evidence_project: Path, field: str, value) -> None:
     _transcript(evidence_project, ["第一段", "第二段", "第三段", "第四段"])
     provider = FakeProvider()
@@ -138,8 +203,8 @@ class CitationProvider(FakeProvider):
 
     def complete(self, system, user):
         payload = json.loads(super().complete(system, user))
-        payload["chapters"][0]["units"][0]["block_ids"] = self.ids
-        return json.dumps(payload)
+        payload["units"][0]["block_ids"] = self.ids
+        return json.dumps(payload, ensure_ascii=False)
 
 
 @pytest.mark.parametrize("ids", [["b0001", "b9999"], ["b0004"]])
@@ -150,15 +215,20 @@ def test_citations_must_be_in_this_request(evidence_project: Path, ids) -> None:
         knowledge.build(evidence_project, provider=CitationProvider(ids), cfg=cfg)
 
 
-def test_unverified_quote_is_uncertain_and_visible_in_exports(evidence_project: Path) -> None:
+def test_unverified_quote_drops_candidate_and_keeps_audit(evidence_project: Path) -> None:
     package = knowledge.build(evidence_project, provider=FakeProvider(quote="不存在的逐字引用"), cfg=_cfg())
-    assert package.units[0].status == "uncertain"
+    # The unverifiable candidate never reaches the body; the valid sibling unit
+    # stays supported, the drop is a visible warning, and the raw response
+    # remains on disk for audit.
+    assert len(package.units) == 1
+    assert package.units[0].status == "supported"
     assert any(q.code == "quote_not_found" and q.severity == "warning" for q in package.quality)
+    assert (evidence_project / "enrich/call_0001.response.json").is_file()
     revisions.add_edit(evidence_project, kind="unit", key=package.units[0].key, field="title", value="只改标题")
     package = knowledge.build(evidence_project, provider=FakeProvider(quote="不存在的逐字引用"), cfg=_cfg())
-    assert package.units[0].status == "uncertain"
+    assert package.units[0].title == "只改标题"
     html = export.export_html(evidence_project).read_text()
-    assert "待核对" in html and "细节A" in html
+    assert "只改标题" in html
 
 
 def test_verbatim_quote_can_span_adjacent_asr_segments(evidence_project: Path) -> None:
@@ -170,48 +240,59 @@ def test_verbatim_quote_can_span_adjacent_asr_segments(evidence_project: Path) -
     assert not any(q.code == "quote_not_found" and q.ref == unit.id for q in package.quality)
 
 
-def test_object_steps_are_rejected_instead_of_rendered_as_dict_text(evidence_project: Path) -> None:
-    class ObjectSteps(FakeProvider):
+def test_units_without_quote_are_dropped_not_published(evidence_project: Path) -> None:
+    class NoQuote(FakeProvider):
         def complete(self, system, user):
             payload = json.loads(super().complete(system, user))
-            payload["chapters"][0]["visuals"][0]["steps"] = [{"step": "提取证据"}, {"step": "整理"}]
-            return json.dumps(payload)
+            payload["units"][0]["quote"] = ""
+            return json.dumps(payload, ensure_ascii=False)
 
-    package = knowledge.build(evidence_project, provider=ObjectSteps(), cfg=_cfg())
-    assert not any(v.kind == "steps" for v in package.visuals)
-    assert any(q.code == "visual_dropped" for q in package.quality)
+    package = knowledge.build(evidence_project, provider=NoQuote(), cfg=_cfg())
+    assert len(package.units) == 1
+    assert any(q.code == "unit_dropped" for q in package.quality)
+    assert verify.verify(evidence_project).ok
 
 
-class OverviewCoversAll(FakeProvider):
+class FirstBlockOnly(FakeProvider):
     def complete(self, system, user):
-        payload = json.loads(super().complete(system, user))
-        payload["overview"]["block_ids"] = re.findall(r'"block_id":\s*"(b\d+)"', user)
-        ch = payload["chapters"][0]
-        ch["units"] = ch["units"][:1]
-        ch["visuals"] = []
-        ch["relations"] = []
-        return json.dumps(payload)
+        blocks = _request_blocks(user)
+        first = blocks[0]
+        text = "".join(str(segment.get("text", "")) for segment in first.get("segments", []))
+        return json.dumps(
+            {
+                "units": [
+                    {
+                        "type": "concept",
+                        "title": f"概念{len(self.calls)}",
+                        "summary": "摘要",
+                        "block_ids": [first["block_id"]],
+                        "quote": text[:20],
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
 
 
 def test_overview_does_not_count_as_body_coverage(evidence_project: Path) -> None:
     _transcript(evidence_project, ["第一段", "第二段", "第三段", "第四段"])
-    package = knowledge.build(evidence_project, provider=OverviewCoversAll(), cfg=_cfg(block_chars=5, block_seconds=1))
+    package = knowledge.build(evidence_project, provider=FirstBlockOnly(), cfg=_cfg(block_chars=5, block_seconds=1))
     assert package.coverage["blocks_used"] == 1
     assert any(q.code == "enrichment_partial" for q in package.quality)
 
 
-class DifferentTheses(FakeProvider):
-    def complete(self, system, user):
-        payload = json.loads(super().complete(system, user))
-        payload["overview"]["thesis"] = f"主题{len(self.calls)}"
-        return json.dumps(payload)
-
-
-def test_overview_retains_all_group_themes(evidence_project: Path) -> None:
+def test_overview_is_assembled_from_accepted_units(evidence_project: Path) -> None:
     _transcript(evidence_project, ["第一段", "第二段", "第三段", "第四段"])
-    package = knowledge.build(evidence_project, provider=DifferentTheses(), cfg=_cfg(block_chars=5, block_seconds=1, max_blocks_per_call=1))
+    package = knowledge.build(
+        evidence_project,
+        provider=FakeProvider(),
+        cfg=_cfg(block_chars=5, block_seconds=1, max_blocks_per_call=1),
+    )
     assert package.overview is not None
-    assert all(f"主题{i}" in package.overview.thesis for i in range(1, 5))
+    assert package.overview.thesis  # chapter titles, in source order
+    assert package.overview.takeaways == ["摘要A", "摘要B"] * 4
+    assert any("逐字引文核验" in limit for limit in package.overview.limits)
+    assert all(ref.quote is None for ref in package.overview.evidence)
 
 
 def test_oversized_request_is_rejected_before_model_call(evidence_project: Path) -> None:

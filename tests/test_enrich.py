@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -27,23 +26,34 @@ def _transcript(root: Path, texts: list[str]) -> None:
     (root / "transcript/transcript.json").write_text(json.dumps(payload, ensure_ascii=False))
 
 
+def _request_blocks(user: str) -> list[dict]:
+    payload = json.loads(user[user.index("[") : user.rindex("]") + 1])
+    return payload
+
+
 class FakeProvider:
     name = "fake-chat"
     model = "fake-1"
     capabilities = enrich_mod.Capabilities()
 
-    def __init__(self, *, quote: str = "", steps: int = 2, unknown_block: bool = False):
+    def __init__(self, *, quote: str = "", unknown_block: bool = False, uncertain: bool = False):
         self.calls: list[str] = []
         self.quote = quote
-        self.steps = steps
         self.unknown_block = unknown_block
+        self.uncertain = uncertain
 
     def complete(self, system: str, user: str) -> str:
         self.calls.append(user)
-        ids = list(dict.fromkeys(re.findall(r'"block_id":\s*"(b\d+)"', user)))
-        assert ids, "prompt must contain evidence blocks"
-        cited = ["b9999"] if self.unknown_block else ids
+        blocks = _request_blocks(user)
+        assert blocks, "prompt must contain evidence blocks"
+        first, last = blocks[0], blocks[-1]
+
+        def block_text(block: dict) -> str:
+            return "".join(str(segment.get("text", "")) for segment in block.get("segments", []))
+
         number = len(self.calls)
+        cited_first = ["b9999"] if self.unknown_block else [first["block_id"]]
+        cited_last = ["b9999"] if self.unknown_block else [last["block_id"]]
         units = [
             {
                 "type": "concept",
@@ -51,9 +61,8 @@ class FakeProvider:
                 "summary": "摘要A",
                 "detail": "细节A",
                 "conditions": ["条件A"],
-                "status": "supported",
-                "block_ids": cited[:1],
-                "quote": self.quote,
+                "block_ids": cited_first,
+                "quote": self.quote or block_text(first)[:20],
             },
             {
                 "type": "method",
@@ -61,66 +70,13 @@ class FakeProvider:
                 "summary": "摘要B",
                 "detail": "",
                 "conditions": [],
-                "status": "uncertain",
-                "block_ids": cited[-1:],
-                "quote": "",
+                "block_ids": cited_last,
+                "quote": block_text(last)[-20:] or block_text(last)[:20],
             },
         ]
-        payload = {
-            "overview": {
-                "thesis": "总主题",
-                "key_questions": ["问题？"],
-                "takeaways": ["结论"],
-                "limits": ["限制"],
-                "block_ids": cited[:1],
-            },
-            "chapters": [
-                {
-                    "title": f"章节{number}",
-                    "summary": "章摘要",
-                    "block_ids": cited,
-                    "units": units,
-                    "relations": [
-                        {
-                            "source_title": f"概念{number}A",
-                            "target_title": f"方法{number}B",
-                            "type": "steps_to",
-                            "note": "顺序",
-                            "block_ids": cited[:1],
-                        },
-                        {
-                            "source_title": "不存在的标题",
-                            "target_title": "也不存在",
-                            "type": "supports",
-                            "block_ids": cited[:1],
-                        },
-                    ],
-                    "visuals": [
-                        {
-                            "kind": "steps",
-                            "title": "步骤",
-                            "block_ids": cited[:1],
-                            "steps": [f"第{i + 1}步" for i in range(self.steps)],
-                        },
-                        {
-                            "kind": "comparison",
-                            "title": "对比",
-                            "block_ids": cited[:1],
-                            "columns": ["A", "B"],
-                            "rows": [{"label": "成本", "values": ["高", "低"]}],
-                        },
-                        {
-                            "kind": "relations",
-                            "title": "关系",
-                            "block_ids": cited[:1],
-                            "nodes": ["甲", "乙"],
-                            "edges": [{"source": "甲", "target": "乙", "label": "导致"}],
-                        },
-                    ],
-                }
-            ],
-        }
-        return json.dumps(payload, ensure_ascii=False)
+        if self.uncertain:
+            units[1]["uncertainty"] = "示例歧义"
+        return json.dumps({"units": units}, ensure_ascii=False)
 
 
 def _cfg(**overrides) -> Config:
@@ -140,19 +96,14 @@ def test_enriched_build_caches_and_verifies(evidence_project: Path) -> None:
     package = knowledge.build(root, provider=provider, cfg=_cfg())
     assert package.mode == "enriched"
     assert package.overview is not None
-    assert package.overview.thesis == "总主题"
+    assert package.overview.thesis
     assert len(package.chapters) == 1
     assert len(package.units) == 2
-    assert {visual.kind for visual in package.visuals} == {
-        "steps",
-        "comparison",
-        "relations",
-    }
-    assert any(
-        relation.type == "steps_to" and relation.origin == "model"
-        for relation in package.relations
-    )
-    assert all(visual.evidence for visual in package.visuals)
+    assert all(unit.origin == "model" for unit in package.units)
+    assert all(unit.status == "supported" for unit in package.units)
+    assert all(ref.quote for unit in package.units for ref in unit.evidence if ref.kind == "transcript")
+    assert not package.visuals
+    assert not [relation for relation in package.relations if relation.origin != "structure"]
     assert provider.calls
     assert verify.verify(root).ok
     calls = len(provider.calls)
@@ -200,11 +151,20 @@ def test_unknown_block_citation_fails_without_overwriting(evidence_project: Path
     assert (root / "knowledge/knowledge.json").read_bytes() == before
 
 
-def test_invalid_visual_is_dropped_not_published(evidence_project: Path) -> None:
+def test_model_visuals_and_relations_are_not_generated(evidence_project: Path) -> None:
+    class LegacyShape(FakeProvider):
+        def complete(self, system: str, user: str) -> str:
+            payload = json.loads(super().complete(system, user))
+            payload["visuals"] = [{"kind": "steps", "title": "步骤", "steps": ["一", "二"]}]
+            payload["relations"] = [
+                {"source_title": "概念1A", "target_title": "方法1B", "type": "supports"}
+            ]
+            return json.dumps(payload, ensure_ascii=False)
+
     root = evidence_project
-    package = knowledge.build(root, provider=FakeProvider(steps=1), cfg=_cfg())
-    assert not [visual for visual in package.visuals if visual.kind == "steps"]
-    assert any(issue.code == "visual_dropped" for issue in package.quality)
+    package = knowledge.build(root, provider=LegacyShape(), cfg=_cfg())
+    assert not package.visuals
+    assert not [relation for relation in package.relations if relation.origin != "structure"]
     assert verify.verify(root).ok
 
 
@@ -217,25 +177,30 @@ def test_quote_narrows_evidence_to_the_sentence(evidence_project: Path) -> None:
     assert [ref.ref_id for ref in transcript_refs] == ["seg_1"]
 
 
-def test_unknown_quote_widens_and_reports(evidence_project: Path) -> None:
+def test_unknown_quote_drops_unit_and_reports(evidence_project: Path) -> None:
     root = evidence_project
     package = knowledge.build(
         root, provider=FakeProvider(quote="这句话不存在"), cfg=_cfg()
     )
+    # The unit with the unlocatable quote is dropped, not widened to block-wide
+    # evidence; the sibling unit with a valid quote is still admitted.
+    assert len(package.units) == 1
+    assert package.units[0].status == "supported"
     assert any(issue.code == "quote_not_found" for issue in package.quality)
+    assert (root / "enrich/call_0001.response.json").is_file()
 
 
-def test_enriched_export_renders_overview_and_visuals(evidence_project: Path) -> None:
+def test_enriched_export_renders_overview_units_and_quotes(evidence_project: Path) -> None:
     root = evidence_project
     knowledge.build(root, provider=FakeProvider(), cfg=_cfg())
     paths = export.export_all(root)
     html = Path(paths["html"]).read_text()
     markdown = Path(paths["markdown"]).read_text()
     assert "总览" in html and "主要结论" in html
-    assert "<svg" in html
-    assert "<table>" in html
-    assert "章节1" in markdown
-    assert "| 成本 | 高 | 低 |" in markdown
+    assert "【逐字引文】" in markdown
+    assert "逐字引文" in html
+    assert "摘要A" in markdown
+    assert "<svg" not in html  # model diagrams are no longer generated
 
 
 class _StubHandler(BaseHTTPRequestHandler):

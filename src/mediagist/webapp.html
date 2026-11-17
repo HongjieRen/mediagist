@@ -44,6 +44,7 @@ video { width:100%; max-height:40vh; background:#000; border-radius:10px; }
 .row { display:flex; gap:10px; align-items:baseline; justify-content:space-between; }
 .row .tools { display:flex; gap:4px; flex-wrap:wrap; }
 .detail, .thesis { white-space:pre-wrap; overflow-wrap:anywhere; }
+.quote { margin:8px 0; padding:6px 12px; border-left:3px solid var(--accent); color:var(--muted); font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere; }
 figure { margin:10px 0; }
 figure img { max-width:100%; border:1px solid var(--line); border-radius:8px; }
 figcaption { color:var(--muted); font-size:12px; }
@@ -273,6 +274,7 @@ function renderReader() {
         .map((ref) => segments.get(ref.ref_id)).filter(Boolean)
         .map(segmentDetail).join('\n');
       const ocr = [...new Set((unit.evidence || []).filter((ref) => ref.kind === 'slide').map((ref) => state.ocr[ref.ref_id]).filter(Boolean))].join('\n');
+      const quotes = [...new Set((unit.evidence || []).filter((ref) => ref.kind === 'transcript' && ref.quote).map((ref) => ref.quote))];
       const detail = [transcript ? `【演讲原文】\n${transcript}` : '', ocr ? `【画面文字】\n${ocr}` : ''].filter(Boolean).join('\n\n');
       return `<article class="card unit">
         <div class="row"><h3>${esc(unit.title)} ${badge} ${status}</h3>
@@ -282,6 +284,7 @@ function renderReader() {
             ${timeLink(start)}
           </div></div>
         <p>${esc(unit.summary)}</p>
+        ${quotes.length ? `<blockquote class="quote">${esc(quotes.join('\n'))}</blockquote>` : ''}
         ${unit.detail ? `<p class="detail">${esc(unit.detail)}</p>` : ''}
         ${unit.conditions?.length ? `<div class="muted">适用条件：${unit.conditions.map(esc).join('；')}</div>` : ''}
         ${images}

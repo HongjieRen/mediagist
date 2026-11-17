@@ -87,6 +87,10 @@ class EnrichConfig(Section):
     max_blocks: int = 0
     max_calls: int = 40
     language: str = "zh"
+    # Neighboring transcript context handed to the model alongside each block.
+    # Context only disambiguates the topic; quotes must come from the block itself.
+    context_seconds: int = 15
+    neighbor_chars: int = 1200
 
 
 class Config(BaseModel):

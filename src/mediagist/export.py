@@ -225,6 +225,11 @@ def _unit_detail(
 ) -> str:
     parts: list[str] = []
     transcript_refs = [ref for ref in unit.evidence if ref.kind == "transcript"]
+    quotes = list(dict.fromkeys(
+        quote for quote in (ref.quote for ref in transcript_refs) if quote
+    ))
+    if quotes:
+        parts.append("【逐字引文】\n" + "\n".join(quotes))
     if transcript_refs:
         text = "\n".join(
             _segment_detail(segment)

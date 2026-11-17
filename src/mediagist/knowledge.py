@@ -24,6 +24,7 @@ from .models import (
     EvidenceRef,
     KnowledgePackage,
     KnowledgeUnit,
+    Overview,
     QualityIssue,
     Relation,
     SlideInfo,
@@ -325,6 +326,109 @@ def _build_with_transcript(
     return chapters, units, relations, quality
 
 
+def _attach_units_to_chapters(
+    chapters: list[Chapter],
+    units: list[KnowledgeUnit],
+    quality: list[QualityIssue],
+) -> tuple[list[Chapter], list[Relation]]:
+    """Attach quote-verified model units to skeleton chapters by evidence time."""
+    for chapter in chapters:
+        chapter.unit_ids = []
+    for unit in units:
+        starts = [
+            ref.start_ms
+            for ref in unit.evidence
+            if ref.kind == "transcript" and ref.start_ms is not None
+        ]
+        point = min(starts) if starts else chapters[0].start_ms
+        target = next(
+            (item for item in chapters if item.start_ms <= point <= item.end_ms),
+            None,
+        )
+        if target is None:
+            target = min(
+                chapters,
+                key=lambda item: min(
+                    abs(point - item.start_ms), abs(point - item.end_ms)
+                ),
+            )
+        unit.chapter_id = target.id
+        target.unit_ids.append(unit.id)
+    kept = [chapter for chapter in chapters if chapter.unit_ids]
+    for chapter in chapters:
+        if chapter.unit_ids:
+            continue
+        quality.append(
+            QualityIssue(
+                code="chapter_without_units",
+                message=(
+                    f"骨架章节 {chapter.title!r}（{ms_to_hms(chapter.start_ms)}）"
+                    "没有通过引文核验的模型知识点，未纳入正文"
+                ),
+                severity="info",
+            )
+        )
+    relations = [
+        Relation(
+            id=f"rel_{index:05d}",
+            source_id=unit.id,
+            target_id=unit.chapter_id,
+            type="part_of",
+            origin="structure",
+            note="章节归类，不代表语义依赖",
+        )
+        for index, unit in enumerate(units, start=1)
+    ]
+    return kept, relations
+
+
+def _overview_from_units(
+    transcript: Transcript,
+    chapters: list[Chapter],
+    units: list[KnowledgeUnit],
+) -> Overview | None:
+    """Deterministic overview assembled from accepted units, never re-summarized."""
+    if not chapters:
+        return None
+    titles = [chapter.title for chapter in chapters]
+    if len(titles) == 1:
+        thesis = titles[0]
+    else:
+        thesis = "分段主题（按原片顺序）：\n" + "\n".join(
+            f"{index}. {title}" for index, title in enumerate(titles, start=1)
+        )
+    segments = sorted(transcript.segments, key=lambda segment: segment.start_ms)
+    evidence: list[EvidenceRef] = []
+    for chapter in chapters:
+        segment = next(
+            (
+                item
+                for item in segments
+                if item.end_ms > chapter.start_ms and item.start_ms < chapter.end_ms
+            ),
+            None,
+        )
+        if segment is not None:
+            evidence.append(
+                EvidenceRef(
+                    kind="transcript",
+                    ref_id=segment.id,
+                    start_ms=segment.start_ms,
+                    end_ms=segment.end_ms,
+                )
+            )
+    return Overview(
+        thesis=thesis,
+        key_questions=[unit.summary for unit in units if unit.type == "question"][:8],
+        takeaways=[unit.summary for unit in units][:12],
+        limits=[
+            f"总览依据 {ms_to_hms(chapters[0].start_ms)}–{ms_to_hms(chapters[-1].end_ms)} 的内容整理，仍需抽查原片确认",
+            "总览由已通过逐字引文核验的知识点自动汇总，未作二次归纳；模型整理不等于事实核验",
+        ],
+        evidence=evidence,
+    )
+
+
 def _group_slides(slides: list[SlideInfo]) -> list[list[SlideInfo]]:
     groups: list[list[SlideInfo]] = []
     current: list[SlideInfo] = []
@@ -604,11 +708,7 @@ def build(
                 timeline=slide_timeline(evidence),
                 cancelled=cancelled,
             )
-            chapters = result.chapters
             units = result.units
-            relations = result.relations
-            overview = result.overview
-            visuals = result.visuals
             coverage = result.coverage
             usage = result.usage
             quality.extend(result.quality)
@@ -616,8 +716,8 @@ def build(
                 QualityIssue(
                     code="enrichment_model",
                     message=(
-                        f"章节与归纳由模型整理（{generator['model']}），"
-                        "每条均可展开原文核对；模型归纳不等于事实核验"
+                        f"知识点归纳由模型整理（{generator['model']}），"
+                        "每条均可展开原文核对逐字引文；模型归纳不等于事实核验"
                     ),
                     severity="info",
                 )
@@ -634,6 +734,15 @@ def build(
                         severity="warning",
                     )
                 )
+            # Chapters come from the deterministic evidence skeleton; the model
+            # only supplies quote-verified knowledge points, attached by time.
+            skeleton_chapters, _sk_units, _sk_relations, _sk_quality = _build_with_transcript(
+                evidence, transcript, ocr, use_ocr_titles=use_ocr_titles
+            )
+            chapters, relations = _attach_units_to_chapters(
+                skeleton_chapters, units, quality
+            )
+            overview = _overview_from_units(transcript, chapters, units)
         elif transcript and transcript.segments:
             chapters, units, relations, structural = _build_with_transcript(
                 evidence, transcript, ocr, use_ocr_titles=use_ocr_titles

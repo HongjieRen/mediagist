@@ -55,3 +55,5 @@ max_blocks_per_call = 4
 max_blocks = 0             # 0 = every block
 max_calls = 40             # request budget, includes HTTP retries; partial runs labeled
 language = "zh"
+context_seconds = 15       # neighbor transcript shown per block so the model keeps the topic
+neighbor_chars = 1200      # quote checks still only accept text inside the block itself

@@ -197,6 +197,8 @@ class EvidenceRef(Model):
     start_ms: int | None = Field(default=None, ge=0)
     end_ms: int | None = Field(default=None, ge=0)
     note: str | None = None
+    # Verbatim quote this ref was located from; None for legacy or unquoted refs.
+    quote: str | None = None
 
     @model_validator(mode="after")
     def _range(self) -> "EvidenceRef":

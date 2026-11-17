@@ -35,8 +35,8 @@ if mode == "demo":
         TranscriptSegment(id="s1",start_ms=0,end_ms=2800,text="第一段正确文字"),
         TranscriptSegment(id="s2",start_ms=3000,end_ms=5800,text="第二段文字")])
     checkpoint.atomic_write_json(root / "demo/transcript/transcript.json", transcript.model_dump(mode="json"))
-    knowledge.build(root / "demo", provider=FakeProvider(quote="第一段正确文字"), cfg=cfg)
-serve.resolve_provider = lambda cfg, **kwargs: FakeProvider(quote="第一段正确文字")
+    knowledge.build(root / "demo", provider=FakeProvider(quote="第一段正确文字", uncertain=True), cfg=cfg)
+serve.resolve_provider = lambda cfg, **kwargs: FakeProvider(quote="第一段正确文字", uncertain=True)
 server = serve.Server(("127.0.0.1",0),serve.Handler,root,cfg)
 print(json.dumps({"url":f"http://127.0.0.1:{server.server_port}/?token={server.token}"}),flush=True)
 server.serve_forever()
