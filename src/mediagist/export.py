@@ -188,6 +188,36 @@ def export_markdown(project_root: Path) -> Path:
                 f"`{ms_to_hms(start)}` · [回看](<{_source_link(evidence, export_dir, start)}>)"
             )
             lines.append("")
+            images = _unit_images(unit, evidence, ocr)
+            source_card = _source_card_evidence(
+                unit, package.mode, images, segments, ocr
+            )
+            if source_card is not None:
+                if unit.status != "supported":
+                    lines.extend(["**待核对**" if unit.status == "uncertain" else "**缺少支持**", ""])
+                ocr_text, transcript_text = source_card
+                for _, slide in images:
+                    lines.append(f"![]({_slide_relative(slide.file)})")
+                    lines.append("")
+                if ocr_text:
+                    lines.append("**画面文字（OCR）**")
+                    lines.append("")
+                    lines.append(f"<pre>{html.escape(ocr_text)}</pre>")
+                    lines.append("")
+                if transcript_text:
+                    lines.append("<details>")
+                    lines.append("<summary>语音识别稿（ASR）</summary>")
+                    lines.append("")
+                    lines.append(f"<pre>{html.escape(transcript_text)}</pre>")
+                    lines.append("")
+                    lines.append("</details>")
+                    lines.append("")
+                if unit.conditions:
+                    lines.append("适用条件：")
+                    lines.append("")
+                    lines.extend(f"- {item}" for item in unit.conditions)
+                    lines.append("")
+                continue
             lines.append(unit.summary)
             lines.append("")
             if unit.status != "supported":
@@ -199,7 +229,7 @@ def export_markdown(project_root: Path) -> Path:
                 lines.append("")
                 lines.extend(f"- {item}" for item in unit.conditions)
                 lines.append("")
-            for ref, slide in _unit_images(unit, evidence, ocr):
+            for _, slide in images:
                 lines.append(f"![]({_slide_relative(slide.file)})")
                 lines.append("")
             detail = _unit_detail(unit, segments, ocr)
@@ -218,28 +248,32 @@ def export_markdown(project_root: Path) -> Path:
     return target
 
 
+def _unit_transcript(unit: KnowledgeUnit, segments: dict) -> str:
+    return "\n".join(
+        _segment_detail(segment)
+        for segment in (
+            segments.get(ref.ref_id)
+            for ref in unit.evidence
+            if ref.kind == "transcript"
+        )
+        if segment is not None
+    )
+
+
 def _unit_detail(
     unit: KnowledgeUnit,
     segments: dict,
     ocr: dict[str, str],
 ) -> str:
     parts: list[str] = []
-    transcript_refs = [ref for ref in unit.evidence if ref.kind == "transcript"]
     quotes = list(dict.fromkeys(
-        quote for quote in (ref.quote for ref in transcript_refs) if quote
+        quote for quote in (ref.quote for ref in unit.evidence) if quote
     ))
     if quotes:
         parts.append("【逐字引文】\n" + "\n".join(quotes))
-    if transcript_refs:
-        text = "\n".join(
-            _segment_detail(segment)
-            for segment in (
-                segments.get(ref.ref_id) for ref in transcript_refs
-            )
-            if segment is not None
-        )
-        if text:
-            parts.append(f"【演讲原文】\n{text}")
+    text = _unit_transcript(unit, segments)
+    if text:
+        parts.append(f"【演讲原文】\n{text}")
     slide_refs = [ref for ref in unit.evidence if ref.kind == "slide"]
     slide_text = "\n".join(
         f"[{ref.ref_id}] {ocr.get(ref.ref_id, '')}".strip()
@@ -249,6 +283,34 @@ def _unit_detail(
     if slide_text:
         parts.append(f"【画面文字】\n{slide_text}")
     return "\n\n".join(parts)
+
+
+def _source_card_evidence(
+    unit: KnowledgeUnit,
+    package_mode: str,
+    images: list[tuple[EvidenceRef, SlideInfo]],
+    segments: dict,
+    ocr: dict[str, str],
+) -> tuple[str, str] | None:
+    """Evidence text for the image-first source layout, or None to keep the old one.
+
+    Returns (ocr_text, transcript_text). Both may be empty strings for a
+    pure-visual card; None means this card must use the existing layout.
+    """
+    if not (
+        package_mode == "skeleton"
+        and unit.type == "source_section"
+        and unit.origin == "source"
+        and not unit.user_edited
+        and images
+    ):
+        return None
+    ocr_text = "\n".join(
+        text
+        for _, slide in images
+        if (text := ocr.get(slide.slide_id, "").strip())
+    )
+    return ocr_text, _unit_transcript(unit, segments)
 
 
 def _segment_detail(segment) -> str:
@@ -352,17 +414,10 @@ def _render_unit(
     export_dir: Path,
     segments: dict,
     ocr: dict[str, str],
+    package_mode: str,
 ) -> str:
     start = _ref_time(unit.evidence[0]) if unit.evidence else 0
-    images = "".join(
-        "<figure><img loading='lazy' src='{}' alt='{}'>"
-        "<figcaption>{}</figcaption></figure>".format(
-            html.escape(_slide_relative(slide.file)),
-            html.escape(slide.slide_id),
-            html.escape(ms_to_hms(_ref_time(ref))),
-        )
-        for ref, slide in _unit_images(unit, evidence, ocr)
-    )
+    images_list = _unit_images(unit, evidence, ocr)
     badge = ""
     if unit.user_edited:
         badge = "<span class='badge user'>人工修订</span>"
@@ -371,12 +426,48 @@ def _render_unit(
     if unit.status != "supported":
         label = "待核对" if unit.status == "uncertain" else "缺少支持"
         badge += f"<span class='badge warn'>{label}</span>"
-    detail = f"<p class='detail'>{html.escape(unit.detail)}</p>" if unit.detail else ""
     conditions = ""
     if unit.conditions:
         conditions = "<ul class='conditions'>" + "".join(
             f"<li>{html.escape(item)}</li>" for item in unit.conditions
         ) + "</ul>"
+    images = "".join(
+        "<figure><img loading='lazy' src='{}' alt='{}'>"
+        "<figcaption>{}</figcaption></figure>".format(
+            html.escape(_slide_relative(slide.file)),
+            html.escape(slide.slide_id),
+            html.escape(ms_to_hms(_ref_time(ref))),
+        )
+        for ref, slide in images_list
+    )
+    source_card = _source_card_evidence(
+        unit, package_mode, images_list, segments, ocr
+    )
+    if source_card is not None:
+        ocr_text, transcript_text = source_card
+        evidence_html = images
+        if ocr_text:
+            evidence_html += (
+                f"<p class='meta'><strong>画面文字（OCR）</strong></p>"
+                f"<pre>{html.escape(ocr_text)}</pre>"
+            )
+        if transcript_text:
+            evidence_html += (
+                "<details><summary>语音识别稿（ASR）</summary>"
+                f"<pre>{html.escape(transcript_text)}</pre></details>"
+            )
+        evidence_html += conditions
+        search_text = f"{unit.title} {ocr_text} {transcript_text}"
+        return f"""
+    <article class="unit" data-search="{html.escape(search_text.lower())}">
+      <header>
+        <h3>{html.escape(unit.title)} {badge}</h3>
+        <button class="seek" data-ms="{start}">{html.escape(ms_to_hms(start))}</button>
+      </header>
+      {evidence_html}
+    </article>
+    """
+    detail = f"<p class='detail'>{html.escape(unit.detail)}</p>" if unit.detail else ""
     return f"""
     <article class="unit" data-search="{html.escape((unit.title + ' ' + unit.summary + ' ' + (unit.detail or '')).lower())}">
       <header>
@@ -440,7 +531,8 @@ def export_html(project_root: Path) -> Path:
         nav_html.append(f'<a href="#{chapter.id}">{html.escape(chapter.title)}</a>')
         cards = [
             _render_unit(
-                units_by_id[unit_id], evidence, export_dir, segments, ocr
+                units_by_id[unit_id], evidence, export_dir, segments, ocr,
+                package_mode=package.mode,
             )
             for unit_id in chapter.unit_ids
             if unit_id in units_by_id

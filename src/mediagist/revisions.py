@@ -18,6 +18,7 @@ from .fingerprint import stable_hash
 from .models import (
     Chapter,
     EvidenceRef,
+    KnowledgeUnit,
     KnowledgePackage,
     QualityIssue,
     Transcript,
@@ -102,6 +103,18 @@ def _span(unit) -> tuple[int, int]:
     return min(starts), max(ends)
 
 
+def _unit_generated_identity(unit: KnowledgeUnit) -> str:
+    return stable_hash({
+        "type": unit.type,
+        "title": unit.title,
+        "summary": unit.summary,
+        "detail": unit.detail,
+        "conditions": unit.conditions,
+        "status": unit.status,
+        "evidence": [ref.model_dump(mode="json") for ref in unit.evidence],
+    })
+
+
 def _carry_score(new, old) -> float:
     left, right = _span(new), _span(old)
     if left[1] <= left[0] or right[1] <= right[0]:
@@ -143,20 +156,36 @@ def carry_identities(
     previous_units: list,
     previous_chapters: list,
 ) -> tuple[list, list]:
-    """Match by title and evidence, never by time alone or list position.
-
-    Unmatched objects get independent keys, even when they cite the same block.
-    Splits/merges do not arbitrarily inherit one side's corrections.
-    """
-    matches = _unique_matches([
-        [_carry_score(unit, old) if unit.type == old.type else 0.0 for old in previous_units]
-        for unit in units
-    ])
+    """Prefer unique generated content; otherwise match by title and evidence."""
+    generated = [_unit_generated_identity(unit) for unit in units]
+    previous_by_content: dict[str, list[int]] = {}
+    for i, unit in enumerate(previous_units):
+        identity = unit.generated_identity
+        if identity is None and not unit.user_edited and unit.origin != "user":
+            identity = _unit_generated_identity(unit)
+        if identity is not None:
+            previous_by_content.setdefault(identity, []).append(i)
+    counts = Counter(generated)
+    matches = {
+        i: old[0]
+        for i, identity in enumerate(generated)
+        if counts[identity] == 1 and len(old := previous_by_content.get(identity, [])) == 1
+    }
+    if len(matches) < len(units):
+        # Judge fallback ambiguity against the full set, not by elimination.
+        reserved = set(matches.values())
+        for i, old_index in _unique_matches([
+            [_carry_score(unit, old) if unit.type == old.type else 0.0 for old in previous_units]
+            for unit in units
+        ]).items():
+            if i not in matches and old_index not in reserved:
+                matches[i] = old_index
     new_units = [
         unit.model_copy(update={
             "key": unit_identity(source_hash, previous_units[matches[i]])
             if i in matches else uuid4().hex[:20],
             "generated_title": unit.title,
+            "generated_identity": generated[i],
         })
         for i, unit in enumerate(units)
     ]

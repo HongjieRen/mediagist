@@ -292,7 +292,11 @@ def test_overview_is_assembled_from_accepted_units(evidence_project: Path) -> No
     assert package.overview.thesis  # chapter titles, in source order
     assert package.overview.takeaways == ["摘要A", "摘要B"] * 4
     assert any("逐字引文核验" in limit for limit in package.overview.limits)
-    assert all(ref.quote is None for ref in package.overview.evidence)
+    assert all(ref.quote for ref in package.overview.evidence)
+    assert all(
+        any(ref in unit.evidence for unit in package.units)
+        for ref in package.overview.evidence
+    )
 
 
 def test_oversized_request_is_rejected_before_model_call(evidence_project: Path) -> None:

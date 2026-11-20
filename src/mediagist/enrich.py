@@ -8,8 +8,12 @@ The model does one thing per request: extract concrete knowledge points from
 the evidence blocks it was handed.  It never writes chapters, relations or
 diagrams — those come from the deterministic skeleton or stay absent.  Every
 accepted unit must carry a verbatim ``quote`` that we can locate in the cited
-block's own transcript text; candidates without a locatable quote are dropped
+block's supplied transcript or OCR text; candidates without a locatable quote are dropped
 with a visible issue instead of falling back to block-wide evidence.
+
+Locating a quote ignores whitespace, full-/half-width forms, letter case and
+clause punctuation, but never digits, decimal points, signs, units or words.
+The stored quote is the matching excerpt of the source, not the model's copy.
 """
 
 from __future__ import annotations
@@ -18,11 +22,14 @@ import json
 import os
 import re
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Protocol
+from typing import Any, Callable, Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
 
 from . import checkpoint
 from .config import Config
@@ -37,7 +44,20 @@ from .models import (
 )
 from .timeutil import ms_to_hms
 
-PROMPT_VERSION = "enrich-v4"
+PROMPT_VERSION = "enrich-v5"
+QUOTE_MATCHER = "quote-match-v4"
+# Clause punctuation is ignored, except punctuation inside numbers and times.
+_IGNORABLE_PUNCT = frozenset(
+    ";!?\"'`()[]{}"
+    "、。・·“”‘’「」『』《》〈〉【】〔〕〖〗"
+)
+_DIGIT_GUARDED = frozenset(".,:")
+_RANGE_PUNCT = frozenset("—―…‥")
+_NUMBER_OPERATORS = frozenset(".,:+-−–/~×÷<>=≤≥≈") | _RANGE_PUNCT
+_NUMBER_QUALIFIERS = (
+    "不到", "不足", "少于", "低于", "小于", "多于", "超过", "高于", "大于",
+    "至少", "至多", "约",
+)
 ALLOWED_UNIT_TYPES = {
     "concept",
     "claim",
@@ -48,6 +68,23 @@ ALLOWED_UNIT_TYPES = {
     "condition",
     "question",
 }
+
+
+class _Candidate(BaseModel):
+    """Validate model fields without coercing nulls or objects into prose."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    type: StrictStr = "concept"
+    title: StrictStr
+    summary: StrictStr
+    detail: StrictStr | None = None
+    conditions: list[StrictStr] | None = None
+    block_ids: list[StrictStr] = Field(default_factory=list)
+    quote: StrictStr = ""
+    quote_kind: Literal["transcript", "slide"] = "transcript"
+    quote_ref_id: StrictStr | None = None
+    uncertainty: StrictStr | None = None
 
 
 class EnrichmentError(RuntimeError):
@@ -297,12 +334,14 @@ SYSTEM_PROMPT = """你是严谨的学习材料编辑。你只能依据用户给�
 只输出一个 JSON 对象，不要 Markdown，不要解释。结构：
 {"units": [{"type": "concept|claim|mechanism|method|example|evidence|condition|question",
             "title": "", "summary": "", "detail": "",
-            "block_ids": [], "quote": "", "uncertainty": ""}]}
+            "block_ids": [], "quote_kind": "transcript", "quote_ref_id": "",
+            "quote": "", "uncertainty": ""}]}
 
 规则：
 - 每个单元必须给出 block_ids，且只能使用输入中存在的 block_id。
-- 每个单元必须提供 quote：逐字片段，最多 60 字，必须能在该 block 的 segments 原文中逐字找到；不要改写。找不到逐字依据就不要输出这个单元。
-- quote 必须直接复制识别原文，包括其中的错字；不要拿润色后的摘要充当引文；context_before、context_after 与 slides 中的文字不能作为 quote。
+- 每个单元必须提供 quote：逐字片段，最多 60 字，必须能在所引 block 实际提供的 segments 或 slides 文字中逐字找到；不要改写。找不到逐字依据就不要输出这个单元。
+- quote_kind="transcript" 引用转写，可不填 quote_ref_id；quote_kind="slide" 引用 OCR，必须将 quote_ref_id 填为当前 block 提供的 slide_id。画面独有的信息也应保留，英文 OCR 直接引用英文原文。
+- quote 必须直接复制识别原文，包括其中的错字；不要拿润色后的摘要充当引文；context_before、context_after 只辅助理解，不能作为 quote。不得把完整 OCR 中未发送的文字当作依据。
 - 每个单元只表达一个具体知识点：标题概括主题，summary 一句忠实概括，detail 可选补充。不要凑数量，证据少时只输出一个单元，同一结论不要换个类型重复输出。
 - 识别结果可能有错字或单位异常；不要把可疑数字写成确定知识。统计、预测和计划要注明是讲者说法，保留“不到、超过、可能、希望”等限定词。
 - 术语或数字无法确认时，把歧义写进 uncertainty；此时单元仍须提供逐字 quote。
@@ -342,6 +381,7 @@ def _block_payload(
                 "slide_id": slide.slide_id,
                 "time": f"{ms_to_hms(start)}-{ms_to_hms(end)}",
                 "text": slide_text(slide.slide_id)[:400],
+                "truncated": len(slide_text(slide.slide_id)) > 400,
             }
             for slide, start, end in block.slides
             if slide_text(slide.slide_id)
@@ -364,20 +404,26 @@ def _block_contexts(
         entry: dict[str, list[TranscriptSegment]] = {"before": [], "after": []}
         if limit_ms and limit_chars:
             if index > 0:
+                chars = 0
                 for segment in reversed(selected[index - 1].segments):
-                    if block.start_ms - segment.end_ms > limit_ms:
+                    if segment.end_ms > block.start_ms:
+                        continue
+                    size = len(segment.text.strip())
+                    if segment.start_ms < block.start_ms - limit_ms or chars + size > limit_chars:
                         break
                     entry["before"].append(segment)
-                    if sum(len(item.text) for item in entry["before"]) >= limit_chars:
-                        break
+                    chars += size
                 entry["before"].reverse()
             if index + 1 < len(selected):
+                chars = 0
                 for segment in selected[index + 1].segments:
-                    if segment.start_ms - block.end_ms > limit_ms:
+                    if segment.start_ms < block.end_ms:
+                        continue
+                    size = len(segment.text.strip())
+                    if segment.end_ms > block.end_ms + limit_ms or chars + size > limit_chars:
                         break
                     entry["after"].append(segment)
-                    if sum(len(item.text) for item in entry["after"]) >= limit_chars:
-                        break
+                    chars += size
         contexts[block.id] = entry
     return contexts
 
@@ -395,6 +441,77 @@ def _user_prompt(
         + json.dumps(payload, ensure_ascii=False)
         + "\n请只为这些证据块提取具体知识点（units）。"
     )
+
+
+def _match_index(text: str) -> tuple[str, list[int]]:
+    """Return the comparison key of ``text`` and, per key char, its source index.
+
+    Normalization is per source character so every key character maps back to
+    one position in the original text; quote and evidence go through the same
+    function, so they stay comparable.
+    """
+    flat: list[tuple[str, int]] = []
+    for index, source in enumerate(text):
+        # Fold width variants, not compatibility characters like ² or ½.
+        if unicodedata.east_asian_width(source) in {"F", "H"}:
+            source = unicodedata.normalize("NFKC", source)
+        flat.extend((char, index) for char in source.casefold() if not char.isspace())
+    key: list[str] = []
+    positions: list[int] = []
+    for offset, (char, index) in enumerate(flat):
+        if char in _IGNORABLE_PUNCT:
+            continue
+        if char in _DIGIT_GUARDED or char in _RANGE_PUNCT:
+            before_digit = offset > 0 and flat[offset - 1][0].isdigit()
+            after_digit = offset + 1 < len(flat) and flat[offset + 1][0].isdigit()
+            if char in _RANGE_PUNCT:
+                # A dash or ellipsis next to a number can delimit a range.
+                if not (before_digit or after_digit):
+                    continue
+            elif not (after_digit and (before_digit or char == ".")):
+                continue
+        key.append(char)
+        positions.append(index)
+    return "".join(key), positions
+
+
+def _match_key(text: str) -> str:
+    return _match_index(text)[0]
+
+
+def _quote_spans(key: str, needle: str):
+    """Find excerpts without clipping numeric tokens or common qualifiers."""
+    for match in re.finditer(re.escape(needle), key):
+        left, right = match.span()
+        before = key[left - 1] if left else ""
+        after = key[right] if right < len(key) else ""
+        if needle[0].isdigit() and (
+            before.isdigit()
+            or before in _NUMBER_OPERATORS
+            or key.endswith(_NUMBER_QUALIFIERS, 0, left)
+        ):
+            continue
+        if (needle[-1].isdigit() or needle[-1] in _NUMBER_OPERATORS) and (
+            after.isdigit() or after in _NUMBER_OPERATORS or after in {"%", "‰"}
+        ):
+            continue
+        yield left, right
+
+
+def _join_excerpt(parts: list[str]) -> str:
+    """Join per-segment excerpts; keep a space only between Latin words."""
+    joined = ""
+    for part in (item.strip() for item in parts):
+        if not part:
+            continue
+        if (
+            joined
+            and joined[-1].isascii() and joined[-1].isalnum()
+            and part[0].isascii() and part[0].isalnum()
+        ):
+            joined += " "
+        joined += part
+    return joined
 
 
 def _parse_json(text: str) -> dict:
@@ -425,13 +542,19 @@ class _Builder:
         evidence: EvidenceManifest,
         blocks: list[Block],
         date_range: dict[str, list[tuple[int, int]]],
+        ocr: dict[str, dict],
     ) -> None:
         self.evidence = evidence
         self.by_id = {block.id: block for block in blocks}
         self.date_range = date_range
+        # Use the same truncated OCR payload the model sees, not full OCR files.
+        self.sent_slides = {
+            block.id: _block_payload(block, ocr, None)["slides"] for block in blocks
+        }
         self.issues: list[QualityIssue] = []
         self.units: list[KnowledgeUnit] = []
-        self.unit_titles: dict[str, str] = {}
+        self.used_block_ids: set[str] = set()
+        self.unit_signatures: dict[tuple, str] = {}
         self.allowed_ids = set(self.by_id)
 
     def _block_ids(self, payload: dict) -> list[str]:
@@ -445,38 +568,79 @@ class _Builder:
 
     def add(self, payload: dict[str, Any], allowed_ids: set[str] | None = None) -> None:
         self.allowed_ids = allowed_ids if allowed_ids is not None else set(self.by_id)
-        raw_units = payload.get("units") if isinstance(payload, dict) else None
-        for raw in raw_units or []:
+        raw_units = payload.get("units") or []
+        if not isinstance(raw_units, list):
+            raise EnrichmentError("units must be a list")
+        for raw in raw_units:
             if isinstance(raw, dict):
                 self._add_unit(raw)
+            else:
+                self.issues.append(QualityIssue(
+                    code="unit_dropped", message="candidate dropped: unit must be an object",
+                ))
 
     def _quote_refs(
-        self, block_ids: list[str], quote: str, owner: str
-    ) -> list[EvidenceRef] | None:
-        """Evidence refs narrowed by the quote, or None when not locatable."""
-        normalized = "".join(quote.split())
-        for block_id in block_ids:
+        self, block_ids: list[str], quote: str, owner: str,
+        kind: str = "transcript", ref_id: str | None = None,
+    ) -> tuple[list[EvidenceRef], str] | None:
+        """Return the narrowed evidence and the supplied block it came from.
+
+        The returned refs carry the source excerpt that matched, so what is
+        shown as a verbatim quote is the recognized text itself.
+        """
+        needle = _match_key(quote)
+        for block_id in block_ids if needle else []:
             block = self.by_id[block_id]
-            # ASR boundaries are not sentence boundaries. Match against the
-            # contiguous text and map exact character spans back to segments.
-            texts = ["".join(segment.text.split()) for segment in block.segments]
-            spans = [match.span() for match in re.finditer(re.escape(normalized), "".join(texts))]
-            if not spans:
+            if kind == "slide":
+                for slide, start, end in block.slides:
+                    if slide.slide_id != ref_id:
+                        continue
+                    sent = next((
+                        item for item in self.sent_slides[block_id]
+                        if item["slide_id"] == ref_id
+                    ), None)
+                    if not sent:
+                        continue
+                    key, positions = _match_index(sent["text"])
+                    for left, right in _quote_spans(key, needle):
+                        excerpt = sent["text"][positions[left] : positions[right - 1] + 1]
+                        return [EvidenceRef(
+                            kind="slide", ref_id=slide.slide_id,
+                            start_ms=start, end_ms=end, quote=excerpt.strip(),
+                        )], block_id
                 continue
-            matched: list[TranscriptSegment] = []
-            offset = 0
-            for segment, text in zip(block.segments, texts):
-                end = offset + len(text)
-                if any(offset < right and end > left for left, right in spans):
-                    matched.append(segment)
-                offset = end
+            # ASR boundaries are not sentence boundaries. Match against the
+            # contiguous key and map character spans back to segments.
+            texts = [segment.text for segment in block.segments]
+            key_parts: list[str] = []
+            origins: list[tuple[int, int]] = []
+            for index, text in enumerate(texts):
+                part, positions = _match_index(text)
+                key_parts.append(part)
+                origins.extend((index, position) for position in positions)
+            for left, right in _quote_spans("".join(key_parts), needle):
+                first_seg, first_char = origins[left]
+                last_seg, last_char = origins[right - 1]
+                matched = block.segments[first_seg : last_seg + 1]
+                if not ref_id or any(segment.id == ref_id for segment in matched):
+                    break
+            else:
+                continue
+            if first_seg == last_seg:
+                excerpt = texts[first_seg][first_char : last_char + 1].strip()
+            else:
+                excerpt = _join_excerpt([
+                    texts[first_seg][first_char:],
+                    *texts[first_seg + 1 : last_seg],
+                    texts[last_seg][: last_char + 1],
+                ])
             refs = [
                 EvidenceRef(
                     kind="transcript",
                     ref_id=segment.id,
                     start_ms=segment.start_ms,
                     end_ms=segment.end_ms,
-                    quote=quote,
+                    quote=excerpt,
                 )
                 for segment in matched
             ]
@@ -492,11 +656,14 @@ class _Builder:
                             end_ms=min(end, upper, block.end_ms),
                         )
                     )
-            return refs
+            return refs, block_id
         self.issues.append(
             QualityIssue(
                 code="quote_not_found",
-                message=f"{owner} dropped: quote was not found verbatim in the cited block",
+                message=(
+                    f"{owner} dropped: quote was not found in the cited block "
+                    "(only whitespace, character width, case and clause punctuation are ignored)"
+                ),
                 severity="warning",
                 ref=owner,
             )
@@ -504,37 +671,43 @@ class _Builder:
         return None
 
     def _add_unit(self, payload: dict) -> KnowledgeUnit | None:
-        title = " ".join(str(payload.get("title", "")).split())
-        summary = " ".join(str(payload.get("summary", "")).split())
+        try:
+            candidate = _Candidate.model_validate(payload)
+        except ValidationError as exc:
+            fields = ", ".join(str(error["loc"][0]) for error in exc.errors())
+            self.issues.append(QualityIssue(
+                code="unit_dropped",
+                message=f"candidate dropped: invalid fields ({fields})",
+            ))
+            return None
+        title = " ".join(candidate.title.split())
+        summary = " ".join(candidate.summary.split())
         owner = title or "未命名单元"
-        block_ids = self._block_ids(payload)
+        block_ids = self._block_ids({"block_ids": candidate.block_ids})
         if not block_ids or not title or not summary:
+            self.issues.append(QualityIssue(
+                code="unit_dropped", message=f"{owner} dropped: title, summary and block_ids are required",
+            ))
             return None
-        if title.casefold() in self.unit_titles:
-            self.issues.append(
-                QualityIssue(
-                    code="duplicate_unit",
-                    message=f"dropped duplicate unit {title!r}",
-                    severity="info",
-                    ref=self.unit_titles[title.casefold()],
-                )
-            )
-            return None
-        quote = str(payload.get("quote", "") or "").strip()
-        if not quote:
+        quote = candidate.quote.strip()
+        quote_ref_id = (candidate.quote_ref_id or "").strip() or None
+        if not quote or (candidate.quote_kind == "slide" and quote_ref_id is None):
             self.issues.append(
                 QualityIssue(
                     code="unit_dropped",
-                    message=f"unit {title!r} dropped: a verbatim quote is required",
+                    message=f"unit {title!r} dropped: a verbatim quote and explicit slide ID for OCR are required",
                     severity="warning",
                     ref=owner,
                 )
             )
             return None
-        evidence = self._quote_refs(block_ids, quote, owner)
-        if evidence is None:
+        quote_match = self._quote_refs(
+            block_ids, quote, owner, candidate.quote_kind, quote_ref_id,
+        )
+        if quote_match is None:
             return None
-        unit_type = str(payload.get("type", "concept")).strip()
+        evidence, cited_block_id = quote_match
+        unit_type = candidate.type.strip()
         if unit_type not in ALLOWED_UNIT_TYPES:
             self.issues.append(
                 QualityIssue(
@@ -544,8 +717,8 @@ class _Builder:
                 )
             )
             unit_type = "concept"
-        uncertainty = " ".join(str(payload.get("uncertainty", "")).split())
-        detail = " ".join(str(payload.get("detail", "")).split()) or None
+        uncertainty = " ".join((candidate.uncertainty or "").split())
+        detail = " ".join((candidate.detail or "").split()) or None
         if uncertainty:
             note = f"识别歧义：{uncertainty}"
             detail = f"{detail}\n\n{note}" if detail else note
@@ -557,16 +730,30 @@ class _Builder:
             summary=summary,
             detail=detail,
             conditions=[
-                " ".join(str(item).split())
-                for item in payload.get("conditions") or []
-                if str(item).strip()
+                " ".join(item.split())
+                for item in candidate.conditions or []
+                if item.strip()
             ][:8],
             evidence=evidence,
             origin="model",
             status="uncertain" if uncertainty else "supported",
         )
+        # Same title alone says nothing about equivalence. Only collapse exact
+        # content with the same evidence (including its occurrence and quote).
+        signature = (
+            unit.title.casefold(), unit.type, unit.summary, unit.detail,
+            tuple(unit.conditions), unit.status,
+            tuple((r.kind, r.ref_id, r.start_ms, r.end_ms, r.quote) for r in evidence),
+        )
+        if signature in self.unit_signatures:
+            self.issues.append(QualityIssue(
+                code="duplicate_unit", message=f"dropped duplicate unit {title!r}",
+                severity="info", ref=self.unit_signatures[signature],
+            ))
+            return None
         self.units.append(unit)
-        self.unit_titles[title.casefold()] = unit.id
+        self.unit_signatures[signature] = unit.id
+        self.used_block_ids.add(cited_block_id)
         return unit
 
 
@@ -617,7 +804,7 @@ def enrich(
             raise EnrichmentError("one evidence block exceeds context_chars; reduce block_chars or split the oversized transcript segment")
     if group:
         groups.append(group)
-    builder = _Builder(evidence, selected, ranges)
+    builder = _Builder(evidence, selected, ranges, ocr)
     quality: list[QualityIssue] = []
     calls = 0
     sent = 0
@@ -677,13 +864,11 @@ def enrich(
     units = builder.units
     if not units:
         raise EnrichmentError(
-            "model produced no usable units; every candidate lacked a locatable verbatim quote"
+            "model produced no usable units; check candidate fields and verbatim quotes in the enrich audit"
         )
-    body_segments = {ref.ref_id for unit in units for ref in unit.evidence if ref.kind == "transcript"}
-    used = sum(any(segment.id in body_segments for segment in block.segments) for block in blocks)
     return EnrichmentResult(
         units=units,
         quality=[*quality, *builder.issues],
-        coverage={"blocks_total": total, "blocks_sent": sent, "blocks_used": used},
+        coverage={"blocks_total": total, "blocks_sent": sent, "blocks_used": len(builder.used_block_ids)},
         usage={"calls": requests_used(), "input_chars": input_chars, "output_chars": output_chars},
     )

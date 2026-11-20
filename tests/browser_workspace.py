@@ -23,11 +23,27 @@ SERVER = '''
 import json, sys
 from pathlib import Path
 from mediagist import checkpoint, knowledge, manifest, project, serve
+from mediagist.fingerprint import file_hash
 from mediagist.models import Transcript, TranscriptSegment
-from tests.test_enrich import FakeProvider, _cfg
+from tests.test_enrich import FakeProvider, _cfg, _request_blocks
 root, video, mode = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 root.mkdir()
 cfg = _cfg(block_seconds=2, max_blocks_per_call=1)
+cfg.ocr.max_slides = 1
+OCR_TEXT = "硬件、软件、基础数据"
+class BrowserProvider(FakeProvider):
+    def complete(self, system, user):
+        payload = json.loads(super().complete(system, user))
+        for block in _request_blocks(user):
+            for slide in block["slides"]:
+                if slide["text"] == OCR_TEXT:
+                    payload["units"].append({
+                        "type":"claim", "title":"画面独有重点", "summary":OCR_TEXT,
+                        "block_ids":[block["block_id"]], "quote_kind":"slide",
+                        "quote_ref_id":slide["slide_id"], "quote":OCR_TEXT,
+                        "uncertainty":None,
+                    })
+        return json.dumps(payload, ensure_ascii=False)
 if mode == "demo":
     project.process(video, root / "demo", cfg)
     evidence = manifest.load(root / "demo")
@@ -35,8 +51,18 @@ if mode == "demo":
         TranscriptSegment(id="s1",start_ms=0,end_ms=2800,text="第一段正确文字"),
         TranscriptSegment(id="s2",start_ms=3000,end_ms=5800,text="第二段文字")])
     checkpoint.atomic_write_json(root / "demo/transcript/transcript.json", transcript.model_dump(mode="json"))
-    knowledge.build(root / "demo", provider=FakeProvider(quote="第一段正确文字", uncertain=True), cfg=cfg)
-serve.resolve_provider = lambda cfg, **kwargs: FakeProvider(quote="第一段正确文字", uncertain=True)
+    slide = evidence.slides[0]
+    relative = f"ocr/{slide.slide_id}.json"
+    checkpoint.atomic_write_json(root / "demo" / relative, {
+        "source_hash":evidence.source.content_hash, "slide_id":slide.slide_id,
+        "file":slide.file, "image_hash":file_hash(root / "demo" / slide.file),
+        "text":OCR_TEXT,
+    })
+    checkpoint.atomic_write_json(root / "demo/ocr/index.json", {
+        "source_hash":evidence.source.content_hash, "slides":{slide.slide_id:relative},
+    })
+    knowledge.build(root / "demo", provider=BrowserProvider(quote="第一段正确文字", uncertain=True), cfg=cfg)
+serve.resolve_provider = lambda cfg, **kwargs: BrowserProvider(quote="第一段正确文字", uncertain=True)
 server = serve.Server(("127.0.0.1",0),serve.Handler,root,cfg)
 print(json.dumps({"url":f"http://127.0.0.1:{server.server_port}/?token={server.token}"}),flush=True)
 server.serve_forever()
@@ -58,11 +84,11 @@ def loaded(page):
     page.wait_for_function('document.getElementById("player").readyState >= 1')
 
 
-def rebuild(page, button="#rebuild-btn"):
+def rebuild(page, button="#rebuild-btn", *, enrich=True):
     with page.expect_response(lambda r: "/api/rebuild" in r.url and r.request.method == "POST") as response:
         page.click(button)
     job = response.value.json()["job"]
-    assert response.value.request.post_data_json["enrich"] is True
+    assert response.value.request.post_data_json["enrich"] is enrich
     page.wait_for_function('id => state.jobs.some(j => j.id === id && ["done","failed"].includes(j.status))', arg=job["id"])
     assert page.evaluate('id => state.jobs.find(j => j.id === id).status', job["id"]) == "done"
     # The job finishes before pollJobs finishes fetching/rendering its result.
@@ -100,6 +126,8 @@ def main(browser_name="chrome"):
             assert not page.is_checked("#do-enrich")
             assert "待核对" in page.inner_text("#reader")
             assert "细节A" in page.inner_text("#reader")
+            expect(page.locator("#reader .quote").filter(has_text="硬件、软件、基础数据").first).to_be_visible()
+            assert "摘要B" not in page.evaluate("state.knowledge.overview.takeaways")
             page.fill("#search", "概念1A")
             assert page.locator("#reader .unit:visible").count() == 1
             page.fill("#search", "")
@@ -117,6 +145,18 @@ def main(browser_name="chrome"):
             page.wait_for_function("state.detail.revisions.length === 0")
             rebuild(page)
             assert "人工修订标题" not in page.inner_text("#reader")
+
+            page.locator('.edit-unit[data-field="summary"]').first.click()
+            page.fill("#modal-value", "人工确认后的正确摘要")
+            page.click("#modal-save")
+            page.wait_for_selector('.tab.active[data-tab="jobs"]')
+            rebuild(page, "#rebuild-inline")
+            expect(page.locator("#reader .chapter").first).to_contain_text("人工确认后的正确摘要")
+            page.click('.tab[data-tab="jobs"]')
+            page.locator(".del-rev").first.click()
+            page.wait_for_function("state.detail.revisions.length === 0")
+            rebuild(page)
+            assert "人工确认后的正确摘要" not in page.evaluate("state.knowledge.overview.takeaways")
 
             page.click('.tab[data-tab="transcript"]')
             page.locator(".edit-seg").first.click()
@@ -139,10 +179,82 @@ def main(browser_name="chrome"):
             for path in response.value.json()["paths"].values():
                 document = Path(path).read_text()
                 assert "原始识别：第一段正确文字" in document and "纠正术语" in document
+                assert "【逐字引文】" in document and "硬件、软件、基础数据" in document
             page.set_viewport_size({"width": 375, "height": 812})
             assert page.evaluate("document.documentElement.scrollWidth") == 375
             page.locator("#reader .unit").first.scroll_into_view_if_needed()
             page.screenshot(path=str(temp / "reader-mobile.png"))
+
+            # 证据整理版：画面 → OCR → 折叠 ASR；离线导出同一契约。
+            page.set_viewport_size({"width": 1280, "height": 900})
+            page.select_option("#rebuild-mode", "skeleton")
+            rebuild(page, enrich=False)
+            assert page.evaluate("state.knowledge.mode") == "skeleton"
+            card = page.locator("#reader .unit", has_text="硬件、软件、基础数据").first
+            expect(card).to_be_visible()
+            assert card.evaluate("""(c) => {
+              const figure = c.querySelector('figure');
+              const ocr = [...c.querySelectorAll('.muted')].find((p) => p.textContent.includes('画面文字（OCR）'));
+              const details = c.querySelector('details');
+              if (!figure || !ocr || !details) return false;
+              const following = (a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+              return following(figure, ocr) && following(ocr, details) && details.open === false;
+            }""")
+            assert card.evaluate("""(c) => {
+              const details = c.querySelector('details');
+              const outside = c.textContent.split(details.textContent).join('');
+              return !outside.includes('第一段人工纠正文字') && !outside.includes('第一段正确文字');
+            }""")
+            page.fill("#search", "第一段人工纠正文字")
+            expect(card).to_be_visible()
+            assert card.evaluate("(c) => c.querySelector('details').open === false")
+            page.fill("#search", "")
+            card.locator("summary").click()
+            expect(card).to_contain_text("第一段人工纠正文字")
+            expect(card).to_contain_text("原始识别：第一段正确文字")
+            expect(card).to_contain_text("纠正术语")
+            seek = card.locator(".seek")
+            target_ms = int(seek.get_attribute("data-ms"))
+            seek.click()
+            page.wait_for_function("(ms) => Math.abs(document.getElementById('player').currentTime - ms / 1000) < 1", arg=target_ms)
+            page.locator("#player").evaluate("(video) => video.pause()")
+            page.set_viewport_size({"width": 375, "height": 812})
+            assert page.evaluate("document.documentElement.scrollWidth") == 375
+            page.screenshot(path=str(temp / "reader-skeleton-mobile.png"))
+
+            with page.expect_response(lambda r: "/api/export" in r.url) as response:
+                page.click("#export-btn")
+            assert response.value.ok
+            html_path = response.value.json()["paths"]["html"]
+            doc = browser.new_page(viewport={"width": 1280, "height": 900})
+            doc.goto(Path(html_path).as_uri())
+            doc.wait_for_function('document.getElementById("player").readyState >= 1')
+            unit = doc.locator(".unit", has_text="硬件、软件、基础数据").first
+            image = unit.locator("figure img").first
+            image.scroll_into_view_if_needed()
+            doc.wait_for_function("(el) => el.naturalWidth > 0", arg=image.element_handle())
+            assert unit.evaluate("""(c) => {
+              const ocr = [...c.querySelectorAll('.meta')].find((p) => p.textContent.includes('画面文字（OCR）'));
+              const details = c.querySelector('details');
+              if (!ocr || !details || details.open) return false;
+              return Boolean(ocr.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING);
+            }""")
+            expect(unit).to_be_visible()
+            doc.fill("#search", "第一段人工纠正文字")
+            expect(unit).to_be_visible()
+            assert unit.evaluate("(c) => !c.querySelector('details').open")
+            doc.fill("#search", "")
+            unit.locator("summary").click()
+            expect(unit).to_contain_text("第一段人工纠正文字")
+            expect(unit).to_contain_text("原始识别：第一段正确文字")
+            expect(unit).to_contain_text("纠正术语")
+            seek = unit.locator(".seek")
+            target_ms = int(seek.get_attribute("data-ms"))
+            seek.click()
+            doc.wait_for_function("(ms) => Math.abs(document.getElementById('player').currentTime - ms / 1000) < 1", arg=target_ms)
+            doc.locator("#player").evaluate("(video) => video.pause()")
+            doc.close()
+
             assert not errors, errors
             page.close()
         except Exception:
@@ -159,13 +271,37 @@ def main(browser_name="chrome"):
             page = browser.new_page(viewport={"width": 1280, "height": 900})
             page.goto(url)
             page.wait_for_function('document.getElementById("projects").textContent.includes("还没有项目")')
+            assert page.input_value("#profile") == "talk"
             page.fill("#video", str(video))
+            page.select_option("#profile", "")
             page.uncheck("#do-transcribe")
-            page.click("#import-btn")
-            page.wait_for_function('state.jobs.some(j => j.status === "done")')
+            assert not page.is_checked("#do-ocr")
+            with page.expect_response(lambda r: "/api/import" in r.url and r.request.method == "POST") as response:
+                page.click("#import-btn")
+            assert response.value.request.post_data_json["profile"] is None
+            first_job = response.value.json()["job"]
+            assert first_job["name"] == "sample"
+            page.wait_for_function('id => state.jobs.some(j => j.id === id && j.status === "done")', arg=first_job["id"])
             assert page.locator("#job-list .job").count() == 1
             assert "done" in page.inner_text("#jobs")
+            page.locator('.project[data-name="sample"]').click()
+            page.wait_for_function('name => state.current === name && state.manifest && state.manifest.config.ocr.max_slides === 1', arg="sample")
+            assert page.evaluate("state.manifest.config.ocr.max_slides") == 1
+            assert page.evaluate("state.knowledge.mode") == "skeleton"
             page.screenshot(path=str(temp / "first-import.png"))
+
+            # 显式选 talk：预设把配置文件上限 1 改为 120。
+            page.fill("#video", str(video))
+            page.select_option("#profile", "talk")
+            with page.expect_response(lambda r: "/api/import" in r.url and r.request.method == "POST") as response:
+                page.click("#import-btn")
+            assert response.value.request.post_data_json["profile"] == "talk"
+            second_job = response.value.json()["job"]
+            assert second_job["name"] == "sample_2"
+            page.wait_for_function('id => state.jobs.some(j => j.id === id && j.status === "done")', arg=second_job["id"])
+            page.locator('.project[data-name="sample_2"]').click()
+            page.wait_for_function('name => state.current === name && state.manifest && state.manifest.config.ocr.max_slides === 120', arg="sample_2")
+            assert page.evaluate("state.manifest.config.ocr.max_slides") == 120
         finally:
             server.terminate()
             server.wait(timeout=5)

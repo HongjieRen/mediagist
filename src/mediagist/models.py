@@ -286,6 +286,7 @@ class KnowledgeUnit(Model):
     status: Literal["supported", "uncertain", "unsupported"] = "supported"
     user_edited: bool = False
     generated_title: str | None = None
+    generated_identity: str | None = None
 
 
 class Relation(Model):

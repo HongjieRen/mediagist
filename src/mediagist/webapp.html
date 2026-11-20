@@ -89,10 +89,12 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
     <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
     <div class="sub">导入新视频</div>
     <input id="video" type="text" placeholder="/绝对路径/video.mp4">
-    <select id="profile">
-      <option value="talk">talk · 路演/访谈/电视</option>
+    <select id="profile" aria-label="画面提取预设">
+      <option value="">按配置文件</option>
+      <option value="talk" selected>talk · 路演/访谈/电视</option>
       <option value="slides">slides · 讲座/课程/PPT</option>
     </select>
+    <div class="sub">选择路演预设时最多识别 120 张，选择课程预设时不限张数；要保留配置文件中的识别上限，请选「按配置文件」。</div>
     <label class="check"><input type="checkbox" id="do-transcribe" checked>语音转写（本地）</label>
     <label class="check"><input type="checkbox" id="do-ocr">画面文字识别</label>
     <label class="check"><input type="checkbox" id="do-enrich">模型整理成章节</label>
@@ -263,18 +265,39 @@ function renderReader() {
         : unit.origin === 'model' ? '<span class="badge model">模型归纳</span>' : '';
       const status = unit.status === 'uncertain' ? '<span class="badge warn">待核对</span>'
         : unit.status === 'unsupported' ? '<span class="badge err">缺少支持</span>' : '';
-      const images = (unit.evidence || []).filter((ref) => ref.kind === 'slide')
+      const imageList = (unit.evidence || []).filter((ref) => ref.kind === 'slide')
         .filter((ref, index, refs) => refs.findIndex((r) => r.ref_id === ref.ref_id) === index)
         .map((ref) => ({slide: slides.get(ref.ref_id), ref})).filter(({slide}) => slide)
         .filter(({slide}) => !isNoise(state.ocr[slide.slide_id] || ''))
-        .slice(0, 2)
-        .map(({slide, ref}) => `<figure><img loading="lazy" alt="${esc(slide.slide_id)}" src="/media/slide?name=${encodeURIComponent(state.current)}&file=${encodeURIComponent(slide.file)}&token=${encodeURIComponent(token)}"><figcaption>${esc(hms(ref.start_ms))}</figcaption></figure>`)
-        .join('');
+        .slice(0, 2);
+      const imageHtml = imageList.map(({slide, ref}) => `<figure><img loading="lazy" alt="${esc(slide.slide_id)}" src="/media/slide?name=${encodeURIComponent(state.current)}&file=${encodeURIComponent(slide.file)}&token=${encodeURIComponent(token)}"><figcaption>${esc(hms(ref.start_ms))}</figcaption></figure>`).join('');
+      const sourceCard = pkg.mode === 'skeleton' && unit.type === 'source_section'
+        && unit.origin === 'source' && !unit.user_edited && imageList.length > 0;
+      if (sourceCard) {
+        const ocrText = imageList.map(({slide}) => state.ocr[slide.slide_id])
+          .filter((text) => text && text.trim()).join('\n');
+        const transcript = (unit.evidence || []).filter((ref) => ref.kind === 'transcript')
+          .map((ref) => segments.get(ref.ref_id)).filter(Boolean)
+          .map(segmentDetail).join('\n');
+        return `<article class="card unit">
+        <div class="row"><h3>${esc(unit.title)} ${badge} ${status}</h3>
+          <div class="tools">
+            <button class="action edit-unit" data-id="${esc(unit.id)}" data-field="title">改标题</button>
+            <button class="action edit-unit" data-id="${esc(unit.id)}" data-field="summary">改摘要</button>
+            ${timeLink(start)}
+          </div></div>
+        ${imageHtml}
+        ${ocrText ? `<p class="muted">画面文字（OCR）</p><pre>${esc(ocrText)}</pre>` : ''}
+        ${transcript ? `<details><summary>语音识别稿（ASR）</summary><pre>${esc(transcript)}</pre></details>` : ''}
+        ${unit.conditions?.length ? `<div class="muted">适用条件：${unit.conditions.map(esc).join('；')}</div>` : ''}
+      </article>`;
+      }
+      const images = imageHtml;
       const transcript = (unit.evidence || []).filter((ref) => ref.kind === 'transcript')
         .map((ref) => segments.get(ref.ref_id)).filter(Boolean)
         .map(segmentDetail).join('\n');
       const ocr = [...new Set((unit.evidence || []).filter((ref) => ref.kind === 'slide').map((ref) => state.ocr[ref.ref_id]).filter(Boolean))].join('\n');
-      const quotes = [...new Set((unit.evidence || []).filter((ref) => ref.kind === 'transcript' && ref.quote).map((ref) => ref.quote))];
+      const quotes = [...new Set((unit.evidence || []).filter((ref) => ref.quote).map((ref) => ref.quote))];
       const detail = [transcript ? `【演讲原文】\n${transcript}` : '', ocr ? `【画面文字】\n${ocr}` : ''].filter(Boolean).join('\n\n');
       return `<article class="card unit">
         <div class="row"><h3>${esc(unit.title)} ${badge} ${status}</h3>
@@ -467,7 +490,7 @@ async function importVideo() {
   const video = $('video').value.trim();
   if (!video) return;
   const payload = await api('/api/import', { method: 'POST', body: JSON.stringify({
-    video, profile: $('profile').value,
+    video, profile: $('profile').value || null,
     transcribe: $('do-transcribe').checked,
     ocr: $('do-ocr').checked,
     enrich: $('do-enrich').checked,

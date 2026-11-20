@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
+from urllib.parse import quote
 
 
 from mediagist import audio as audio_mod
@@ -114,9 +116,61 @@ def test_transcript_knowledge_export_verify(synthetic_video: Path, tmp_path: Pat
     markdown = Path(paths["markdown"]).read_text(encoding="utf-8")
     assert "证据整理版" in html
     assert "data-ms" in html
-    assert "演讲原文" in markdown
-    assert "画面文字" in markdown
+
+    md_cards = [card.split("\n", 1)[1] for card in markdown.split("\n### ")[1:]]
+    html_cards = re.findall(r'<article class="unit" [^>]*>(.*?)</article>', html, re.DOTALL)
+    slides = {slide.slide_id: slide for slide in evidence.slides}
+    for unit in package.units:
+        slide = slides[next(ref.ref_id for ref in unit.evidence if ref.kind == "slide")]
+        image_url = quote(f"../{slide.file}")
+        ocr_text = f"画面文字 {Path(slide.file).stem}"
+        expected_segments = {ref.ref_id for ref in unit.evidence if ref.kind == "transcript"}
+        md_image, html_image = f"![]({image_url})", f"src='{image_url}'"
+        md_card, = [card for card in md_cards if md_image in card]
+        html_card, = [card for card in html_cards if html_image in card]
+        for card, image in (
+            (md_card, md_image),
+            (html_card.split("</header>", 1)[1], html_image),
+        ):
+            assert card.count(ocr_text) == 1
+            assert card.index(image) < card.index("画面文字（OCR）") < card.index(f"<pre>{ocr_text}</pre>")
+            assert "原文证据" not in card
+
+            details = re.search(
+                r"<details>\s*<summary>语音识别稿（ASR）</summary>\s*<pre>(.*?)</pre>\s*</details>",
+                card, re.DOTALL,
+            )
+            assert bool(details) == bool(expected_segments)
+            if details:
+                assert card.count("<details") == 1
+                assert card.index(f"<pre>{ocr_text}</pre>") < details.start()
+                outside = card[:details.start()] + card[details.end():]
+                asr = details[1]
+            else:
+                assert "<details" not in card
+                outside, asr = card, ""
+            for segment in transcript.segments:
+                assert segment.text not in outside
+                assert (segment.text in asr) == (segment.id in expected_segments)
 
     report = verify_mod.verify(out)
     assert report.ok, report.errors
     assert not report.errors
+
+
+def test_export_keeps_status_on_image_only_card(evidence_project: Path) -> None:
+    (evidence_project / "transcript/transcript.json").unlink()
+    knowledge.build(evidence_project)
+    paths = export.export_all(evidence_project)
+
+    markdown = Path(paths["markdown"]).read_text(encoding="utf-8")
+    html = Path(paths["html"]).read_text(encoding="utf-8")
+    md_cards = markdown.split("\n### ")[1:]
+    html_cards = re.findall(r'<article class="unit" [^>]*>(.*?)</article>', html, re.DOTALL)
+    assert md_cards and html_cards
+    for card in md_cards:
+        assert card.index("**待核对**") < card.index("![](")
+        assert "画面文字（OCR）" not in card and "<details" not in card
+    for card in html_cards:
+        assert card.index("待核对") < card.index("<img")
+        assert "画面文字（OCR）" not in card and "<details" not in card

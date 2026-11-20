@@ -338,11 +338,11 @@ def _attach_units_to_chapters(
         starts = [
             ref.start_ms
             for ref in unit.evidence
-            if ref.kind == "transcript" and ref.start_ms is not None
+            if ref.quote and ref.start_ms is not None
         ]
         point = min(starts) if starts else chapters[0].start_ms
         target = next(
-            (item for item in chapters if item.start_ms <= point <= item.end_ms),
+            (item for item in chapters if item.start_ms <= point < item.end_ms),
             None,
         )
         if target is None:
@@ -383,11 +383,10 @@ def _attach_units_to_chapters(
 
 
 def _overview_from_units(
-    transcript: Transcript,
     chapters: list[Chapter],
     units: list[KnowledgeUnit],
 ) -> Overview | None:
-    """Deterministic overview assembled from accepted units, never re-summarized."""
+    """Excerpt effective, supported units and retain their actual evidence."""
     if not chapters:
         return None
     titles = [chapter.title for chapter in chapters]
@@ -397,34 +396,40 @@ def _overview_from_units(
         thesis = "分段主题（按原片顺序）：\n" + "\n".join(
             f"{index}. {title}" for index, title in enumerate(titles, start=1)
         )
-    segments = sorted(transcript.segments, key=lambda segment: segment.start_ms)
+    ordered = sorted(units, key=lambda unit: min(
+        (ref.start_ms for ref in unit.evidence if ref.quote and ref.start_ms is not None),
+        default=0,
+    ))
+    supported = [unit for unit in ordered if unit.status == "supported"]
+    takeaways = supported[:12]
+    questions = [unit for unit in supported if unit.type == "question"][:8]
+    # With only uncertain units, retain navigation, not certain conclusions.
+    excerpted = [*takeaways, *questions] or ordered
     evidence: list[EvidenceRef] = []
-    for chapter in chapters:
-        segment = next(
-            (
-                item
-                for item in segments
-                if item.end_ms > chapter.start_ms and item.start_ms < chapter.end_ms
-            ),
-            None,
+    seen: set[tuple] = set()
+    for unit in excerpted:
+        # Nearby thumbnails are useful context, not the excerpt's quoted source.
+        for ref in (r for r in unit.evidence if r.quote):
+            key = (ref.kind, ref.ref_id, ref.start_ms, ref.end_ms, ref.quote, ref.note)
+            if key not in seen:
+                evidence.append(ref)
+                seen.add(key)
+    starts = [ref.start_ms for ref in evidence if ref.start_ms is not None]
+    ends = [ref.end_ms for ref in evidence if ref.end_ms is not None]
+    limits = [
+        f"总览依据 {ms_to_hms(min(starts))}–{ms_to_hms(max(ends))} 的内容整理，仍需抽查原片确认",
+        "总览摘录有效知识点，保留逐字引文核验结果与人工修订；模型整理不等于事实核验",
+    ]
+    pending = len(ordered) - len(supported)
+    if pending:
+        limits.append(
+            f"{pending} 条知识点仍待核对或缺少支持，未列入主要结论；歧义与原文请在正文核对"
         )
-        if segment is not None:
-            evidence.append(
-                EvidenceRef(
-                    kind="transcript",
-                    ref_id=segment.id,
-                    start_ms=segment.start_ms,
-                    end_ms=segment.end_ms,
-                )
-            )
     return Overview(
         thesis=thesis,
-        key_questions=[unit.summary for unit in units if unit.type == "question"][:8],
-        takeaways=[unit.summary for unit in units][:12],
-        limits=[
-            f"总览依据 {ms_to_hms(chapters[0].start_ms)}–{ms_to_hms(chapters[-1].end_ms)} 的内容整理，仍需抽查原片确认",
-            "总览由已通过逐字引文核验的知识点自动汇总，未作二次归纳；模型整理不等于事实核验",
-        ],
+        key_questions=[unit.summary for unit in questions],
+        takeaways=[unit.summary for unit in takeaways],
+        limits=limits,
         evidence=evidence,
     )
 
@@ -634,6 +639,7 @@ def build(
         "prompt": enrich_mod.PROMPT_VERSION if provider is not None else "skeleton-v4",
     }
     if provider is not None:
+        generator["matcher"] = enrich_mod.QUOTE_MATCHER
         generator["settings"] = stable_hash({
             "config": cfg.enrich.model_dump(),
             "base_url": getattr(provider, "base_url", ""),
@@ -742,7 +748,6 @@ def build(
             chapters, relations = _attach_units_to_chapters(
                 skeleton_chapters, units, quality
             )
-            overview = _overview_from_units(transcript, chapters, units)
         elif transcript and transcript.segments:
             chapters, units, relations, structural = _build_with_transcript(
                 evidence, transcript, ocr, use_ocr_titles=use_ocr_titles
@@ -789,6 +794,8 @@ def build(
         )
         package, overlay_issues = revisions.apply_package(package, store)
         package.quality = [*package.quality, *overlay_issues]
+        if provider is not None:
+            package.overview = _overview_from_units(package.chapters, package.units)
         validate(package, evidence, transcript)
         enrich_mod.check_cancelled(cancelled)
         checkpoint.atomic_write_json(
