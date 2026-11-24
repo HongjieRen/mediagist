@@ -28,7 +28,7 @@ from .models import (
     TranscriptSegment,
 )
 
-RULES_VERSION = "reading-2"
+RULES_VERSION = "reading-3"
 SCHEMA_VERSION = 1
 READING_FILE = Path("knowledge") / "reading.json"
 
@@ -44,6 +44,9 @@ STABLE_MIN_SPAN_MS = 800  # unchanged samples must span at least this
 PAUSE_BREAK_MS = 3500  # paragraph break on a pause greater than this
 PARAGRAPH_MAX_CHARS = 420  # Unicode code points per merged paragraph
 OVERLAP_MIN_FRACTION = 0.5  # section must cover >=half the segment
+# Long text-only sections become navigation windows of at most one chapter
+# (knowledge.MAX_CHAPTER_MS); the cut prefers a pause near the deadline.
+WINDOW_LOOKBACK_MS = 60_000
 
 _ROI_RE = re.compile(
     r"^(\d+(?:\.\d+)?)%,(\d+(?:\.\d+)?)%-(\d+(?:\.\d+)?)%,(\d+(?:\.\d+)?)%$"
@@ -344,16 +347,130 @@ def _image(
     )
 
 
-def _text_section(
-    start_ms: int, end_ms: int, segments: list[TranscriptSegment]
-) -> ReadingSection:
-    return ReadingSection(
-        start_ms=start_ms,
-        end_ms=max(end_ms, start_ms),
-        primary=None,
-        additional=[],
-        paragraphs=_group_paragraphs(segments),
-    )
+def _text_sections(
+    start_ms: int,
+    end_ms: int,
+    segments: list[TranscriptSegment],
+    additional: list[ReadingImage],
+) -> list[ReadingSection]:
+    """One text-only section, windowed for navigation when it runs long.
+
+    Windows tile ``[start_ms, end_ms]`` in spans of at most
+    ``knowledge.MAX_CHAPTER_MS``.  A non-final window ends at the last speech
+    start inside ``[deadline - WINDOW_LOOKBACK_MS, deadline)`` that follows an
+    earlier in-window speech by a pause greater than ``PAUSE_BREAK_MS``; with
+    no such pause it ends at the deadline.  Members and images belong to the
+    half-open window containing their ``start_ms``/``at_ms`` (same-start
+    speech stays together, an image exactly at an internal cut opens the next
+    window), except that events exactly at the original end close the final
+    window.  Windows without any event are skipped — the next one starts at
+    the next actual event — and a trailing eventless span produces nothing.
+    A section within the limit is returned unchanged.
+    """
+    end_ms = max(end_ms, start_ms)
+    if end_ms - start_ms <= knowledge.MAX_CHAPTER_MS:
+        return [
+            ReadingSection(
+                start_ms=start_ms,
+                end_ms=end_ms,
+                primary=None,
+                additional=additional,
+                paragraphs=_group_paragraphs(segments),
+            )
+        ]
+
+    windows: list[ReadingSection] = []
+    seg_cursor = 0
+    img_cursor = 0
+    window_start = start_ms
+    while True:
+        deadline = window_start + knowledge.MAX_CHAPTER_MS
+        if deadline >= end_ms:
+            window_segments = segments[seg_cursor:]
+            window_images = additional[img_cursor:]
+            if window_segments or window_images:
+                windows.append(
+                    ReadingSection(
+                        start_ms=window_start,
+                        end_ms=end_ms,
+                        primary=None,
+                        additional=window_images,
+                        paragraphs=_group_paragraphs(window_segments),
+                    )
+                )
+            break
+
+        seg_limit = seg_cursor
+        while (
+            seg_limit < len(segments)
+            and segments[seg_limit].start_ms < deadline
+        ):
+            seg_limit += 1
+        img_limit = img_cursor
+        while (
+            img_limit < len(additional) and additional[img_limit].at_ms < deadline
+        ):
+            img_limit += 1
+
+        # Prefix max of speech ends inside this window, for the pause check.
+        prefix_max_end: list[int] = []
+        for segment in segments[seg_cursor:seg_limit]:
+            prefix_max_end.append(
+                max(segment.end_ms, prefix_max_end[-1] if prefix_max_end else 0)
+            )
+
+        cut: int | None = None
+        for offset in range(seg_limit - 1, seg_cursor - 1, -1):
+            candidate = segments[offset]
+            if candidate.start_ms < deadline - WINDOW_LOOKBACK_MS:
+                break
+            if offset == seg_cursor:
+                break  # cutting here would leave the window without speech
+            if (
+                candidate.start_ms - prefix_max_end[offset - seg_cursor - 1]
+                > PAUSE_BREAK_MS
+            ):
+                cut = candidate.start_ms
+                break
+
+        window_end = deadline if cut is None else cut
+        seg_next = seg_cursor
+        while (
+            seg_next < len(segments) and segments[seg_next].start_ms < window_end
+        ):
+            seg_next += 1
+        img_next = img_cursor
+        while (
+            img_next < len(additional) and additional[img_next].at_ms < window_end
+        ):
+            img_next += 1
+
+        if seg_next > seg_cursor or img_next > img_cursor:
+            windows.append(
+                ReadingSection(
+                    start_ms=window_start,
+                    end_ms=window_end,
+                    primary=None,
+                    additional=additional[img_cursor:img_next],
+                    paragraphs=_group_paragraphs(segments[seg_cursor:seg_next]),
+                )
+            )
+            window_start = window_end
+        else:
+            # No events in this window: restart at the next actual event.
+            next_event: int | None = None
+            if seg_next < len(segments):
+                next_event = segments[seg_next].start_ms
+            if img_next < len(additional) and (
+                next_event is None or additional[img_next].at_ms < next_event
+            ):
+                next_event = additional[img_next].at_ms
+            if next_event is None:
+                break
+            window_start = next_event
+        seg_cursor = seg_next
+        img_cursor = img_next
+    return windows
 
 
 def _assemble_sections(
@@ -365,11 +482,20 @@ def _assemble_sections(
     ocr: dict[str, dict],
 ) -> list[ReadingSection]:
     """Bind segments to run sections; segments a section cannot cover become
-    pure-text sections (never split, never re-illustrated, never borrowed)."""
+    pure-text sections (never split, never re-illustrated, never borrowed).
+
+    Text-only output (run sections without a stable primary, leading,
+    overflow, trailing, or the no-frames case) is emitted through
+    ``_text_sections`` so long stretches become navigation windows; primary
+    image sections are never windowed."""
     output: list[ReadingSection] = []
     if not sections:
         if segments:
-            output.append(_text_section(segments[0].start_ms, segments[-1].end_ms, segments))
+            output.extend(
+                _text_sections(
+                    segments[0].start_ms, segments[-1].end_ms, segments, []
+                )
+            )
         return output
 
     def emit_image_section(section: _Section, bound: list[TranscriptSegment]) -> None:
@@ -394,20 +520,16 @@ def _assemble_sections(
             for run in section.runs
             for sample in [run.samples[0], *run.alternates]
         ]
-        output.append(
-            ReadingSection(
-                start_ms=section.start_ms,
-                end_ms=section.end_ms,
-                primary=None,
-                additional=additional,
-                paragraphs=_group_paragraphs(bound),
-            )
+        output.extend(
+            _text_sections(section.start_ms, section.end_ms, bound, additional)
         )
 
     index = 0
     leading = [seg for seg in segments if seg.start_ms < sections[0].start_ms]
     if leading:
-        output.append(_text_section(leading[0].start_ms, sections[0].start_ms, leading))
+        output.extend(
+            _text_sections(leading[0].start_ms, sections[0].start_ms, leading, [])
+        )
     trailing: list = []
     for section in sections:
         bound: list = []
@@ -433,15 +555,15 @@ def _assemble_sections(
         else:
             emit_text_runs(section, bound)
         if overflow:
-            output.append(
-                _text_section(overflow[0].start_ms, section.end_ms, overflow)
+            output.extend(
+                _text_sections(overflow[0].start_ms, section.end_ms, overflow, [])
             )
     while index < len(segments):
         trailing.append(segments[index])
         index += 1
     if trailing:
-        output.append(
-            _text_section(trailing[0].start_ms, trailing[-1].end_ms, trailing)
+        output.extend(
+            _text_sections(trailing[0].start_ms, trailing[-1].end_ms, trailing, [])
         )
     return output
 

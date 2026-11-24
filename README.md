@@ -67,6 +67,8 @@ mediagist terms suggest out/                # OCR 术语候选（需 pypinyin）
 mediagist verify out/
 ```
 
+course2md 原始时间线的互操作范围与阅读段落阈值参考见 [NOTICE](NOTICE)。
+
 ---
 
 ## 模型后端：一套流程，两种部署

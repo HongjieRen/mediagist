@@ -23,8 +23,9 @@ SERVER = '''
 import json, shutil, sys
 from pathlib import Path
 from mediagist import checkpoint, knowledge, manifest, project, serve
+from mediagist import export as export_mod
 from mediagist.fingerprint import file_hash
-from mediagist.models import Transcript, TranscriptSegment
+from mediagist.models import SlideInfo, SlideOccurrence, Transcript, TranscriptSegment
 from tests.test_enrich import FakeProvider, _cfg, _request_blocks
 root, video, mode = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 root.mkdir()
@@ -65,6 +66,29 @@ if mode == "demo":
     shutil.copytree(root / "demo", root / "second")
     transcript.segments[0].text = "第二个工程的专属原文"
     checkpoint.atomic_write_json(root / "second/transcript/transcript.json", transcript.model_dump(mode="json"))
+if mode == "reading":
+    project.process(video, root / "reading", cfg, skip_slides=True)
+    evidence = manifest.load(root / "reading")
+    from PIL import Image
+    (root / "reading/slides").mkdir(exist_ok=True)
+    Image.new("RGB", (320, 240), (30, 60, 90)).save(root / "reading/slides/slide_0001.jpg")
+    evidence.slides.append(SlideInfo(
+        slide_id="slide_0001", file="slides/slide_0001.jpg", ts_ms=350000,
+        occurrences=[SlideOccurrence(ts_ms=350000, thumbnail="slides/slide_0001.jpg")],
+    ))
+    checkpoint.atomic_write_json(root / "reading/manifest.json", evidence.model_dump(mode="json"))
+    times = [(t, t + 1000) for t in range(0, 358000, 2000)]
+    times.append((358000, 370000))
+    times += [(t, t + 1000) for t in range(372000, 401000, 2000)]
+    transcript = Transcript(
+        source_hash=evidence.source.content_hash, provider="fixture", model="fixture",
+        segments=[
+            TranscriptSegment(id=f"seg_{index:05d}", start_ms=start, end_ms=end, text=f"第{index}句")
+            for index, (start, end) in enumerate(times, start=1)
+        ],
+    )
+    checkpoint.atomic_write_json(root / "reading/transcript/transcript.json", transcript.model_dump(mode="json"))
+    export_mod.export_reading(root / "reading")
 serve.resolve_provider = lambda cfg, **kwargs: BrowserProvider(quote="第一段正确文字", uncertain=True)
 server = serve.Server(("127.0.0.1",0),serve.Handler,root,cfg)
 print(json.dumps({"url":f"http://127.0.0.1:{server.server_port}/?token={server.token}"}),flush=True)
@@ -110,6 +134,12 @@ def main(browser_name="chrome"):
         "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=320x240:r=25:d=6",
         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000:duration=6",
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(video),
+    ], check=True)
+    long_video = temp / "long.mp4"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=320x240:r=5:d=420",
+        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000:duration=420",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(long_video),
     ], check=True)
     with sync_playwright() as p:
         engine = p.chromium if browser_name == "chrome" else getattr(p, browser_name)
@@ -286,6 +316,89 @@ def main(browser_name="chrome"):
         except Exception:
             page.screenshot(path=str(temp / f"failure-{browser_name}.png"))
             (temp / f"failure-{browser_name}.json").write_text(json.dumps(errors, ensure_ascii=False, indent=2))
+            print(f"Failure evidence: {temp}")
+            raise
+        finally:
+            server.terminate()
+            server.wait(timeout=5)
+
+        # 多节阅读项目：工作台阅读版与离线 HTML 的节目录、锚点与 seek 契约。
+        server, url = launch(temp / "reading-ws", long_video, "reading")
+        reading_html = temp / "reading-ws" / "reading" / "knowledge" / "reading.html"
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 900})
+            errors = []
+            page.on("pageerror", lambda error: errors.append({"message": str(error), "stack": error.stack}))
+            page.goto(url)
+            page.wait_for_function("state.current === 'reading' && state.reading && state.reading.reading")
+            page.wait_for_function('document.getElementById("player").readyState >= 1')
+            page.click('.tab[data-tab="reading-view"]')
+            page.wait_for_function('document.querySelectorAll("#reading-view .reading-section").length === 3')
+            toc = page.locator("#reading-view details.toc")
+            assert toc.evaluate("(d) => d.open") is False
+            assert "节目录（3 节）" in toc.inner_text()
+            toc.locator("summary").click()
+            links = toc.locator("a")
+            assert links.count() == 3
+            assert links.nth(1).get_attribute("href") == "#reading-section-2"
+            assert "00:05:50" in links.nth(1).inner_text()
+            links.nth(1).click()
+            page.wait_for_function("window.scrollY > 0")
+            assert page.evaluate('document.getElementById("player").currentTime') < 1
+            assert page.evaluate("""() => {
+              const section = document.getElementById('reading-section-2');
+              const wrap = document.querySelector('.video-wrap');
+              return section.getBoundingClientRect().top >= wrap.getBoundingClientRect().bottom - 1;
+            }""")
+            page.locator('#reading-section-2 .seek[data-ms="350000"]').first.click()
+            page.wait_for_function('Math.abs(document.getElementById("player").currentTime - 350) < 1')
+            page.locator('#player').evaluate('(video) => video.pause()')
+            fold = page.locator('#reading-section-2 details').first
+            fold.locator('summary').click()
+            fold.locator('.seek[data-ms="350000"]').click()
+            page.wait_for_function('Math.abs(document.getElementById("player").currentTime - 350) < 1')
+            page.locator('#player').evaluate('(video) => video.pause()')
+            page.locator('#reading-section-3 .seek[data-ms="358000"]').click()
+            page.wait_for_function('Math.abs(document.getElementById("player").currentTime - 358) < 1')
+            page.locator('#player').evaluate('(video) => video.pause()')
+            assert not errors, errors
+            page.close()
+
+            doc = browser.new_page(viewport={"width": 1280, "height": 900})
+            doc_errors = []
+            doc.on("pageerror", lambda error: doc_errors.append({"message": str(error), "stack": error.stack}))
+            doc.goto(reading_html.as_uri())
+            doc.wait_for_function('document.getElementById("player").readyState >= 1')
+            toc = doc.locator("details.toc")
+            assert toc.evaluate("(d) => d.open") is False
+            assert "节目录（3 节）" in toc.inner_text()
+            toc.locator("summary").click()
+            assert toc.locator("a").count() == 3
+            toc.locator("a").nth(2).click()
+            doc.wait_for_function("window.scrollY > 0")
+            assert doc.evaluate('document.getElementById("player").currentTime') < 1
+            assert doc.evaluate("""() => {
+              const section = document.getElementById('reading-section-3');
+              const wrap = document.querySelector('.video-wrap');
+              return section.getBoundingClientRect().top >= wrap.getBoundingClientRect().bottom - 1;
+            }""")
+            doc.locator('#reading-section-3 .seek[data-ms="354000"]').first.click()
+            doc.wait_for_function('Math.abs(document.getElementById("player").currentTime - 354) < 1')
+            doc.locator('#player').evaluate('(video) => video.pause()')
+            fold = doc.locator('#reading-section-2 details.fold')
+            fold.locator('summary').click()
+            fold.locator('.seek[data-ms="350000"]').click()
+            doc.wait_for_function('Math.abs(document.getElementById("player").currentTime - 350) < 1')
+            doc.locator('#player').evaluate('(video) => video.pause()')
+            doc.locator('#reading-section-3 .seek[data-ms="358000"]').first.click()
+            doc.wait_for_function('Math.abs(document.getElementById("player").currentTime - 358) < 1')
+            doc.locator('#player').evaluate('(video) => video.pause()')
+            assert not doc_errors, doc_errors
+            doc.close()
+        except Exception:
+            (temp / f"failure-reading-{browser_name}.json").write_text(
+                json.dumps(errors, ensure_ascii=False, indent=2)
+            )
             print(f"Failure evidence: {temp}")
             raise
         finally:

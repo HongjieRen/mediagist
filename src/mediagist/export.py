@@ -812,7 +812,7 @@ def _reading_html(
         )
 
     sections_html: list[str] = []
-    for section in document.sections:
+    for index, section in enumerate(document.sections, start=1):
         paragraphs = []
         for paragraph in section.paragraphs:
             members = []
@@ -841,11 +841,24 @@ def _reading_html(
             )
         primary = figure(section.primary) if section.primary is not None else ""
         sections_html.append(
-            f"<section class='chapter'>"
+            f"<section class='chapter' id='reading-section-{index}'>"
             f"<header class='chapter-head'><h2>{html.escape(ms_to_hms(section.start_ms))} – "
             f"{html.escape(ms_to_hms(section.end_ms))}</h2>"
             f"<div class='meta'>{seek(section.start_ms, '跳到本节')}</div></header>"
             f"{primary}{''.join(paragraphs)}{additional}</section>"
+        )
+
+    toc = ""
+    if len(document.sections) >= 2:
+        entries = "".join(
+            f"<li><a href='#reading-section-{index}'>"
+            f"{html.escape(ms_to_hms(section.start_ms))} – "
+            f"{html.escape(ms_to_hms(section.end_ms))}</a></li>"
+            for index, section in enumerate(document.sections, start=1)
+        )
+        toc = (
+            f"<details class='toc'><summary>节目录（{len(document.sections)} 节）</summary>"
+            f"<ol>{entries}</ol></details>"
         )
 
     origin = ""
@@ -870,9 +883,12 @@ main {{ padding:28px clamp(16px,4vw,48px) 80px; max-width:980px; margin:0 auto; 
 h1 {{ font-size:22px; margin:0 0 4px; }}
 .meta {{ color:var(--muted); font-size:13px; }}
 .hint {{ background:#fff8e6; border:1px solid #edd9a3; padding:10px 14px; border-radius:10px; font-size:13px; margin:14px 0 18px; }}
-.chapter {{ margin:0 0 42px; }}
+.chapter {{ margin:0 0 42px; scroll-margin-top:calc(42vh + 40px); }}
 .chapter-head {{ border-bottom:2px solid var(--ink); padding-bottom:8px; margin-bottom:16px; display:flex; align-items:baseline; justify-content:space-between; gap:12px; }}
 .chapter-head h2 {{ font-size:18px; margin:0; }}
+.toc {{ margin:0 0 22px; }}
+.toc ol {{ margin:8px 0 0; padding-left:22px; columns:2; }}
+.toc li {{ margin:2px 0; font-size:13px; }}
 .seek {{ border:1px solid var(--line); background:#f4f7f5; color:var(--accent); border-radius:999px; padding:3px 9px; cursor:pointer; font:inherit; font-size:12px; white-space:nowrap; }}
 .seek:hover {{ background:#e4efe9; }}
 figure {{ margin:12px 0; }}
@@ -897,6 +913,7 @@ a {{ color:var(--accent); }}
   <div class="meta">来源：{html.escape(document.transcript_label)} · 时长 {html.escape(ms_to_hms(document.duration_ms))}{origin}</div>
   <div class="video-wrap"><video id="player" controls preload="metadata" src="{html.escape(video_src)}"></video></div>
   <div class="hint">这是阅读版离线页面：按画面分节，点击时间按钮跳到原片核对；若移动了视频或目录，原片链接会失效。</div>
+  {toc}
   {body}
 </main>
 <script>

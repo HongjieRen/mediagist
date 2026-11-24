@@ -31,6 +31,10 @@ video { width:100%; max-height:40vh; background:#000; border-radius:10px; }
 .tab.active { color:var(--ink); border-bottom-color:var(--accent); }
 .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-bottom:14px; }
 .card h3 { margin:0 0 4px; font-size:17px; }
+.reading-section { scroll-margin-top:calc(40vh + 30px); }
+.toc { margin:0 0 14px; }
+.toc ol { margin:8px 0 0; padding-left:22px; columns:2; }
+.toc li { margin:2px 0; font-size:13px; }
 .chapter { margin:0 0 34px; }
 .chapter-head { border-bottom:2px solid var(--ink); padding-bottom:6px; margin:18px 0 12px; }
 .chapter-head h2 { font-size:21px; margin:0; }
@@ -537,10 +541,17 @@ function renderReadingView() {
       <span class="member">${timeLink(item.start_ms)} ${esc(item.text)}${item.original_text != null ? `
         <details class="original"><summary>原文与修订</summary><pre>${esc(item.original_text)}${item.revision_note ? `\n修订说明：${esc(item.revision_note)}` : ''}</pre></details>` : ''}
       </span>`;
+    const toc = doc.sections.length >= 2 ? `
+      <details class="toc card"><summary>节目录（${doc.sections.length} 节）</summary>
+        <ol>${doc.sections.map((section, index) => `
+          <li><a href="#reading-section-${index + 1}">${esc(hms(section.start_ms))} – ${esc(hms(section.end_ms))}</a></li>`).join('')}
+        </ol>
+      </details>` : '';
     content = `
       <p class="muted">来源：${esc(doc.transcript_label)} · ${esc(hms(doc.duration_ms))}${doc.origin_url ? ` · <a href="${esc(doc.origin_url)}" target="_blank" rel="noopener">查看来源</a>` : ''}</p>
-      ${doc.sections.length ? doc.sections.map((section) => `
-        <div class="card">
+      ${toc}
+      ${doc.sections.length ? doc.sections.map((section, index) => `
+        <div class="card reading-section" id="reading-section-${index + 1}">
           <div class="row"><strong>${esc(hms(section.start_ms))} – ${esc(hms(section.end_ms))}</strong>${timeLink(section.start_ms, '跳到本节')}</div>
           ${section.primary ? figure(section.primary) : ''}
           ${section.paragraphs.map((paragraph) => `<p>${paragraph.segments.map(member).join(' ')}</p>`).join('')}

@@ -682,3 +682,154 @@ def test_source_label_mapping() -> None:
     assert _label("mlx-whisper") == "语音识别稿（ASR）"
     assert _label("mlx_whisper") == "语音识别稿（ASR）"
     assert _label("fixture") == "转写（fixture）"
+
+
+def _member_keys(document: reading.ReadingDocument) -> list[tuple]:
+    return sorted(
+        (m.id, m.start_ms, m.end_ms, m.text, m.original_text, m.revision_note)
+        for section in document.sections
+        for paragraph in section.paragraphs
+        for m in paragraph.segments
+    )
+
+
+def _image_keys(document: reading.ReadingDocument) -> list[tuple]:
+    return sorted(
+        (image.slide_id, image.file, image.at_ms, image.ocr_text)
+        for image in _all_images(document)
+    )
+
+
+def test_long_text_section_prefers_pause_cut(tmp_path: Path) -> None:
+    segments = [(f"a{t}", t, t + 10_000, f"稀疏{t}") for t in range(0, 300_000, 30_000)]
+    segments += [(f"b{t}", t, t + 1_000, f"密{t}") for t in range(320_000, 360_000, 2_000)]
+    segments += [(f"c{t}", t, t + 1_000, f"后{t}") for t in range(360_000, 401_000, 2_000)]
+    root = _write_project(tmp_path, segments=segments, duration_ms=500_000)
+    document = reading.build(root)
+    assert [(s.start_ms, s.end_ms) for s in document.sections] == [
+        (0, 320_000),  # pause of 40s before the dense tail, not the 360s deadline
+        (320_000, 401_000),
+    ]
+    assert _member_keys(document) == sorted(
+        (i, s, e, t, None, None) for i, s, e, t in segments
+    )
+    assert reading.load_current(root).model_dump(mode="json") == document.model_dump(
+        mode="json"
+    )
+
+
+def test_long_text_section_hard_cut_without_pause(tmp_path: Path) -> None:
+    segments = [(f"s{t}", t, t + 1_000, f"句{t}") for t in range(0, 401_000, 2_000)]
+    root = _write_project(tmp_path, segments=segments, duration_ms=500_000)
+    document = reading.build(root)
+    assert [(s.start_ms, s.end_ms) for s in document.sections] == [
+        (0, 360_000),
+        (360_000, 401_000),
+    ]
+    # speech starting exactly at the cut opens the next window
+    first_members = [
+        m.id for p in document.sections[0].paragraphs for m in p.segments
+    ]
+    second_members = [
+        m.id for p in document.sections[1].paragraphs for m in p.segments
+    ]
+    assert "s358000" in first_members and "s360000" not in first_members
+    assert second_members[0] == "s360000"
+    assert _member_keys(document) == sorted(
+        (i, s, e, t, None, None) for i, s, e, t in segments
+    )
+
+
+def test_cross_window_sentence_stays_whole(tmp_path: Path) -> None:
+    crossing = "跨窗的长句保持完整不裁也不复写"
+    segments = [(f"s{t}", t, t + 1_000, f"句{t}") for t in range(0, 358_000, 2_000)]
+    segments.append(("long", 358_000, 370_000, crossing))
+    segments += [(f"t{t}", t, t + 1_000, f"尾{t}") for t in range(372_000, 401_000, 2_000)]
+    root = _write_project(tmp_path, segments=segments, duration_ms=500_000)
+    document = reading.build(root)
+    assert [(s.start_ms, s.end_ms) for s in document.sections] == [
+        (0, 360_000),
+        (360_000, 401_000),
+    ]
+    first_members = [
+        m for p in document.sections[0].paragraphs for m in p.segments
+    ]
+    assert first_members[-1].id == "long"
+    assert first_members[-1].text == crossing
+    assert all(
+        m.id != "long"
+        for p in document.sections[1].paragraphs
+        for m in p.segments
+    )
+    assert _member_keys(document) == sorted(
+        (i, s, e, t, None, None) for i, s, e, t in segments
+    )
+
+
+def test_long_silence_produces_no_empty_window(tmp_path: Path) -> None:
+    segments = [(f"a{t}", t, t + 1_000, f"前{t}") for t in range(0, 100_000, 2_000)]
+    segments += [(f"b{t}", t, t + 1_000, f"后{t}") for t in range(800_000, 809_000, 2_000)]
+    root = _write_project(tmp_path, segments=segments, duration_ms=900_000)
+    document = reading.build(root)
+    assert [(s.start_ms, s.end_ms) for s in document.sections] == [
+        (0, 360_000),
+        (800_000, 809_000),  # silent span skipped, no empty sections
+    ]
+    assert _member_keys(document) == sorted(
+        (i, s, e, t, None, None) for i, s, e, t in segments
+    )
+
+
+def test_window_boundaries_for_attributed_images(tmp_path: Path) -> None:
+    _png(tmp_path / "w0.jpg")
+    _png(tmp_path / "w1.jpg", marks=LINE)
+    _png(tmp_path / "w2.jpg", marks=SQUARE)
+    root = _write_project(
+        tmp_path,
+        slides=[
+            _slide(
+                "slide_a",
+                0,
+                [(0, "w0.jpg"), (360_000, "w1.jpg"), (363_000, "w2.jpg")],
+            )
+        ],
+        duration_ms=363_000,
+    )
+    document = reading.build(root)
+    assert [(s.start_ms, s.end_ms) for s in document.sections] == [
+        (0, 360_000),
+        (360_000, 363_000),
+    ]
+    first, second = document.sections
+    assert [image.at_ms for image in first.additional] == [0]
+    # an image exactly at the internal cut opens the next window; one exactly
+    # at the original section end closes the final window
+    assert [image.at_ms for image in second.additional] == [360_000, 363_000]
+    assert _image_keys(document) == sorted(
+        [
+            ("slide_a", "w0.jpg", 0, None),
+            ("slide_a", "w1.jpg", 360_000, None),
+            ("slide_a", "w2.jpg", 363_000, None),
+        ]
+    )
+
+
+def test_short_text_section_stays_single(tmp_path: Path) -> None:
+    segments = [(f"s{t}", t, t + 1_000, f"句{t}") for t in range(0, 200_000, 2_000)]
+    root = _write_project(tmp_path, segments=segments, duration_ms=300_000)
+    document = reading.build(root)
+    assert len(document.sections) == 1
+    section = document.sections[0]
+    assert (section.start_ms, section.end_ms) == (0, 199_000)
+    assert _member_keys(document) == sorted(
+        (i, s, e, t, None, None) for i, s, e, t in segments
+    )
+
+
+def test_reading_2_cache_is_stale(tmp_path: Path, monkeypatch) -> None:
+    root = _write_project(tmp_path, segments=[("s1", 0, 1000, "你好")])
+    with monkeypatch.context() as patch:
+        patch.setattr(reading, "RULES_VERSION", "reading-2")
+        reading.build(root)
+    with pytest.raises(reading.ReadingError, match="out of date"):
+        reading.load_current(root)
