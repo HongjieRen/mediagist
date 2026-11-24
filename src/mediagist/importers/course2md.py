@@ -81,35 +81,33 @@ def _clamp_tail(
 ) -> tuple[list[tuple[int, int, str]], QualityIssue | None]:
     """Clamp speech that drifts past the container duration.
 
-    Upstream auto captions can end slightly beyond the probed duration.  An
-    event starting before the end of the media is clamped (dropped if nothing
-    remains); an event starting at or past the end is out of source range and
-    rejects the import.
+    Allow up to one second of observed subtitle tail drift. A cue starting at
+    or past the media end, or ending beyond this tolerance, is invalid.
     """
     normalized: list[tuple[int, int, str]] = []
     clamped = 0
-    dropped = 0
     for start_ms, end_ms, text in cues:
         if start_ms >= duration_ms:
             raise TranscriptError(
                 f"course2md speech event starts beyond the media duration: {start_ms} ms"
             )
         if end_ms > duration_ms:
+            if end_ms - duration_ms > DURATION_TOLERANCE_MS:
+                raise TranscriptError(
+                    f"course2md speech event ends beyond the media duration: {end_ms} ms"
+                )
             end_ms = duration_ms
-            if end_ms <= start_ms:
-                dropped += 1
-                continue
             clamped += 1
         normalized.append((start_ms, end_ms, text))
     if not normalized:
         raise TranscriptError("course2md timeline contains no usable speech events")
-    if not clamped and not dropped:
+    if not clamped:
         return normalized, None
     return normalized, QualityIssue(
         code="course2md_tail_clamp",
         message=(
             f"course2md speech events past the media duration: "
-            f"{clamped} clamped, {dropped} dropped"
+            f"{clamped} clamped"
         ),
         severity="warning",
     )
@@ -209,13 +207,15 @@ def import_course2md(
     # a half-imported project behind.
     from ..subtitles import SubtitleError, segments_from_cues
 
-    evidence = process(media, output_dir, cfg, resume=True, force=False)
-
-    cues, tail_issue = _clamp_tail(cues, evidence.duration_ms)
+    cues, tail_issue = _clamp_tail(cues, probed.duration_ms)
     try:
-        segments = segments_from_cues(cues, evidence.duration_ms)
+        segments = segments_from_cues(cues, probed.duration_ms)
     except SubtitleError as exc:
         raise TranscriptError(f"invalid course2md timeline cues: {exc}") from exc
+
+    evidence = process(media, output_dir, cfg, resume=True, force=False)
+    if evidence.source.content_hash != probed.content_hash or evidence.duration_ms != probed.duration_ms:
+        raise TranscriptError("media changed during course2md import")
 
     request_config: dict = {
         "upstream_schema": UPSTREAM_SCHEMA,

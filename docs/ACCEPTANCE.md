@@ -303,3 +303,5 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 
 - 阶段 2 收口：`ruff`、`mypy src/mediagist` 通过，全量 pytest 317 项通过；`tests/browser_workspace.py --browser chrome` 通过。阶段 3：`terms-venv` 下 `test_suggest.py` 26 项、`test_serve.py` 11 项通过。
 - 未验证：真实人工 CC 轨道获取（429）、真实素材的阅读版图文质量泛化、真实 ASR 的错误率、跨浏览器 seek 行为（只测 Chrome）。工作台的项目级锁只在单进程内生效，不宣称两进程并发写同一项目安全。
+
+复核补测：字幕、course2md 导入和阅读缓存定向回归共 99 项通过；用已下载的在线样本及回执重新导入，33 段并通过 `verify`。Chrome 增加慢项目切换场景：新项目的转写请求尚未返回时，旧项目标题和正文保持一致；加载完成后同时切换。此次未重跑模型或重新下载字幕。

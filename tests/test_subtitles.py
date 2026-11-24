@@ -194,28 +194,22 @@ def test_exact_duplicates_removed() -> None:
     assert segments[0].id == "seg_00001"
 
 
-def test_adjacent_identical_merged() -> None:
-    segments = segments_from_cues(
-        [(1000, 2000, "rolling"), (2000, 3500, "rolling")], DURATION
+@pytest.mark.parametrize("second_start", [1500, 2000])
+def test_local_identical_cues_merge(tmp_path: Path, second_start: int) -> None:
+    path = _write(
+        tmp_path, "repeat.vtt",
+        "WEBVTT\n\n00:01.000 --> 00:02.000\nsame\n\n"
+        f"00:{second_start / 1000:06.3f} --> 00:03.000\nsame\n\n"
+        "00:03.000 --> 00:04.000\nsame\n",
     )
-    (segment,) = segments
-    assert (segment.start_ms, segment.end_ms, segment.text) == (1000, 3500, "rolling")
+    (segment,) = load_subtitles(path, DURATION)
+    assert (segment.start_ms, segment.end_ms, segment.text) == (1000, 4000, "same")
 
 
-def test_overlapping_identical_merged() -> None:
-    segments = segments_from_cues(
-        [(1000, 3000, "same"), (2000, 4000, "same")], DURATION
-    )
-    (segment,) = segments
-    assert (segment.start_ms, segment.end_ms) == (1000, 4000)
-
-
-def test_merge_chain_extends_end() -> None:
-    segments = segments_from_cues(
-        [(1000, 2000, "a"), (1500, 2500, "a"), (2500, 4000, "a")], DURATION
-    )
-    (segment,) = segments
-    assert (segment.start_ms, segment.end_ms) == (1000, 4000)
+def test_external_cues_keep_overlapping_and_touching_repetitions() -> None:
+    cues = [(1000, 2000, "same"), (1500, 3000, "same"), (3000, 4000, "same")]
+    segments = segments_from_cues(cues, DURATION)
+    assert [(s.start_ms, s.end_ms, s.text) for s in segments] == cues
 
 
 def test_rolling_overlap_different_text_kept() -> None:
@@ -275,10 +269,13 @@ def test_clamp_consuming_cue_rejected() -> None:
         segments_from_cues([(DURATION, DURATION + 300, "x")], DURATION)
 
 
-def test_numbering_after_merge() -> None:
-    segments = segments_from_cues(
-        [(1000, 2000, "a"), (2000, 3000, "a"), (5000, 6000, "b")], DURATION
+def test_numbering_after_merge(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path, "numbering.vtt",
+        "WEBVTT\n\n00:01.000 --> 00:02.000\na\n\n"
+        "00:02.000 --> 00:03.000\na\n\n00:05.000 --> 00:06.000\nb\n",
     )
+    segments = load_subtitles(path, DURATION)
     assert [s.id for s in segments] == ["seg_00001", "seg_00002"]
 
 

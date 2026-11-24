@@ -438,6 +438,17 @@ def test_import_rejects_event_starting_beyond_media(
     assert path.read_bytes() == before
 
 
+def test_invalid_timeline_does_not_create_project(synthetic_video: Path, tmp_path: Path) -> None:
+    note = _write_note(
+        tmp_path / "note",
+        events=[{"type": "speech", "start": 0.1, "end": 100.0, "text": "异常拖尾"}],
+    )
+    out = tmp_path / "project"
+    with pytest.raises(TranscriptError, match="ends beyond the media duration"):
+        import_course2md(note, synthetic_video, out, Config())
+    assert not out.exists()
+
+
 def test_import_clamps_tail_drift(synthetic_video: Path, tmp_path: Path) -> None:
     note = _write_note(
         tmp_path / "note",

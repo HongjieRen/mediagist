@@ -20,7 +20,7 @@ from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = '''
-import json, sys
+import json, shutil, sys
 from pathlib import Path
 from mediagist import checkpoint, knowledge, manifest, project, serve
 from mediagist.fingerprint import file_hash
@@ -62,6 +62,9 @@ if mode == "demo":
         "source_hash":evidence.source.content_hash, "slides":{slide.slide_id:relative},
     })
     knowledge.build(root / "demo", provider=BrowserProvider(quote="第一段正确文字", uncertain=True), cfg=cfg)
+    shutil.copytree(root / "demo", root / "second")
+    transcript.segments[0].text = "第二个工程的专属原文"
+    checkpoint.atomic_write_json(root / "second/transcript/transcript.json", transcript.model_dump(mode="json"))
 serve.resolve_provider = lambda cfg, **kwargs: BrowserProvider(quote="第一段正确文字", uncertain=True)
 server = serve.Server(("127.0.0.1",0),serve.Handler,root,cfg)
 print(json.dumps({"url":f"http://127.0.0.1:{server.server_port}/?token={server.token}"}),flush=True)
@@ -118,6 +121,24 @@ def main(browser_name="chrome"):
             errors = []
             page.on("pageerror", lambda error: errors.append({"message": str(error), "stack": error.stack}))
             page.goto(url)
+            loaded(page)
+            # A slow project must not pair the previous transcript with its title.
+            held = []
+            route_pattern = "**/api/transcript?name=second"
+            page.route(route_pattern, lambda route: held.append(route))
+            page.click('.tab[data-tab="transcript"]')
+            with page.expect_event("request", predicate=lambda req: req.url.endswith("/api/transcript?name=second")):
+                page.locator('.project[data-name="second"]').click()
+            expect(page.locator("#title")).to_have_text("demo")
+            expect(page.locator("#transcript")).to_contain_text("第一段正确文字")
+            assert held
+            held.pop().continue_()
+            page.unroute(route_pattern)
+            expect(page.locator("#title")).to_have_text("second")
+            page.click('.tab[data-tab="transcript"]')
+            expect(page.locator("#transcript")).to_contain_text("第二个工程的专属原文")
+            page.locator('.project[data-name="demo"]').click()
+            expect(page.locator("#title")).to_have_text("demo")
             loaded(page)
             page.locator('#reader .seek[data-ms="3000"]').first.click()
             page.wait_for_function('document.getElementById("player").currentTime >= 3 && document.getElementById("player").currentTime < 5')

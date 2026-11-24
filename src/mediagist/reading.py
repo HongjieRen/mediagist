@@ -454,11 +454,15 @@ def _fingerprint(
     ocr_warnings: list[QualityIssue],
     images: dict[str, str],
     roi_raw: object,
+    changed_ratio: float,
+    periodic_ms: int,
 ) -> str:
     return stable_hash(
         {
             "rules": RULES_VERSION,
             "roi": roi_raw,
+            "changed_pixel_ratio": changed_ratio,
+            "periodic_ms": periodic_ms,
             "source": evidence.source.model_dump(mode="json"),
             "slides": [slide.model_dump(mode="json") for slide in evidence.slides],
             "transcript": transcript.model_dump(mode="json") if transcript else None,
@@ -523,6 +527,8 @@ def _compute(project_root: Path) -> ReadingDocument:
             ocr_warnings,
             images,
             roi_raw,
+            changed_ratio,
+            periodic_ms,
         ),
         source_hash=evidence.source.content_hash,
         title=title,

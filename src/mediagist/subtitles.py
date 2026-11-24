@@ -48,7 +48,7 @@ def load_subtitles(path: Path, duration_ms: int) -> list[TranscriptSegment]:
         cues = _parse_srt(lines, first)
     if not cues:
         raise SubtitleError(f"{path.name}: no valid cues found")
-    return segments_from_cues(cues, duration_ms)
+    return _segments_from_cues(cues, duration_ms, merge_repeats=True)
 
 
 def segments_from_cues(
@@ -59,6 +59,12 @@ def segments_from_cues(
     Cue text is stored unchanged.  Exact duplicates are dropped; cues sharing
     one time key with different text are ambiguous and rejected.
     """
+    return _segments_from_cues(cues, duration_ms, merge_repeats=False)
+
+
+def _segments_from_cues(
+    cues: Iterable[tuple[int, int, str]], duration_ms: int, *, merge_repeats: bool
+) -> list[TranscriptSegment]:
     if duration_ms <= 0:
         raise SubtitleError(f"duration must be positive, got {duration_ms} ms")
     validated: list[tuple[int, int, str, int]] = []
@@ -101,7 +107,7 @@ def segments_from_cues(
 
     merged: list[tuple[int, int, str]] = []
     for start_ms, end_ms, text, _order in unique:
-        if merged and merged[-1][2] == text and start_ms <= merged[-1][1]:
+        if merge_repeats and merged and merged[-1][2] == text and start_ms <= merged[-1][1]:
             prev_start, prev_end, prev_text = merged[-1]
             merged[-1] = (prev_start, max(prev_end, end_ms), prev_text)
         else:

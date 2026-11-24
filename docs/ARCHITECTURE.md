@@ -186,7 +186,7 @@ AND 输出的完整内容哈希匹配
 两条入口，都不跑 ASR、不改动 `transcript/chunks/`：
 
 - `mediagist transcribe OUT --from-subtitles FILE`：解析本地 VTT/SRT。时间是媒体播放毫秒，不减容器时间；尾端最多 500ms 容器舍入并钳到 `duration_ms`，其余越界、负数、倒序/零长、同时间键不同文本一律拒绝；精确同时间同文去重，时间相邻或重叠且整句相同才合并，滚动重叠保留；`seg_00001` 起按开始/结束/输入顺序稳定编号。来源记 `provider=subtitle`、`model=本地字幕`，`request_config` 只存文件名与 SHA-256，不存绝对路径。
-- `mediagist import course2md NOTE_DIR --media VIDEO -o OUT [--receipt run.json]`：只读固定文件名（`manifest.json`/`meta.json`/`timeline.jsonl`），`schema=2` 且非空 `task_id`；只取 `type=speech` 的 `start/end/text`，四舍五入到毫秒，`raw`/`frame` 与加工后的 `document.json` 一律不读。超出媒体时长的尾端事件钳到时长并记 `course2md_tail_clamp` 警告；起点超出时长拒绝导入。提供回执时要求 `success=true`、两边 `task_id` 一致、任务目录 `media.sha256` 与所给媒体全量哈希相同，才写 `media_verified=true` 与 `transcript_source`/来源字段；来源 URL 只接受带主机名、无用户凭据的 http(s)。无回执标“媒体由用户指定”。
+- `mediagist import course2md NOTE_DIR --media VIDEO -o OUT [--receipt run.json]`：只读固定文件名（`manifest.json`/`meta.json`/`timeline.jsonl`），`schema=2` 且非空 `task_id`；只取 `type=speech` 的 `start/end/text`，四舍五入到毫秒，忽略 `raw`/`frame`，不读加工后的 `document.json`。相邻或重叠的同文事件仍保留各自时间，只有时间和文本完全相同才去重。提取前校验所有事件：尾端漂移最多容许 1000ms，钳到时长并记 `course2md_tail_clamp`；超过容差或起点越界则拒绝。提供回执时要求 `success=true`、两边 `task_id` 一致、任务目录 `media.sha256` 与所给媒体全量哈希相同，才写 `media_verified=true` 与 `transcript_source`/来源字段；来源 URL 只接受带主机名、无用户凭据的 http(s)。无回执标“媒体由用户指定”。
 
 两者都经 `save_external_transcript` 落盘：阶段指纹区分 ASR 与 external（provider/model/输入全量哈希/规范化段），同输入重复导入保持字节与 mtime；未保存为修订的手工改写按原规则拒绝或 `--force` 备份。显示标签统一由 `reading.source_label` 从 provider 与已确认的 `transcript_source` 渲染，不凭文件名猜人工/自动。
 
@@ -199,7 +199,7 @@ AND 输出的完整内容哈希匹配
 - 稳定主图要求 run 内至少两个间隔 ≥800ms 的未变化样本；其余实测图按时间折叠为“同期画面”。采样窗口到下一候选为止，尾窗最多延长一个 `scenes.periodic_sec`；文字不越过窗口继承图片。
 - `config.reading.roi`（`x1%,y1%-x2%,y2%`）只裁比较矩阵，输出仍引用未裁原文件；非法 ROI 直接报错。
 - 段落按时间编排；停顿 >3500ms、合并超过 420 Unicode 字符或换节才断开。OCR 只附在其已校验的代表图身份上，不把带改动的 alternate 当 OCR 原图。
-- 指纹涵盖转写（含来源）、修订哈希、校验后的 OCR+warnings、全部画面记录、用作挑图的文件内容或缺失、规则版本与 ROI。同输入重复编排字节一致；`load_current` 只校验不写盘，缺失/过期抛 `ReadingError`，工作台提示重新整理。
+- 指纹涵盖转写（含来源）、修订哈希、校验后的 OCR+warnings、全部画面记录、用作挑图的文件内容或缺失、规则版本、ROI、采样周期与画面变化阈值。同输入重复编排字节一致；`load_current` 只校验不写盘，缺失/过期抛 `ReadingError`，工作台提示重新整理。
 - `export --reading-only` 产出 `knowledge/reading.html` 与 `reading.md`（旧导出键不变）；工作台 `/api/reading` 与“阅读版”tab 只渲染同一份编排。播放器按播放毫秒回跳：对带容器起始偏移的 MP4，Chrome 暴露容器时间线且在首个 seek 前报告未就绪的归一化时长，因此 seek 目标加 `format_start_ms`，必要时等一次 `durationchange` 再落点。
 
 ## OCR 术语建议

@@ -112,6 +112,25 @@ def _slide(slide_id: str, ts_ms: int, occurrences: list[tuple[int, str]], file: 
     }
 
 
+@pytest.mark.parametrize(
+    ("section", "option", "value"),
+    [("scenes", "periodic_sec", 8), ("dedup", "changed_pixel_ratio", 0.03)],
+)
+def test_selection_config_change_invalidates_reading(
+    tmp_path: Path, section: str, option: str, value: float
+) -> None:
+    _png(tmp_path / "frame.jpg")
+    root = _write_project(tmp_path, slides=[_slide("a", 1000, [(1000, "frame.jpg")])])
+    reading.build(root)
+    path = root / "manifest.json"
+    evidence = json.loads(path.read_text())
+    evidence["config"][section][option] = value
+    path.write_text(json.dumps(evidence))
+
+    with pytest.raises(reading.ReadingError, match="out of date"):
+        reading.load_current(root)
+
+
 def _all_images(document: reading.ReadingDocument) -> list[reading.ReadingImage]:
     images = []
     for section in document.sections:

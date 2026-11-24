@@ -189,18 +189,19 @@ function landSeek(video, target) {
 }
 function playAt(ms) {
   const video = player();
+  pendingSeek = null;
   if (!video.src) return;
   const startMs = state.manifest?.source?.format_start_ms || 0;
   const target = (ms + startMs) / 1000;
   // Chrome exposes the container timeline for files with a start offset and
   // first reports a stale normalized duration; wait once for it to settle.
   if (startMs > 0 && video.readyState >= 1 && target > video.duration) {
-    pendingSeek = target;
+    const pending = {target};
+    pendingSeek = pending;
     setTimeout(() => {
-      if (pendingSeek !== null) {
-        const pending = pendingSeek;
+      if (pendingSeek === pending) {
         pendingSeek = null;
-        landSeek(video, pending);
+        landSeek(video, pending.target);
       }
     }, 600);
     return;
@@ -219,23 +220,25 @@ async function loadProjects() {
       </button>`).join('')
     : '<div class="muted">还没有项目。</div>';
   document.querySelectorAll('.project').forEach((button) => {
-    button.addEventListener('click', () => selectProject(button.dataset.name));
+    button.addEventListener('click', () => selectProject(button.dataset.name).catch((error) => alert(error.message)));
   });
 }
 
 async function selectProject(name) {
   const seq = ++state.selectSeq;
+  const query = `?name=${encodeURIComponent(name)}`;
+  const [detail, knowledgePayload, transcriptPayload, readingPayload, suggestionPayload] =
+    await Promise.all(['project', 'knowledge', 'transcript', 'reading', 'suggestions']
+      .map((endpoint) => api(`/api/${endpoint}${query}`)));
+  if (seq !== state.selectSeq) return false;
+  if (name !== state.current) {
+    $('modal').classList.remove('open');
+    editing = null;
+  }
   state.current = name;
-  state.detail = null;
-  state.knowledge = null;
-  state.transcript = null;
-  state.reading = null;
-  state.suggestions = null;
-  state.keys = null;
-  await loadProjects();
-  if (seq !== state.selectSeq) return;
-  state.detail = await api(`/api/project?name=${encodeURIComponent(name)}`);
-  if (seq !== state.selectSeq) return;
+  state.detail = detail;
+  document.querySelectorAll('.project').forEach((button) =>
+    button.classList.toggle('active', button.dataset.name === name));
   $('title').textContent = name;
   $('rebuild-btn').disabled = false;
   $('export-btn').disabled = false;
@@ -245,21 +248,14 @@ async function selectProject(name) {
     else if (issue.severity === 'warning') quality.push(`<span class="badge warn">${esc(issue.message)}</span>`);
   }
   $('quality').innerHTML = quality.slice(0, 3).join(' ');
+  pendingSeek = null;
   player().src = `/media/video?name=${encodeURIComponent(name)}&token=${encodeURIComponent(token)}`;
-  const knowledgePayload = await api(`/api/knowledge?name=${encodeURIComponent(name)}`);
-  if (seq !== state.selectSeq) return;
   state.knowledge = knowledgePayload.package;
   state.manifest = knowledgePayload.manifest;
   state.keys = knowledgePayload.keys;
   state.ocr = knowledgePayload.ocr;
-  const transcriptPayload = await api(`/api/transcript?name=${encodeURIComponent(name)}`);
-  if (seq !== state.selectSeq) return;
   state.transcript = transcriptPayload;
-  const readingPayload = await api(`/api/reading?name=${encodeURIComponent(name)}`);
-  if (seq !== state.selectSeq) return;
   state.reading = readingPayload;
-  const suggestionPayload = await api(`/api/suggestions?name=${encodeURIComponent(name)}`);
-  if (seq !== state.selectSeq) return;
   state.suggestions = suggestionPayload;
   $('rebuild-mode').value = state.knowledge?.mode || 'skeleton';
   $('rebuild-mode').disabled = false;
@@ -270,6 +266,7 @@ async function selectProject(name) {
   renderTranscript();
   renderRevisions();
   setTab('reader');
+  return true;
 }
 
 function renderReader() {
@@ -487,7 +484,10 @@ function wireSuggestions() {
   if (refresh) {
     refresh.addEventListener('click', async () => {
       try {
-        state.suggestions = await api('/api/suggestions/refresh', { method: 'POST', body: JSON.stringify({ name: state.current }) });
+        const seq = state.selectSeq;
+        const payload = await api('/api/suggestions/refresh', { method: 'POST', body: JSON.stringify({ name: state.current }) });
+        if (seq !== state.selectSeq) return;
+        state.suggestions = payload;
         renderReadingView();
       } catch (error) { alert(error.message); }
     });
@@ -499,16 +499,20 @@ function wireSuggestions() {
       if (!ids.length) { alert('先勾选要采纳的候选项。'); return; }
       if (!confirm(`采纳这 ${ids.length} 条候选？文字会按勾选项修订，可稍后删除修订恢复。`)) return;
       try {
-        await api('/api/suggestions/accept', { method: 'POST', body: JSON.stringify({ name: state.current, ids }) });
-        await selectProject(state.current);
-        setTab('reading-view');
+        const name = state.current;
+        const seq = state.selectSeq;
+        await api('/api/suggestions/accept', { method: 'POST', body: JSON.stringify({ name, ids }) });
+        if (seq === state.selectSeq && await selectProject(name)) setTab('reading-view');
       } catch (error) { alert(error.message); }
     });
   });
   document.querySelectorAll('#reading-view .suggest-reject').forEach((button) => {
     button.addEventListener('click', async () => {
       try {
-        state.suggestions = await api('/api/suggestions/reject', { method: 'POST', body: JSON.stringify({ name: state.current, ids: [button.dataset.id] }) });
+        const seq = state.selectSeq;
+        const payload = await api('/api/suggestions/reject', { method: 'POST', body: JSON.stringify({ name: state.current, ids: [button.dataset.id] }) });
+        if (seq !== state.selectSeq) return;
+        state.suggestions = payload;
         renderReadingView();
       } catch (error) { alert(error.message); }
     });
@@ -645,11 +649,13 @@ async function saveEdit() {
     value, note: $('modal-note').value.trim() || null,
   };
   if (editing.expectedBase != null) body.expected_base = editing.expectedBase;
+  const seq = state.selectSeq;
+  const submitted = editing;
   await api('/api/revision', { method: 'POST', body: JSON.stringify(body) });
+  if (editing !== submitted) return;
   $('modal').classList.remove('open');
   editing = null;
-  await selectProject(state.current);
-  setTab('jobs');
+  if (seq === state.selectSeq && await selectProject(body.name)) setTab('jobs');
 }
 
 async function rebuild() {
@@ -679,7 +685,7 @@ async function importVideo() {
 $('modal-cancel').addEventListener('click', () => { $('modal').classList.remove('open'); editing = null; });
 $('player').addEventListener('durationchange', () => {
   if (pendingSeek !== null) {
-    const target = pendingSeek;
+    const {target} = pendingSeek;
     pendingSeek = null;
     landSeek($('player'), target);
   }
