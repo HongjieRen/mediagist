@@ -129,7 +129,7 @@ class JobManager:
                         stage="done",
                         finished_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
                     )
-            except EnrichmentCancelled:
+            except (EnrichmentCancelled, transcribe_mod.TranscriptCancelled):
                 self._update(job, status="cancelled", stage="cancelled", finished_at=time.strftime("%Y-%m-%dT%H:%M:%S"))
             except Exception as exc:  # the job boundary must report, not crash
                 self._update(
@@ -167,7 +167,12 @@ class JobManager:
                 return
             if job.get("transcribe"):
                 self._update(job, stage="transcribing audio")
-                transcribe_mod.transcribe_project(project_dir, cfg)
+                transcribe_mod.transcribe_project(
+                    project_dir,
+                    cfg,
+                    cancelled=lambda: bool(job.get("cancel_requested")),
+                    progress=lambda message: self._update(job, stage=message),
+                )
             if job.get("cancel_requested"):
                 return
             if job.get("ocr"):

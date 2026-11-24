@@ -3,17 +3,24 @@
 The default provider is MLX Whisper on Apple Silicon.  A provider is never
 fabricated: if its dependency or model is unavailable, the command fails with
 actionable instructions and leaves existing evidence untouched.
+
+Each chunk's recognition result is saved under ``transcript/chunks/`` as soon
+as it returns.  A re-run after a failure, interruption or cancellation reuses a
+saved chunk only when its key (stage fingerprint, chunk file hash and offsets,
+provider and model) and its content digest both match; anything else is
+recognized again.  ``--force`` and ``--no-resume`` ignore saved chunks.
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
-from typing import Protocol
+from typing import Callable, Protocol
 
 from . import audio as audio_mod
 from . import checkpoint, manifest, revisions
 from .config import Config
-from .fingerprint import file_hash, stage_fingerprint
+from .fingerprint import file_hash, stable_hash, stage_fingerprint
 from .models import (
     EvidenceManifest,
     QualityIssue,
@@ -23,7 +30,15 @@ from .models import (
 from .timeutil import ms_to_hms
 
 
+CHUNK_CACHE_DIR = Path("transcript") / "chunks"
+CHUNK_CACHE_SCHEMA = 1
+
+
 class TranscriptError(RuntimeError):
+    pass
+
+
+class TranscriptCancelled(TranscriptError):
     pass
 
 
@@ -88,6 +103,105 @@ def _language(cfg: Config) -> str | None:
     return None if value in {"", "auto"} else value
 
 
+def _normalize_raw(raw_segments: list[dict]) -> list[dict]:
+    """Chunk-relative segments in the exact shape that is cached and replayed."""
+    return [
+        {
+            "start_ms": int(raw["start_ms"]),
+            "end_ms": int(raw["end_ms"]),
+            "text": str(raw["text"]).strip(),
+        }
+        for raw in raw_segments
+    ]
+
+
+def _chunk_digest(segments: list[dict], language: str | None) -> str:
+    return stable_hash({"segments": segments, "language": language})
+
+
+def _chunk_key(
+    fingerprint: str,
+    chunk: dict,
+    chunk_hash: str,
+    active: AsrProvider,
+    language: str | None,
+) -> str:
+    return stable_hash({
+        "schema": CHUNK_CACHE_SCHEMA,
+        "stage": fingerprint,
+        "file": chunk["file"],
+        "start_ms": int(chunk["start_ms"]),
+        "end_ms": int(chunk["end_ms"]),
+        "content_hash": chunk_hash,
+        "provider": active.name,
+        "model": active.model,
+        "language": language,
+    })
+
+
+def _load_chunk_cache(path: Path, key: str) -> tuple[list[dict], str | None] | None:
+    """Return a saved chunk result, or None when it is missing or not trustworthy."""
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if payload.get("schema_version") != CHUNK_CACHE_SCHEMA or payload.get("key") != key:
+            return None
+        language = payload.get("language")
+        if language is not None and not isinstance(language, str):
+            return None
+        raw = payload["segments"]
+        if not isinstance(raw, list) or not all(
+            isinstance(item, dict)
+            and type(item.get("start_ms")) is int
+            and type(item.get("end_ms")) is int
+            and isinstance(item.get("text"), str)
+            for item in raw
+        ):
+            return None
+        segments = _normalize_raw(raw)
+        if payload.get("digest") != _chunk_digest(segments, language):
+            return None
+        return segments, language
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def _write_chunk_cache(
+    path: Path,
+    key: str,
+    chunk: dict,
+    chunk_hash: str,
+    active: AsrProvider,
+    segments: list[dict],
+    language: str | None,
+) -> None:
+    checkpoint.atomic_write_json(path, {
+        "schema_version": CHUNK_CACHE_SCHEMA,
+        "key": key,
+        "chunk": {
+            "file": chunk["file"],
+            "start_ms": int(chunk["start_ms"]),
+            "end_ms": int(chunk["end_ms"]),
+            "content_hash": chunk_hash,
+        },
+        "provider": active.name,
+        "model": active.model,
+        "language": language,
+        "segments": segments,
+        "digest": _chunk_digest(segments, language),
+    })
+
+
+def _prune_chunk_cache(cache_dir: Path, keep: set[str]) -> None:
+    """Drop saved results for chunk indexes that no longer exist."""
+    if not cache_dir.is_dir():
+        return
+    for path in cache_dir.glob("chunk_*.json"):
+        if path.name not in keep:
+            path.unlink(missing_ok=True)
+
+
 def transcribe_project(
     project_root: Path,
     cfg: Config,
@@ -95,6 +209,8 @@ def transcribe_project(
     provider: AsrProvider | None = None,
     force: bool = False,
     resume: bool = True,
+    cancelled: Callable[[], bool] | None = None,
+    progress: Callable[[str], None] | None = None,
 ) -> Transcript:
     evidence: EvidenceManifest = manifest.load(project_root)
     if evidence.audio is None:
@@ -158,21 +274,45 @@ def transcribe_project(
         segments: list[TranscriptSegment] = []
         detected_language: str | None = None
         quality: list[QualityIssue] = []
+        cache_dir = project_root / CHUNK_CACHE_DIR
+        reuse_chunks = resume and not force
+        cache_names: set[str] = set()
+        reused = 0
 
         for index, chunk in enumerate(chunks):
+            if cancelled is not None and cancelled():
+                raise TranscriptCancelled(
+                    f"transcription cancelled before chunk {index + 1}/{len(chunks)}; "
+                    "finished chunks are kept and reused on the next run"
+                )
             chunk_path = project_root / chunk["file"]
-            try:
-                raw_segments, chunk_language = active.transcribe(chunk_path, language)
-            except Exception as exc:
-                raise TranscriptError(
-                    f"transcription failed for chunk {index} ({chunk['file']}): {exc}"
-                ) from exc
+            cache_path = cache_dir / f"chunk_{index:04d}.json"
+            cache_names.add(cache_path.name)
+            chunk_hash = file_hash(chunk_path)
+            key = _chunk_key(fingerprint, chunk, chunk_hash, active, language)
+            cached = _load_chunk_cache(cache_path, key) if reuse_chunks else None
+            if cached is not None:
+                raw_segments, chunk_language = cached
+                reused += 1
+            else:
+                if progress is not None:
+                    progress(f"transcribing audio {index + 1}/{len(chunks)}")
+                try:
+                    returned, chunk_language = active.transcribe(chunk_path, language)
+                    raw_segments = _normalize_raw(returned)
+                except Exception as exc:
+                    raise TranscriptError(
+                        f"transcription failed for chunk {index} ({chunk['file']}): {exc}"
+                    ) from exc
+                _write_chunk_cache(
+                    cache_path, key, chunk, chunk_hash, active, raw_segments, chunk_language
+                )
             detected_language = detected_language or chunk_language
             offset = int(chunk["start_ms"])
             for raw in raw_segments:
-                start = max(0, offset + int(raw["start_ms"]))
-                end = max(start, offset + int(raw["end_ms"]))
-                text = str(raw["text"]).strip()
+                start = max(0, offset + raw["start_ms"])
+                end = max(start, offset + raw["end_ms"])
+                text = raw["text"]
                 if not text:
                     continue
                 if start >= evidence.duration_ms:
@@ -226,6 +366,9 @@ def transcribe_project(
                     f"[{ms_to_hms(segment.start_ms)} - {ms_to_hms(segment.end_ms)}] "
                     f"{segment.text}\n"
                 )
+        _prune_chunk_cache(cache_dir, cache_names)
+        if progress is not None and reused:
+            progress(f"reused {reused}/{len(chunks)} saved chunks")
     except Exception as exc:
         checkpoint.fail(project_root, state, "transcribe", fingerprint, str(exc))
         raise

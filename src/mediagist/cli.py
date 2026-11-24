@@ -186,7 +186,8 @@ def transcribe(
         cfg.transcribe.language = language
     try:
         transcript = transcribe_mod.transcribe_project(
-            project_dir, cfg, force=force, resume=resume
+            project_dir, cfg, force=force, resume=resume,
+            progress=lambda message: console.print(f"[dim]{message}[/dim]"),
         )
     except Exception as exc:
         _handle(exc)
