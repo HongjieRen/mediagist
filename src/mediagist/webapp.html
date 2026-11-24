@@ -43,6 +43,10 @@ video { width:100%; max-height:40vh; background:#000; border-radius:10px; }
 .seek { border:1px solid var(--line); background:#f4f7f5; color:var(--accent); border-radius:999px; padding:3px 9px; cursor:pointer; font:inherit; font-size:12px; white-space:nowrap; }
 .row { display:flex; gap:10px; align-items:baseline; justify-content:space-between; }
 .row .tools { display:flex; gap:4px; flex-wrap:wrap; }
+.suggest-group { border-top:1px solid var(--line); padding:8px 0; }
+.suggest-item { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:4px 0; }
+.suggest-text { flex:1 1 280px; }
+.suggest-ocr { flex-basis:100%; }
 .detail, .thesis { white-space:pre-wrap; overflow-wrap:anywhere; }
 .quote { margin:8px 0; padding:6px 12px; border-left:3px solid var(--accent); color:var(--muted); font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere; }
 figure { margin:10px 0; }
@@ -113,10 +117,12 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
     <div class="video-wrap"><video id="player" controls preload="metadata"></video></div>
     <div class="tabs">
       <button class="tab active" data-tab="reader">阅读</button>
+      <button class="tab" data-tab="reading-view">阅读版</button>
       <button class="tab" data-tab="transcript">转写</button>
       <button class="tab" data-tab="jobs">处理</button>
     </div>
     <div id="reader"><div class="empty">选择左侧项目，或导入一个视频。</div></div>
+    <div id="reading-view" class="hidden"></div>
     <div id="transcript" class="hidden"></div>
     <div id="jobs" class="hidden">
       <div class="card"><h3>处理状态</h3><div id="job-list"></div></div>
@@ -140,7 +146,7 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
 
 <script>
 const token = new URLSearchParams(location.search).get('token') || '';
-const state = { projects: [], current: null, detail: null, knowledge: null, transcript: null, jobs: [], poll: null };
+const state = { projects: [], current: null, detail: null, knowledge: null, transcript: null, reading: null, suggestions: null, jobs: [], poll: null, selectSeq: 0 };
 const $ = (id) => document.getElementById(id);
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const hms = (ms) => {
@@ -164,8 +170,10 @@ async function api(path, options = {}) {
 function setTab(name) {
   document.querySelectorAll('.tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.tab === name));
   $('reader').classList.toggle('hidden', name !== 'reader');
+  $('reading-view').classList.toggle('hidden', name !== 'reading-view');
   $('transcript').classList.toggle('hidden', name !== 'transcript');
   $('jobs').classList.toggle('hidden', name !== 'jobs');
+  if (name === 'reading-view') renderReadingView();
   if (name === 'jobs') renderJobs();
 }
 
@@ -174,11 +182,30 @@ function timeLink(ms, label) {
 }
 
 function player() { return $('player'); }
+let pendingSeek = null;
+function landSeek(video, target) {
+  video.currentTime = Math.max(0, target);
+  video.play().catch(() => {});
+}
 function playAt(ms) {
   const video = player();
   if (!video.src) return;
-  video.currentTime = Math.max(0, ms / 1000);
-  video.play().catch(() => {});
+  const startMs = state.manifest?.source?.format_start_ms || 0;
+  const target = (ms + startMs) / 1000;
+  // Chrome exposes the container timeline for files with a start offset and
+  // first reports a stale normalized duration; wait once for it to settle.
+  if (startMs > 0 && video.readyState >= 1 && target > video.duration) {
+    pendingSeek = target;
+    setTimeout(() => {
+      if (pendingSeek !== null) {
+        const pending = pendingSeek;
+        pendingSeek = null;
+        landSeek(video, pending);
+      }
+    }, 600);
+    return;
+  }
+  landSeek(video, target);
 }
 
 async function loadProjects() {
@@ -197,9 +224,18 @@ async function loadProjects() {
 }
 
 async function selectProject(name) {
+  const seq = ++state.selectSeq;
   state.current = name;
+  state.detail = null;
+  state.knowledge = null;
+  state.transcript = null;
+  state.reading = null;
+  state.suggestions = null;
+  state.keys = null;
   await loadProjects();
+  if (seq !== state.selectSeq) return;
   state.detail = await api(`/api/project?name=${encodeURIComponent(name)}`);
+  if (seq !== state.selectSeq) return;
   $('title').textContent = name;
   $('rebuild-btn').disabled = false;
   $('export-btn').disabled = false;
@@ -211,11 +247,20 @@ async function selectProject(name) {
   $('quality').innerHTML = quality.slice(0, 3).join(' ');
   player().src = `/media/video?name=${encodeURIComponent(name)}&token=${encodeURIComponent(token)}`;
   const knowledgePayload = await api(`/api/knowledge?name=${encodeURIComponent(name)}`);
+  if (seq !== state.selectSeq) return;
   state.knowledge = knowledgePayload.package;
   state.manifest = knowledgePayload.manifest;
   state.keys = knowledgePayload.keys;
   state.ocr = knowledgePayload.ocr;
-  state.transcript = await api(`/api/transcript?name=${encodeURIComponent(name)}`);
+  const transcriptPayload = await api(`/api/transcript?name=${encodeURIComponent(name)}`);
+  if (seq !== state.selectSeq) return;
+  state.transcript = transcriptPayload;
+  const readingPayload = await api(`/api/reading?name=${encodeURIComponent(name)}`);
+  if (seq !== state.selectSeq) return;
+  state.reading = readingPayload;
+  const suggestionPayload = await api(`/api/suggestions?name=${encodeURIComponent(name)}`);
+  if (seq !== state.selectSeq) return;
+  state.suggestions = suggestionPayload;
   $('rebuild-mode').value = state.knowledge?.mode || 'skeleton';
   $('rebuild-mode').disabled = false;
   if (knowledgePayload.stale) {
@@ -288,7 +333,7 @@ function renderReader() {
           </div></div>
         ${imageHtml}
         ${ocrText ? `<p class="muted">画面文字（OCR）</p><pre>${esc(ocrText)}</pre>` : ''}
-        ${transcript ? `<details><summary>语音识别稿（ASR）</summary><pre>${esc(transcript)}</pre></details>` : ''}
+        ${transcript ? `<details><summary>${esc(state.transcript?.source_label || '转写')}</summary><pre>${esc(transcript)}</pre></details>` : ''}
         ${unit.conditions?.length ? `<div class="muted">适用条件：${unit.conditions.map(esc).join('；')}</div>` : ''}
       </article>`;
       }
@@ -343,7 +388,7 @@ function renderReader() {
 function segmentDetail(segment) {
   let text = `[${hms(segment.start_ms)}] ${segment.text}`;
   if (segment.original_text !== null && segment.original_text !== undefined) {
-    text += `\n原始识别：${segment.original_text}\n人工修订：${segment.text}`;
+    text += `\n原文：${segment.original_text}\n人工修订：${segment.text}`;
     if (segment.revision_note) text += `\n修订说明：${segment.revision_note}`;
   }
   return text;
@@ -376,20 +421,133 @@ function renderTranscript() {
     <div class="seg ${segment.original_text !== null && segment.original_text !== undefined ? 'edited' : ''}">
       <div class="time">${hms(segment.start_ms)}</div>
       <div class="text">${esc(segment.text)}
-        ${segment.original_text !== null && segment.original_text !== undefined ? `<details><summary>原始识别与修订说明</summary><pre>${esc(segmentDetail(segment))}</pre></details>` : ''}
+        ${segment.original_text !== null && segment.original_text !== undefined ? `<details><summary>原文与修订说明</summary><pre>${esc(segmentDetail(segment))}</pre></details>` : ''}
       </div>
       <button class="action edit-seg" data-id="${esc(segment.id)}">修订</button>
     </div>`).join('');
   $('transcript').innerHTML = `
     ${(payload.issues || []).map((issue) => `<div class="badge warn">${esc(issue.message)}</div>`).join('')}
-    <p class="muted">转写是机器识别结果。修订会按时间身份保存，重新转写后仍会提示是否还能匹配。</p>
+    <p class="muted">来源：${esc(payload.source_label || '转写')}。修订会按时间身份保存，重新转写或重新导入后仍会提示是否还能匹配。</p>
     ${rows || '<div class="empty">还没有转写。</div>'}`;
   document.querySelectorAll('.edit-seg').forEach((button) => {
     button.addEventListener('click', () => {
       const segment = payload.segments.find((item) => item.id === button.dataset.id);
-      openEdit('transcript', payload.keys[segment.id], 'text', segment.text, `${hms(segment.start_ms)} 转写`);
+      openEdit('transcript', payload.keys[segment.id], 'text', segment.text,
+        `${hms(segment.start_ms)} 转写`,
+        segment.original_text ?? segment.text);
     });
   });
+}
+
+function renderSuggestions() {
+  const payload = state.suggestions || {};
+  const items = payload.suggestions || [];
+  const error = payload.error;
+  const segments = new Map(((state.transcript && state.transcript.segments) || []).map((s) => [s.id, s]));
+  const groups = new Map();
+  for (const item of items) {
+    if (!groups.has(item.segment_id)) groups.set(item.segment_id, []);
+    groups.get(item.segment_id).push(item);
+  }
+  const groupsHtml = [...groups.entries()].map(([segmentId, group]) => {
+    const segment = segments.get(segmentId);
+    const text = segment ? segment.text : '';
+    const rows = group.map((item) => {
+      const beforeCtx = text.slice(Math.max(0, item.start_char - 8), item.start_char);
+      const afterCtx = text.slice(item.end_char, item.end_char + 8);
+      return `
+        <div class="suggest-item">
+          <input type="checkbox" class="suggest-check" value="${esc(item.id)}" aria-label="选择候选">
+          <span class="suggest-text">${esc(beforeCtx)}<b>${esc(item.before)}</b> → <b>${esc(item.after)}</b>${esc(afterCtx)}</span>
+          <span class="badge ${item.risk === 'high' ? 'warn' : 'user'}">${esc(item.risk)}</span>
+          ${timeLink(item.at_ms, item.slide_id)}
+          <details class="suggest-ocr"><summary>OCR 原文</summary><pre>${esc(item.ocr_text)}</pre></details>
+          <button class="action suggest-reject" data-id="${esc(item.id)}" type="button">忽略</button>
+        </div>`;
+    }).join('');
+    return `
+      <div class="suggest-group" data-segment="${esc(segmentId)}">
+        ${rows}
+        <div class="row"><button class="action primary suggest-accept" data-segment="${esc(segmentId)}" type="button">采纳本片段的所选</button></div>
+      </div>`;
+  }).join('');
+  const empty = error
+    ? `<div class="muted">${esc(error)}</div>`
+    : (items.length ? '' : '<div class="muted">没有待审的 OCR 术语候选。</div>');
+  return `
+    <div class="card" id="suggestion-card">
+      <div class="row"><h3 style="margin:0">OCR 术语建议</h3><button class="action" id="suggest-refresh" type="button">重新生成建议</button></div>
+      <p class="muted">依据同期画面 OCR 与转写整词拼音一致的候选；同片段逐项勾选后再确认，采纳前不会修改任何文字。</p>
+      ${empty}${groupsHtml}
+    </div>`;
+}
+
+function wireSuggestions() {
+  const refresh = $('suggest-refresh');
+  if (refresh) {
+    refresh.addEventListener('click', async () => {
+      try {
+        state.suggestions = await api('/api/suggestions/refresh', { method: 'POST', body: JSON.stringify({ name: state.current }) });
+        renderReadingView();
+      } catch (error) { alert(error.message); }
+    });
+  }
+  document.querySelectorAll('#reading-view .suggest-accept').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const group = button.closest('.suggest-group');
+      const ids = [...group.querySelectorAll('.suggest-check:checked')].map((box) => box.value);
+      if (!ids.length) { alert('先勾选要采纳的候选项。'); return; }
+      if (!confirm(`采纳这 ${ids.length} 条候选？文字会按勾选项修订，可稍后删除修订恢复。`)) return;
+      try {
+        await api('/api/suggestions/accept', { method: 'POST', body: JSON.stringify({ name: state.current, ids }) });
+        await selectProject(state.current);
+        setTab('reading-view');
+      } catch (error) { alert(error.message); }
+    });
+  });
+  document.querySelectorAll('#reading-view .suggest-reject').forEach((button) => {
+    button.addEventListener('click', async () => {
+      try {
+        state.suggestions = await api('/api/suggestions/reject', { method: 'POST', body: JSON.stringify({ name: state.current, ids: [button.dataset.id] }) });
+        renderReadingView();
+      } catch (error) { alert(error.message); }
+    });
+  });
+}
+
+function renderReadingView() {
+  const target = $('reading-view');
+  const payload = state.reading;
+  let content;
+  if (!payload || !payload.reading) {
+    content = `<div class="empty">阅读版缺失或已过期，请点“重新整理”重建。<br><span class="muted">${esc(payload?.stale_reason || '')}</span></div>`;
+  } else {
+    const doc = payload.reading;
+    const slideSrc = (file) => `/media/slide?name=${encodeURIComponent(state.current)}&file=${encodeURIComponent(file)}&token=${encodeURIComponent(token)}`;
+    const figure = (image) => `
+      <figure><img loading="lazy" alt="${esc(image.slide_id)}" src="${slideSrc(image.file)}">
+        <figcaption>${timeLink(image.at_ms)} ${esc(image.slide_id)}</figcaption>
+        ${image.ocr_text ? `<details><summary>画面文字（OCR）</summary><pre>${esc(image.ocr_text)}</pre></details>` : ''}
+      </figure>`;
+    const member = (item) => `
+      <span class="member">${timeLink(item.start_ms)} ${esc(item.text)}${item.original_text != null ? `
+        <details class="original"><summary>原文与修订</summary><pre>${esc(item.original_text)}${item.revision_note ? `\n修订说明：${esc(item.revision_note)}` : ''}</pre></details>` : ''}
+      </span>`;
+    content = `
+      <p class="muted">来源：${esc(doc.transcript_label)} · ${esc(hms(doc.duration_ms))}${doc.origin_url ? ` · <a href="${esc(doc.origin_url)}" target="_blank" rel="noopener">查看来源</a>` : ''}</p>
+      ${doc.sections.length ? doc.sections.map((section) => `
+        <div class="card">
+          <div class="row"><strong>${esc(hms(section.start_ms))} – ${esc(hms(section.end_ms))}</strong>${timeLink(section.start_ms, '跳到本节')}</div>
+          ${section.primary ? figure(section.primary) : ''}
+          ${section.paragraphs.map((paragraph) => `<p>${paragraph.segments.map(member).join(' ')}</p>`).join('')}
+          ${section.additional.length ? `<details><summary>同期画面（${section.additional.length}）</summary>${section.additional.map(figure).join('')}</details>` : ''}
+        </div>`).join('') : '<div class="empty">阅读版还没有内容。</div>'}`;
+  }
+  target.innerHTML = content + renderSuggestions();
+  document.querySelectorAll('#reading-view .seek').forEach((button) => {
+    button.addEventListener('click', () => playAt(Number(button.dataset.ms || 0)));
+  });
+  wireSuggestions();
 }
 
 function renderRevisions() {
@@ -400,8 +558,16 @@ function renderRevisions() {
       ${items.length ? items.map((item) => `
         <div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)">
           <div><span class="badge ${item.status === 'active' ? 'user' : 'warn'}">${esc(item.status)}</span>
-            <span class="muted">${esc(item.kind)}/${esc(item.field)}</span> ${esc(item.value)}</div>
-          <button class="action del-rev" data-id="${esc(item.id)}">删除</button>
+            <span class="muted">${esc(item.kind)}/${esc(item.field)}</span>
+            ${item.status === 'stale' ? `<div class="muted" style="margin-top:4px">
+              旧底文：${esc(item.original_value ?? '')}<br>
+              新底文：${esc(item.current_base ?? '（时间键缺失或不唯一）')}<br>
+              旧候选：${esc(item.value)}</div>` : ` ${esc(item.value)}`}
+          </div>
+          <div>
+            ${item.status === 'stale' && item.current_base != null ? `<button class="action rebase-rev" data-id="${esc(item.id)}">基于新原文修订</button>` : ''}
+            <button class="action del-rev" data-id="${esc(item.id)}">删除</button>
+          </div>
         </div>`).join('') : '<div class="muted">还没有修订。</div>'}
       <p class="muted">修改后需要点“重新整理”，知识页才会应用修订。</p>
       <button class="action primary" id="rebuild-inline">重新整理</button>
@@ -410,6 +576,14 @@ function renderRevisions() {
     button.addEventListener('click', async () => {
       await api('/api/revision/delete', { method: 'POST', body: JSON.stringify({ name: state.current, id: button.dataset.id }) });
       await selectProject(state.current);
+    });
+  });
+  document.querySelectorAll('.rebase-rev').forEach((button) => {
+    button.addEventListener('click', () => {
+      const item = items.find((entry) => entry.id === button.dataset.id);
+      if (!item || item.current_base == null) return;
+      openEdit('transcript', item.target_key, 'text', item.current_base,
+        '基于新原文修订（保存时若原文再变会被拒绝）', item.current_base);
     });
   });
   $('rebuild-inline').addEventListener('click', rebuild);
@@ -452,8 +626,8 @@ async function pollJobs() {
 }
 
 let editing = null;
-function openEdit(kind, key, field, value, label) {
-  editing = { kind, key, field };
+function openEdit(kind, key, field, value, label, expectedBase) {
+  editing = { kind, key, field, expectedBase: expectedBase ?? null };
   $('modal-title').textContent = kind === 'transcript' ? '修订转写' : kind === 'chapter' ? '修订章节标题' : '修订知识单元';
   $('modal-sub').textContent = label || '';
   $('modal-value').value = value || '';
@@ -466,10 +640,12 @@ async function saveEdit() {
   if (!editing) return;
   const value = $('modal-value').value.trim();
   if (!value) return;
-  await api('/api/revision', { method: 'POST', body: JSON.stringify({
+  const body = {
     name: state.current, kind: editing.kind, key: editing.key, field: editing.field,
     value, note: $('modal-note').value.trim() || null,
-  }) });
+  };
+  if (editing.expectedBase != null) body.expected_base = editing.expectedBase;
+  await api('/api/revision', { method: 'POST', body: JSON.stringify(body) });
   $('modal').classList.remove('open');
   editing = null;
   await selectProject(state.current);
@@ -501,6 +677,13 @@ async function importVideo() {
 }
 
 $('modal-cancel').addEventListener('click', () => { $('modal').classList.remove('open'); editing = null; });
+$('player').addEventListener('durationchange', () => {
+  if (pendingSeek !== null) {
+    const target = pendingSeek;
+    pendingSeek = null;
+    landSeek($('player'), target);
+  }
+});
 $('modal-save').addEventListener('click', () => saveEdit().catch((error) => alert(error.message)));
 $('import-btn').addEventListener('click', () => importVideo().catch((error) => alert(error.message)));
 $('rebuild-btn').addEventListener('click', () => rebuild().catch((error) => alert(error.message)));

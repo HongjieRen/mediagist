@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 from mediagist import audio as audio_mod
 from mediagist import checkpoint, export, knowledge, ocr as ocr_mod, project, transcribe as transcribe_mod
+from mediagist import reading as reading_mod
 from mediagist import verify as verify_mod
 from mediagist.config import Config
 
@@ -137,7 +138,9 @@ def test_transcript_knowledge_export_verify(synthetic_video: Path, tmp_path: Pat
             assert "原文证据" not in card
 
             details = re.search(
-                r"<details>\s*<summary>语音识别稿（ASR）</summary>\s*<pre>(.*?)</pre>\s*</details>",
+                r"<details>\s*<summary>"
+                + re.escape(reading_mod.source_label(transcript))
+                + r"</summary>\s*<pre>(.*?)</pre>\s*</details>",
                 card, re.DOTALL,
             )
             assert bool(details) == bool(expected_segments)

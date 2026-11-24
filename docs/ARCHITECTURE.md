@@ -181,6 +181,37 @@ AND 输出的完整内容哈希匹配
 
 导出前同时检查证据引用和知识输入指纹；修改转写、画面或修订后必须先重建知识。
 
+## 外部转写导入
+
+两条入口，都不跑 ASR、不改动 `transcript/chunks/`：
+
+- `mediagist transcribe OUT --from-subtitles FILE`：解析本地 VTT/SRT。时间是媒体播放毫秒，不减容器时间；尾端最多 500ms 容器舍入并钳到 `duration_ms`，其余越界、负数、倒序/零长、同时间键不同文本一律拒绝；精确同时间同文去重，时间相邻或重叠且整句相同才合并，滚动重叠保留；`seg_00001` 起按开始/结束/输入顺序稳定编号。来源记 `provider=subtitle`、`model=本地字幕`，`request_config` 只存文件名与 SHA-256，不存绝对路径。
+- `mediagist import course2md NOTE_DIR --media VIDEO -o OUT [--receipt run.json]`：只读固定文件名（`manifest.json`/`meta.json`/`timeline.jsonl`），`schema=2` 且非空 `task_id`；只取 `type=speech` 的 `start/end/text`，四舍五入到毫秒，`raw`/`frame` 与加工后的 `document.json` 一律不读。超出媒体时长的尾端事件钳到时长并记 `course2md_tail_clamp` 警告；起点超出时长拒绝导入。提供回执时要求 `success=true`、两边 `task_id` 一致、任务目录 `media.sha256` 与所给媒体全量哈希相同，才写 `media_verified=true` 与 `transcript_source`/来源字段；来源 URL 只接受带主机名、无用户凭据的 http(s)。无回执标“媒体由用户指定”。
+
+两者都经 `save_external_transcript` 落盘：阶段指纹区分 ASR 与 external（provider/model/输入全量哈希/规范化段），同输入重复导入保持字节与 mtime；未保存为修订的手工改写按原规则拒绝或 `--force` 备份。显示标签统一由 `reading.source_label` 从 provider 与已确认的 `transcript_source` 渲染，不凭文件名猜人工/自动。
+
+## 阅读版
+
+`knowledge/reading.json` 是可重建的派生缓存（`schema_version=1` + `input_fingerprint`），只由证据生成，不调用模型：
+
+- 候选来自 manifest 的实测出现帧：occurrence 缩略图在各自 `ts_ms`；完整代表图只在该 slide 的 `ts_ms` 使用；缺失图片省略并计入指纹，不嫁接早帧；同一时刻两个 slide 冲突报错。
+- 相邻同 slide 出现聚为 run，A→B→A 是三个 run；run 内以首样本为基准比较 `changed_pixel_ratio`（阈值取 manifest dedup 配置）与 32×32 tile 规则（任一 tile ≥1% 像素灰阶差 >32）。该 1% 阈值按冻结 MIT 圈注标定：真实手绘圈注为 1.3–1.9%，已验证未变化的帧对为 0。
+- 稳定主图要求 run 内至少两个间隔 ≥800ms 的未变化样本；其余实测图按时间折叠为“同期画面”。采样窗口到下一候选为止，尾窗最多延长一个 `scenes.periodic_sec`；文字不越过窗口继承图片。
+- `config.reading.roi`（`x1%,y1%-x2%,y2%`）只裁比较矩阵，输出仍引用未裁原文件；非法 ROI 直接报错。
+- 段落按时间编排；停顿 >3500ms、合并超过 420 Unicode 字符或换节才断开。OCR 只附在其已校验的代表图身份上，不把带改动的 alternate 当 OCR 原图。
+- 指纹涵盖转写（含来源）、修订哈希、校验后的 OCR+warnings、全部画面记录、用作挑图的文件内容或缺失、规则版本与 ROI。同输入重复编排字节一致；`load_current` 只校验不写盘，缺失/过期抛 `ReadingError`，工作台提示重新整理。
+- `export --reading-only` 产出 `knowledge/reading.html` 与 `reading.md`（旧导出键不变）；工作台 `/api/reading` 与“阅读版”tab 只渲染同一份编排。播放器按播放毫秒回跳：对带容器起始偏移的 MP4，Chrome 暴露容器时间线且在首个 seek 前报告未就绪的归一化时长，因此 seek 目标加 `format_start_ms`，必要时等一次 `durationchange` 再落点。
+
+## OCR 术语建议
+
+`mediagist terms suggest OUT` 与工作台“阅读版”tab 只做候选，不直接改文字：
+
+- 只使用通过 `_load_ocr` 校验的 OCR；证据区间从该代表图的采样时刻到下一候选采样，且不超过 `scenes.periodic_sec`，必须与目标语音严格相交，不搜索 ±60s、不把 OCR 概括成全时段事实。
+- 在有效转写与 OCR 文本中扫连续 2–6 个汉字的等长窗口，整窗无声调拼音完全相等且相差 1–2 个位置才成为候选；非汉字不参与比较，不做 `shen/sheng` 之类近音猜测。裁掉未变字符后，片段必须能在原段唯一确定。
+- 记录 `{id, segment_key, segment_id, start_char, end_char, before, after, base_hash, slide_id, at_ms, ocr_hash, ocr_text, risk}`，offset 为 Unicode 码点、半开区间。同槽不同值是冲突，不生成候选；同一修改的多个证据只保留最早画面。数字、单位、否定或公式符号附近标 `high`；数字和拉丁式公式不生成机器替换。
+- 持久化 `revisions/suggestions.json` 保存被拒 id；`list_current` 只返回仍然成立的候选且不写盘。接受必须显式传入用户勾选的一组同片段 id，服务端重读证据后按偏移降序作用在当前有效整句上，一次 `add_edit`（`expected_base` 指向当前原始底文），保留已有说明并追加画面时刻、OCR 原文与变更；任一失败不写任何内容。拒绝只记录 id。撤销沿用整句修订删除。
+- 工作台对建议 refresh/接受/拒绝、常规修订和删除使用同一项目级串行锁；两进程并发写同一项目不在支持范围。`pypinyin` 只属于可选依赖 `mediagist[terms]`，缺失时提示安装，不影响读取与导出。
+
 ## 语义整理契约
 
 `EnrichmentProvider` 只有 `complete(system, user) -> str`，本地与云端共用 OpenAI 兼容客户端。

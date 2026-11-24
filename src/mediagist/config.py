@@ -65,6 +65,13 @@ class OcrConfig(Section):
     max_slides: int = 0  # 0 = all; talk profile caps expensive OCR
 
 
+class ReadingConfig(Section):
+    """Reading-view options.  ROI only crops the image-picking comparison
+    matrix; every rendered output still references the uncropped originals."""
+
+    roi: str | None = None  # "x1%,y1%-x2%,y2%" in percent of frame width/height
+
+
 class EnrichConfig(Section):
     """One pipeline, two interchangeable backends.
 
@@ -103,6 +110,7 @@ class Config(BaseModel):
     filter: FilterConfig = FilterConfig()
     transcribe: TranscribeConfig = TranscribeConfig()
     ocr: OcrConfig = OcrConfig()
+    reading: ReadingConfig = ReadingConfig()
     enrich: EnrichConfig = EnrichConfig()
 
     def apply_profile(self, name: str) -> "Config":

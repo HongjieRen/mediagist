@@ -23,6 +23,7 @@ from queue import Queue
 from typing import Any
 
 from . import __version__, export, knowledge, manifest, ocr as ocr_mod, project
+from . import reading as reading_mod
 from . import revisions, transcribe as transcribe_mod, verify as verify_mod
 from .config import Config
 from .enrich import EnrichmentCancelled, check_cancelled, resolve_provider
@@ -230,6 +231,14 @@ class Server(ThreadingHTTPServer):
         self.token = secrets.token_urlsafe(18)
         self.jobs = JobManager(root, cfg)
         self.webapp = (Path(__file__).parent / "webapp.html").read_bytes()
+        self._locks_guard = threading.Lock()
+        self._project_locks: dict[str, threading.Lock] = {}
+
+    def project_lock(self, project_dir: Path) -> threading.Lock:
+        """One serial lock per project for suggestion/revision writes."""
+        key = str(project_dir.resolve())
+        with self._locks_guard:
+            return self._project_locks.setdefault(key, threading.Lock())
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -381,7 +390,7 @@ class Handler(BaseHTTPRequestHandler):
                 project_dir = self._project(query.get("name", [""])[0])
                 transcript = knowledge.load_transcript(project_dir)
                 if transcript is None:
-                    self._json({"segments": []})
+                    self._json({"segments": [], "source_label": reading_mod.source_label(None)})
                     return
                 store = revisions.load(project_dir, transcript.source_hash)
                 effective, issues = revisions.apply_transcript(transcript, store)
@@ -400,8 +409,32 @@ class Handler(BaseHTTPRequestHandler):
                             for segment in transcript.segments
                         },
                         "issues": [issue.model_dump() for issue in issues],
+                        "source_label": reading_mod.source_label(transcript),
                     }
                 )
+                return
+            if path == "/api/reading":
+                project_dir = self._project(query.get("name", [""])[0])
+                try:
+                    document = reading_mod.load_current(project_dir)
+                except reading_mod.ReadingError as exc:
+                    self._json({"reading": None, "stale_reason": str(exc)})
+                    return
+                self._json(
+                    {"reading": document.model_dump(mode="json"), "stale_reason": None}
+                )
+                return
+            if path == "/api/suggestions":
+                project_dir = self._project(query.get("name", [""])[0])
+                try:
+                    from . import suggest as suggest_mod
+
+                    items = suggest_mod.list_current(project_dir)
+                    self._json(
+                        {"suggestions": [item.model_dump(mode="json") for item in items]}
+                    )
+                except Exception as exc:  # missing dependency or broken evidence
+                    self._json({"suggestions": [], "error": str(exc)})
                 return
             if path == "/api/jobs":
                 self._json({"jobs": self.server.jobs.list()})
@@ -477,20 +510,64 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/revision":
                 project_dir = self._project(payload.get("name", ""))
-                revision = revisions.add_edit(
-                    project_dir,
-                    kind=payload.get("kind", ""),
-                    key=payload.get("key", ""),
-                    field=payload.get("field", ""),
-                    value=payload.get("value", ""),
-                    note=payload.get("note") or None,
-                )
+                with self.server.project_lock(project_dir):
+                    revision = revisions.add_edit(
+                        project_dir,
+                        kind=payload.get("kind", ""),
+                        key=payload.get("key", ""),
+                        field=payload.get("field", ""),
+                        value=payload.get("value", ""),
+                        note=payload.get("note") or None,
+                        expected_base=payload.get("expected_base") or None,
+                    )
                 self._json({"revision": revision.model_dump()})
                 return
             if path == "/api/revision/delete":
                 project_dir = self._project(payload.get("name", ""))
-                ok = revisions.delete_edit(project_dir, str(payload.get("id", "")))
+                with self.server.project_lock(project_dir):
+                    ok = revisions.delete_edit(project_dir, str(payload.get("id", "")))
                 self._json({"deleted": ok})
+                return
+            if path == "/api/suggestions/refresh":
+                from . import suggest as suggest_mod
+
+                project_dir = self._project(payload.get("name", ""))
+                with self.server.project_lock(project_dir):
+                    items = suggest_mod.refresh(project_dir)
+                self._json(
+                    {"suggestions": [item.model_dump(mode="json") for item in items]}
+                )
+                return
+            if path == "/api/suggestions/accept":
+                from . import suggest as suggest_mod
+
+                project_dir = self._project(payload.get("name", ""))
+                ids = payload.get("ids") or []
+                if not isinstance(ids, list):
+                    raise ValueError("ids must be a list")
+                with self.server.project_lock(project_dir):
+                    revision = suggest_mod.accept(project_dir, [str(item) for item in ids])
+                    remaining = suggest_mod.list_current(project_dir)
+                self._json(
+                    {
+                        "revision": revision.model_dump(),
+                        "suggestions": [item.model_dump(mode="json") for item in remaining],
+                    }
+                )
+                return
+            if path == "/api/suggestions/reject":
+                from . import suggest as suggest_mod
+
+                project_dir = self._project(payload.get("name", ""))
+                ids = payload.get("ids") or []
+                if not isinstance(ids, list):
+                    raise ValueError("ids must be a list")
+                with self.server.project_lock(project_dir):
+                    suggest_mod.reject(project_dir, [str(item) for item in ids])
+                    remaining = suggest_mod.list_current(project_dir)
+                self._json(
+                    {"suggestions": [item.model_dump(mode="json") for item in remaining]}
+                )
                 return
             if path == "/api/export":
                 project_dir = self._project(payload.get("name", ""))

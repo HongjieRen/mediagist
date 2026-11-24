@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from mediagist import cli, knowledge, revisions, verify
@@ -26,6 +27,13 @@ def _segment_key(root: Path) -> str:
     return revisions.transcript_key(
         transcript.source_hash, segment.start_ms, segment.end_ms
     )
+
+
+def _rewrite_segment_text(root: Path, text: str) -> None:
+    """Simulate a re-import: same time key, new recognized text."""
+    payload = json.loads((root / "transcript/transcript.json").read_text())
+    payload["segments"][0]["text"] = text
+    (root / "transcript/transcript.json").write_text(json.dumps(payload))
 
 
 def test_transcript_revision_applied_and_original_kept(evidence_project: Path) -> None:
@@ -183,4 +191,165 @@ def test_revisions_cli_roundtrip(evidence_project: Path) -> None:
         cli.app, ["revisions", "delete", str(root), "--id", store.revisions[0].id]
     )
     assert deleted.exit_code == 0
+    assert not revisions.load(root).revisions
+
+
+def test_revision_record_without_original_value_is_invalid() -> None:
+    with pytest.raises(ValidationError):
+        revisions.RevisionStore.model_validate(
+            {
+                "source_hash": "f" * 64,
+                "revisions": [
+                    {
+                        "id": "rev_1",
+                        "target": {"kind": "transcript", "key": "k", "field": "text"},
+                        "value": "改正",
+                    }
+                ],
+            }
+        )
+
+
+def test_stale_revision_is_reported_but_not_applied(evidence_project: Path) -> None:
+    root = evidence_project
+    key = _segment_key(root)
+    revision = revisions.add_edit(
+        root, kind="transcript", key=key, field="text", value="修订B"
+    )
+    assert revision.original_value == "原始转写"
+    _rewrite_segment_text(root, "新识别C")
+
+    effective, issues = revisions.apply_transcript(
+        _transcript(root), revisions.load(root)
+    )
+    assert effective.segments[0].text == "新识别C"
+    assert effective.segments[0].original_text is None
+    stale = [issue for issue in issues if issue.code == "revision_stale"]
+    assert len(stale) == 1
+    assert stale[0].severity == "warning"
+    assert stale[0].ref == revision.id
+    assert not any(issue.code == "revision_orphaned" for issue in issues)
+
+    store = revisions.load(root)
+    assert [item.id for item in store.revisions] == [revision.id]
+    items = revisions.statuses(store, _transcript(root), None)
+    assert len(items) == 1
+    item = items[0]
+    assert item.status == "stale"
+    assert item.target_key == key
+    assert item.current_base == "新识别C"
+    assert item.original_value == "原始转写"
+
+    report = verify.verify(root)
+    assert report.ok
+    assert any(revision.id in warning for warning in report.warnings)
+    assert not any(revision.id in error for error in report.errors)
+
+
+def test_stale_revision_requires_expected_base_to_reconfirm(
+    evidence_project: Path,
+) -> None:
+    root = evidence_project
+    key = _segment_key(root)
+    first = revisions.add_edit(
+        root, kind="transcript", key=key, field="text", value="修订B"
+    )
+    _rewrite_segment_text(root, "新识别C")
+
+    with pytest.raises(ValueError):
+        revisions.add_edit(
+            root, kind="transcript", key=key, field="text", value="修订D"
+        )
+    with pytest.raises(ValueError):
+        revisions.add_edit(
+            root, kind="transcript", key=key, field="text",
+            value="修订D", expected_base="旧文本A",
+        )
+    store = revisions.load(root)
+    assert [item.id for item in store.revisions] == [first.id]
+    assert store.revisions[0].value == "修订B"
+
+    second = revisions.add_edit(
+        root, kind="transcript", key=key, field="text",
+        value="修订D", expected_base="新识别C",
+    )
+    assert second.original_value == "新识别C"
+    store = revisions.load(root)
+    assert [item.id for item in store.revisions] == [second.id]
+    assert store.revisions[0].value == "修订D"
+
+    assert revisions.delete_edit(root, second.id)
+    effective, issues = revisions.apply_transcript(
+        _transcript(root), revisions.load(root)
+    )
+    assert effective.segments[0].text == "新识别C"
+    assert not issues
+
+
+def test_active_revision_preserves_first_original_value(evidence_project: Path) -> None:
+    root = evidence_project
+    key = _segment_key(root)
+    first = revisions.add_edit(
+        root, kind="transcript", key=key, field="text", value="修订B"
+    )
+    assert first.original_value == "原始转写"
+    second = revisions.add_edit(
+        root, kind="transcript", key=key, field="text", value="修订E"
+    )
+    assert second.original_value == "原始转写"
+    third = revisions.add_edit(
+        root, kind="transcript", key=key, field="text",
+        value="修订F", expected_base="原始转写",
+    )
+    assert third.original_value == "原始转写"
+    effective, issues = revisions.apply_transcript(
+        _transcript(root), revisions.load(root)
+    )
+    assert effective.segments[0].text == "修订F"
+    assert not issues
+
+
+def test_duplicate_time_key_is_never_resolved_arbitrarily(evidence_project: Path) -> None:
+    root = evidence_project
+    key = _segment_key(root)
+    revision = revisions.add_edit(
+        root, kind="transcript", key=key, field="text", value="修订B"
+    )
+    payload = json.loads((root / "transcript/transcript.json").read_text())
+    duplicate = dict(payload["segments"][0])
+    duplicate["id"] = "seg_2"
+    payload["segments"].append(duplicate)
+    (root / "transcript/transcript.json").write_text(json.dumps(payload))
+
+    with pytest.raises(ValueError):
+        revisions.add_edit(
+            root, kind="transcript", key=key, field="text", value="修订C"
+        )
+    store = revisions.load(root)
+    assert [item.id for item in store.revisions] == [revision.id]
+
+    items = revisions.statuses(store, _transcript(root), None)
+    assert len(items) == 1
+    assert items[0].status == "stale"
+    assert items[0].target_key == key
+    assert items[0].current_base is None
+    assert items[0].original_value == "原始转写"
+
+    effective, issues = revisions.apply_transcript(_transcript(root), store)
+    assert [segment.text for segment in effective.segments] == ["原始转写", "原始转写"]
+    stale = [issue for issue in issues if issue.code == "revision_stale"]
+    assert len(stale) == 1
+    assert stale[0].ref == revision.id
+    assert not any(issue.code == "revision_orphaned" for issue in issues)
+
+
+def test_expected_base_is_rejected_for_unit_targets(evidence_project: Path) -> None:
+    root = evidence_project
+    package = knowledge.build(root)
+    key = revisions.unit_identity(package.source_hash, package.units[0])
+    with pytest.raises(ValueError):
+        revisions.add_edit(
+            root, kind="unit", key=key, field="title",
+            value="人工标题", expected_base="任意",
+        )
     assert not revisions.load(root).revisions

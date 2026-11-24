@@ -67,8 +67,9 @@ def test_ocr_only_point_has_precise_quote_coverage_and_overview(evidence_project
     assert (ref.start_ms, ref.end_ms) == (3000, 4000)
     assert package.coverage["blocks_used"] == 1
     assert package.overview.evidence[0] == ref
-    for path in export.export_all(root).values():
-        document = Path(path).read_text()
+    paths = export.export_all(root)
+    for name in ("markdown", "html"):
+        document = Path(paths[name]).read_text()
         assert "【逐字引文】" in document
         assert "硬件、软件、基础数据" in document
     assert verify.verify(root).ok
@@ -239,8 +240,9 @@ def test_overview_uses_effective_summary_and_chapter_title(evidence_project):
     package = knowledge.build(root, provider=FakeProvider(), cfg=_cfg())
     assert package.overview.takeaways[0] == "人工确认后的正确摘要"
     assert package.overview.thesis == "人工确认后的章节"
-    for path in export.export_all(root).values():
-        overview = Path(path).read_text().split("原文证据")[0]
+    paths = export.export_all(root)
+    for name in ("markdown", "html"):
+        overview = Path(paths[name]).read_text().split("原文证据")[0]
         assert "人工确认后的正确摘要" in overview
     assert verify.verify(root).ok
 

@@ -57,6 +57,109 @@ def _handle(exc: Exception) -> None:
     raise typer.Exit(1)
 
 
+def _import_subtitles(
+    project_dir: Path,
+    subtitle_path: Path,
+    *,
+    force: bool,
+    resume: bool,
+) -> None:
+    """Import a local VTT/SRT file as the project transcript (no ASR)."""
+    from .fingerprint import file_hash
+    from .subtitles import load_subtitles
+
+    try:
+        evidence = manifest.load(project_dir)
+        # One logical read: hash before and after parsing; a file that changes
+        # mid-import is rejected instead of imported half-seen.
+        before = file_hash(subtitle_path)
+        segments = load_subtitles(subtitle_path, evidence.duration_ms)
+        if file_hash(subtitle_path) != before:
+            raise transcribe_mod.TranscriptError(
+                "subtitle file changed while it was being imported"
+            )
+        transcript = Transcript(
+            source_hash=evidence.source.content_hash,
+            provider="subtitle",
+            model="本地字幕",
+            language=None,
+            request_config={
+                "subtitle_file": subtitle_path.name,
+                "subtitle_sha256": before,
+            },
+            segments=segments,
+        )
+        transcript = transcribe_mod.save_external_transcript(
+            project_dir, transcript, input_sha256=before, force=force, resume=resume
+        )
+    except Exception as exc:
+        _handle(exc)
+        return
+    console.print(
+        f"[green]✓[/green] {len(transcript.segments)} segments · "
+        f"{transcript.provider} / {transcript.model}"
+    )
+    console.print(f"  {project_dir / 'transcript' / 'transcript.json'}")
+
+
+import_app = typer.Typer(help="Import externally produced transcripts.")
+app.add_typer(import_app, name="import")
+
+
+terms_app = typer.Typer(help="OCR-backed term suggestions; every change needs review.")
+app.add_typer(terms_app, name="terms")
+
+
+@terms_app.command("suggest")
+def terms_suggest(
+    project_dir: Path = typer.Argument(..., help="Output directory from `process`"),
+) -> None:
+    """Generate or refresh OCR-backed term suggestions."""
+    from . import suggest as suggest_mod
+
+    try:
+        items = suggest_mod.refresh(project_dir)
+    except Exception as exc:
+        _handle(exc)
+        return
+    console.print(f"[green]✓[/green] {len(items)} suggestions")
+    for item in items[:10]:
+        console.print(
+            f"  [{item.risk}] {ms_to_hms(item.at_ms)} "
+            f"{item.before} → {item.after} · {item.slide_id}"
+        )
+    if len(items) > 10:
+        console.print(f"  … {len(items) - 10} more in the workspace")
+
+
+@import_app.command("course2md")
+def import_course2md_cmd(
+    note_dir: Path = typer.Argument(..., help="course2md published note directory"),
+    media: Path = typer.Option(..., "--media", help="Source video the note belongs to"),
+    output_dir: Path = typer.Option(..., "--output", "-o", help="mediagist project directory"),
+    receipt: Optional[Path] = typer.Option(
+        None, "--receipt", help="Task run.json used to verify the media binding"
+    ),
+    config_file: Optional[Path] = typer.Option(None, "--config", "-c"),
+) -> None:
+    """Import a course2md raw timeline as the project transcript."""
+    from .importers import course2md as course2md_importer
+
+    cfg = _config(config_file)
+    try:
+        transcript = course2md_importer.import_course2md(
+            note_dir, media, output_dir, cfg, receipt=receipt
+        )
+    except Exception as exc:
+        _handle(exc)
+        return
+    console.print(
+        f"[green]✓[/green] {len(transcript.segments)} segments · "
+        f"{transcript.provider} / {transcript.model}"
+    )
+    console.print(f"  {output_dir / 'transcript' / 'transcript.json'}")
+
+
 @app.command()
 def info(video: Path = typer.Argument(..., help="Input video file")) -> None:
     """Show source stream information."""
@@ -157,10 +260,21 @@ def transcribe(
     provider: Optional[str] = typer.Option(None, "--provider", help="auto or mlx-whisper"),
     model: Optional[str] = typer.Option(None, "--model", help="MLX Whisper model or local path"),
     language: Optional[str] = typer.Option(None, "--language", help="zh, en, or auto"),
+    from_subtitles: Optional[Path] = typer.Option(
+        None, "--from-subtitles", help="Import a local VTT/SRT file instead of running ASR"
+    ),
     force: bool = typer.Option(False, "--force"),
     resume: bool = typer.Option(True, "--resume/--no-resume"),
 ) -> None:
     """Transcribe the continuous audio into timestamped segments."""
+    if from_subtitles is not None:
+        if provider or model or language:
+            _handle(transcribe_mod.TranscriptError(
+                "--from-subtitles cannot be combined with --provider/--model/--language"
+            ))
+            return
+        _import_subtitles(project_dir, from_subtitles, force=force, resume=resume)
+        return
     cfg = _project_config(project_dir, config_file)
     if config_file is None:
         transcript_path = project_dir / "transcript" / "transcript.json"
@@ -169,13 +283,17 @@ def transcribe(
                 existing = Transcript.model_validate_json(
                     transcript_path.read_text(encoding="utf-8")
                 )
-                saved = existing.request_config or {}
-                if provider is None and saved.get("provider"):
-                    cfg.transcribe.provider = saved["provider"]
-                if model is None:
-                    cfg.transcribe.model = saved.get("model", existing.model)
-                if language is None:
-                    cfg.transcribe.language = saved.get("language", existing.language or "auto")
+                # Inherit saved choices only from an earlier ASR run; an
+                # external import (subtitle/course2md) must not turn into an
+                # ASR provider/model default.
+                if existing.provider in {"auto", "mlx-whisper", "mlx_whisper"}:
+                    saved = existing.request_config or {}
+                    if provider is None and saved.get("provider"):
+                        cfg.transcribe.provider = saved["provider"]
+                    if model is None:
+                        cfg.transcribe.model = saved.get("model", existing.model)
+                    if language is None:
+                        cfg.transcribe.language = saved.get("language", existing.language or "auto")
             except Exception:
                 pass
     if provider:
@@ -297,6 +415,10 @@ def revisions_add(
     field: str = typer.Option(..., "--field", help="text | title | summary | detail"),
     value: str = typer.Option(..., "--value"),
     note: Optional[str] = typer.Option(None, "--note"),
+    expected_base: Optional[str] = typer.Option(
+        None, "--expected-base",
+        help="Refuse the edit unless the current transcript base text matches exactly",
+    ),
 ) -> None:
     """Store a correction against current content."""
     try:
@@ -307,6 +429,7 @@ def revisions_add(
             field=cast(revisions.TargetField, field),
             value=value,
             note=note,
+            expected_base=expected_base,
         )
     except Exception as exc:
         _handle(exc)
@@ -374,10 +497,16 @@ def serve(
 @app.command(name="export")
 def export_cmd(
     project_dir: Path = typer.Argument(..., help="Output directory from `process`"),
+    reading_only: bool = typer.Option(
+        False, "--reading-only", help="Rebuild only the reading view (no knowledge package needed)"
+    ),
 ) -> None:
     """Write Markdown notes and the offline HTML evidence viewer."""
     try:
-        paths = export.export_all(project_dir)
+        if reading_only:
+            paths = export.export_reading(project_dir)
+        else:
+            paths = export.export_all(project_dir)
     except Exception as exc:
         _handle(exc)
         return

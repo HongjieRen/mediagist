@@ -9,8 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from mediagist import knowledge, project, serve
+from mediagist import export as export_mod
+from mediagist import knowledge, project, revisions, serve
 from mediagist.config import Config
+from mediagist.models import Transcript, TranscriptSegment
 
 
 def _call(base: str, path: str, *, token: str | None = None, method: str = "GET",
@@ -60,6 +62,138 @@ def workspace(synthetic_video: Path, tmp_path: Path):
 def test_health_needs_no_token(workspace) -> None:
     status, payload, _ = _call(workspace["base"], "/api/health")
     assert status == 200 and payload["ok"] is True
+
+
+def _write_subtitle_transcript(root: Path) -> Transcript:
+    source_hash = json.loads((root / "manifest.json").read_text())["source"]["content_hash"]
+    transcript = Transcript(
+        source_hash=source_hash,
+        provider="subtitle",
+        model="本地字幕",
+        request_config={"subtitle_file": "a.vtt", "subtitle_sha256": "ab" * 32},
+        segments=[
+            TranscriptSegment(id="seg_00001", start_ms=0, end_ms=1000, text="第一句"),
+            TranscriptSegment(id="seg_00002", start_ms=1000, end_ms=2000, text="第二句"),
+        ],
+    )
+    (root / "transcript").mkdir(exist_ok=True)
+    (root / "transcript" / "transcript.json").write_text(
+        transcript.model_dump_json(), encoding="utf-8"
+    )
+    return transcript
+
+
+def test_reading_api_lifecycle(workspace) -> None:
+    base, token = workspace["base"], workspace["token"]
+    root = workspace["root"] / "demo"
+    transcript = _write_subtitle_transcript(root)
+    knowledge.build(root)  # the package must be current before a full export
+
+    status, payload, _ = _call(base, "/api/reading?name=demo", token=token)
+    assert status == 200 and payload["reading"] is None and payload["stale_reason"]
+
+    status, payload, _ = _call(base, "/api/transcript?name=demo", token=token)
+    assert status == 200 and payload["source_label"] == "本地字幕"
+
+    status, payload, _ = _call(
+        base, "/api/export", token=token, method="POST", body={"name": "demo"}
+    )
+    assert status == 200
+    assert {"markdown", "html", "reading_markdown", "reading_html"} <= set(payload["paths"])
+
+    status, payload, _ = _call(base, "/api/reading?name=demo", token=token)
+    assert status == 200 and payload["stale_reason"] is None
+    reading = payload["reading"]
+    assert reading["schema_version"] == 1
+    assert reading["source_hash"] == transcript.source_hash
+    assert reading["transcript_label"] == "本地字幕"
+    members = [
+        member
+        for section in reading["sections"]
+        for paragraph in section["paragraphs"]
+        for member in paragraph["segments"]
+    ]
+    assert [member["text"] for member in members] == ["第一句", "第二句"]
+    assert (root / "knowledge" / "reading.html").is_file()
+    assert (root / "knowledge" / "reading.md").is_file()
+
+    key = revisions.transcript_key(transcript.source_hash, 0, 1000)
+    status, payload, _ = _call(
+        base,
+        "/api/revision",
+        token=token,
+        method="POST",
+        body={"name": "demo", "kind": "transcript", "key": key, "field": "text",
+              "value": "改过的第一句", "expected_base": "第一句"},
+    )
+    assert status == 200, payload
+
+    status, payload, _ = _call(base, "/api/reading?name=demo", token=token)
+    assert status == 200 and payload["reading"] is None and payload["stale_reason"]
+
+    export_mod.export_reading(root)
+    status, payload, _ = _call(base, "/api/reading?name=demo", token=token)
+    assert status == 200 and payload["stale_reason"] is None
+    members = [
+        member
+        for section in payload["reading"]["sections"]
+        for paragraph in section["paragraphs"]
+        for member in paragraph["segments"]
+    ]
+    revised = next(member for member in members if member["text"] == "改过的第一句")
+    assert revised["original_text"] == "第一句"
+
+    status, payload, _ = _call(
+        base,
+        "/api/revision",
+        token=token,
+        method="POST",
+        body={"name": "demo", "kind": "transcript", "key": key, "field": "text",
+              "value": "冲突候选", "expected_base": "已经变掉的底文"},
+    )
+    assert status == 400
+
+
+def test_suggestions_api_wiring(workspace) -> None:
+    pytest.importorskip("pypinyin")
+    base, token = workspace["base"], workspace["token"]
+    demo = workspace["root"] / "demo"
+    _write_subtitle_transcript(demo)
+
+    status, payload, _ = _call(base, "/api/suggestions?name=demo", token=token)
+    assert status == 200
+    assert payload["suggestions"] == [] and "error" not in payload
+
+    status, payload, _ = _call(
+        base, "/api/suggestions/refresh", token=token, method="POST", body={"name": "demo"}
+    )
+    assert status == 200 and payload["suggestions"] == []
+    assert (demo / "revisions" / "suggestions.json").is_file()
+
+    status, payload, _ = _call(
+        base,
+        "/api/suggestions/accept",
+        token=token,
+        method="POST",
+        body={"name": "demo", "ids": ["not-a-real-id"]},
+    )
+    assert status == 400
+
+    status, payload, _ = _call(
+        base,
+        "/api/suggestions/reject",
+        token=token,
+        method="POST",
+        body={"name": "demo", "ids": ["not-a-real-id"]},
+    )
+    assert status == 400
+
+    status, payload, _ = _call(
+        base, "/api/suggestions/accept", token=token, method="POST", body={"name": "demo", "ids": []}
+    )
+    assert status == 400
+
+    assert workspace["server"].project_lock(demo) is workspace["server"].project_lock(demo)
 
 
 def test_api_requires_token(workspace) -> None:

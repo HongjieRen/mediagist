@@ -22,6 +22,7 @@ from .models import (
     KnowledgePackage,
     QualityIssue,
     Transcript,
+    TranscriptSegment,
     utc_now,
 )
 from .models import Model
@@ -60,14 +61,22 @@ class RevisionStatus(Model):
     field: TargetField
     value: str
     note: str | None = None
-    status: Literal["active", "orphaned", "superseded"] = "active"
+    status: Literal["active", "orphaned", "superseded", "stale"] = "active"
     label: str = ""
+    target_key: str | None = None
+    current_base: str | None = None
+    original_value: str | None = None
 
 
 def transcript_key(source_hash: str, start_ms: int, end_ms: int) -> str:
     return stable_hash(
         {"kind": "transcript", "source": source_hash, "start": start_ms, "end": end_ms}
     )[:20]
+
+
+def _segment_base(segment: TranscriptSegment) -> str:
+    """Base text a transcript revision is matched against; compared exactly."""
+    return segment.original_text if segment.original_text is not None else segment.text
 
 
 def unit_key(source_hash: str, unit_type: str, evidence: list[EvidenceRef]) -> str:
@@ -306,6 +315,44 @@ def resolve_target(
     raise KeyError(f"no chapter matches {key}")
 
 
+def _transcript_base_for_edit(
+    transcript: Transcript | None,
+    key: str,
+    expected_base: str | None,
+    previous: list[Revision],
+) -> str:
+    """Original value to store for a transcript edit, or refuse the write."""
+    if transcript is None:
+        raise KeyError("transcript not found")
+    matches = [
+        segment
+        for segment in transcript.segments
+        if transcript_key(transcript.source_hash, segment.start_ms, segment.end_ms)
+        == key
+    ]
+    if not matches:
+        raise KeyError(f"no transcript segment matches {key}")
+    if len(matches) > 1:
+        raise ValueError(
+            "multiple transcript segments share this time key; refusing to edit"
+        )
+    base = _segment_base(matches[0])
+    if expected_base is not None and expected_base != base:
+        raise ValueError(
+            "transcript text changed since it was read; re-read and retry"
+        )
+    if previous:
+        last = previous[-1]
+        if last.original_value == base:
+            return last.original_value
+        if expected_base is None:
+            raise ValueError(
+                "the original text changed; pass expected_base to re-confirm"
+            )
+        return base
+    return base
+
+
 def add_edit(
     root: Path,
     *,
@@ -314,10 +361,13 @@ def add_edit(
     field: TargetField,
     value: str,
     note: str | None = None,
+    expected_base: str | None = None,
 ) -> Revision:
     value = value.strip()
     if not value:
         raise ValueError("revision value must not be empty")
+    if expected_base is not None and kind != "transcript":
+        raise ValueError("expected_base is only supported for transcript targets")
     transcript = _read_transcript(root)
     package = _read_package(root)
     source_hash = (
@@ -328,7 +378,6 @@ def add_edit(
         else ""
     )
     store = load(root, source_hash)
-    current, original = resolve_target(root, kind, key, field)
     previous = [
         item
         for item in store.revisions
@@ -336,8 +385,12 @@ def add_edit(
         and item.target.key == key
         and item.target.field == field
     ]
-    if previous:
-        original = previous[-1].original_value
+    if kind == "transcript":
+        original = _transcript_base_for_edit(transcript, key, expected_base, previous)
+    else:
+        _, original = resolve_target(root, kind, key, field)
+        if previous:
+            original = previous[-1].original_value
     revision = upsert(
         store,
         kind=kind,
@@ -372,18 +425,56 @@ def delete_edit(root: Path, revision_id: str) -> bool:
 def apply_transcript(
     transcript: Transcript, store: RevisionStore
 ) -> tuple[Transcript, list[QualityIssue]]:
-    """Return an effective copy.  Persisted ASR output is never modified."""
+    """Return an effective copy.  Persisted ASR output is never modified.
+
+    A revision applies only when its recorded original text still matches the
+    segment base exactly; otherwise the segment keeps its own text and the
+    revision is reported as stale, never applied to a guessed segment.
+    """
     by_key = {
         (item.target.key, item.target.field): item
         for item in store.revisions
         if item.target.kind == "transcript"
     }
+    key_counts = Counter(
+        transcript_key(transcript.source_hash, segment.start_ms, segment.end_ms)
+        for segment in transcript.segments
+    )
     issues: list[QualityIssue] = []
     segments = []
     for segment in transcript.segments:
         key = transcript_key(transcript.source_hash, segment.start_ms, segment.end_ms)
         revision = by_key.pop((key, "text"), None)
         if revision is None:
+            segments.append(segment)
+            continue
+        if key_counts[key] > 1:
+            issues.append(
+                QualityIssue(
+                    code="revision_stale",
+                    message=(
+                        f"a transcript correction matches {key_counts[key]} segments "
+                        f"at {segment.start_ms}..{segment.end_ms}ms; "
+                        "review it under revisions"
+                    ),
+                    severity="warning",
+                    ref=revision.id,
+                )
+            )
+            segments.append(segment)
+            continue
+        if revision.original_value != _segment_base(segment):
+            issues.append(
+                QualityIssue(
+                    code="revision_stale",
+                    message=(
+                        "a transcript correction was made against different "
+                        "original text; re-confirm or delete it under revisions"
+                    ),
+                    severity="warning",
+                    ref=revision.id,
+                )
+            )
             segments.append(segment)
             continue
         segments.append(
@@ -515,6 +606,14 @@ def statuses(
         if transcript
         else {}
     )
+    key_counts = (
+        Counter(
+            transcript_key(transcript.source_hash, segment.start_ms, segment.end_ms)
+            for segment in transcript.segments
+        )
+        if transcript
+        else Counter()
+    )
     unit_keys = (
         {
             unit_identity(package.source_hash, unit): unit
@@ -539,7 +638,10 @@ def statuses(
     for revision in store.revisions:
         newer = by_target.get((revision.target.key, revision.target.field))
         label = ""
-        status: Literal["active", "orphaned", "superseded"] = "active"
+        status: Literal["active", "orphaned", "superseded", "stale"] = "active"
+        target_key: str | None = None
+        current_base: str | None = None
+        original_value: str | None = None
         if newer is not None and newer.id != revision.id:
             status = "superseded"
         elif revision.target.kind == "transcript":
@@ -548,6 +650,16 @@ def statuses(
                 status = "orphaned"
             elif revision.target.field == "text":
                 label = segment.text[:60]
+                base = _segment_base(segment)
+                if key_counts[revision.target.key] > 1:
+                    status = "stale"
+                    target_key = revision.target.key
+                    original_value = revision.original_value
+                elif revision.original_value != base:
+                    status = "stale"
+                    target_key = revision.target.key
+                    current_base = base
+                    original_value = revision.original_value
         elif revision.target.kind == "unit":
             unit = unit_keys.get(revision.target.key)
             if unit is None:
@@ -570,6 +682,9 @@ def statuses(
                 note=revision.note,
                 status=status,
                 label=label,
+                target_key=target_key,
+                current_base=current_base,
+                original_value=original_value,
             )
         )
     return output

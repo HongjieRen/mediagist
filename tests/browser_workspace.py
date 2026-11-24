@@ -170,16 +170,21 @@ def main(browser_name="chrome"):
             if evidence.get_attribute("open") is None:
                 evidence.locator("summary").click()
             expect(evidence).to_contain_text("第一段人工纠正文字")
-            expect(evidence).to_contain_text("原始识别：第一段正确文字")
+            expect(evidence).to_contain_text("原文：第一段正确文字")
             expect(evidence).to_contain_text("纠正术语")
             page.on("dialog", lambda dialog: dialog.accept())
             with page.expect_response(lambda r: "/api/export" in r.url) as response:
                 page.click("#export-btn")
             assert response.value.ok
-            for path in response.value.json()["paths"].values():
-                document = Path(path).read_text()
-                assert "原始识别：第一段正确文字" in document and "纠正术语" in document
+            paths = response.value.json()["paths"]
+            for name in ("markdown", "html"):
+                document = Path(paths[name]).read_text()
+                assert "原文：第一段正确文字" in document and "纠正术语" in document
                 assert "【逐字引文】" in document and "硬件、软件、基础数据" in document
+            for name in ("reading_markdown", "reading_html"):
+                document = Path(paths[name]).read_text()
+                assert "第一段人工纠正文字" in document and "纠正术语" in document
+                assert "第一段正确文字" in document
             page.set_viewport_size({"width": 375, "height": 812})
             assert page.evaluate("document.documentElement.scrollWidth") == 375
             page.locator("#reader .unit").first.scroll_into_view_if_needed()
@@ -211,7 +216,7 @@ def main(browser_name="chrome"):
             page.fill("#search", "")
             card.locator("summary").click()
             expect(card).to_contain_text("第一段人工纠正文字")
-            expect(card).to_contain_text("原始识别：第一段正确文字")
+            expect(card).to_contain_text("原文：第一段正确文字")
             expect(card).to_contain_text("纠正术语")
             seek = card.locator(".seek")
             target_ms = int(seek.get_attribute("data-ms"))
@@ -246,7 +251,7 @@ def main(browser_name="chrome"):
             doc.fill("#search", "")
             unit.locator("summary").click()
             expect(unit).to_contain_text("第一段人工纠正文字")
-            expect(unit).to_contain_text("原始识别：第一段正确文字")
+            expect(unit).to_contain_text("原文：第一段正确文字")
             expect(unit).to_contain_text("纠正术语")
             seek = unit.locator(".seek")
             target_ms = int(seek.get_attribute("data-ms"))

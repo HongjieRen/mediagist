@@ -202,6 +202,53 @@ def _prune_chunk_cache(cache_dir: Path, keep: set[str]) -> None:
             path.unlink(missing_ok=True)
 
 
+def _write_transcript_files(project_root: Path, transcript: Transcript) -> tuple[Path, Path]:
+    """Write transcript.json atomically and render transcript.txt next to it."""
+    transcript_path = project_root / "transcript" / "transcript.json"
+    checkpoint.atomic_write_json(transcript_path, transcript.model_dump(mode="json"))
+    plain_text_path = project_root / "transcript" / "transcript.txt"
+    plain_text_path.parent.mkdir(parents=True, exist_ok=True)
+    with plain_text_path.open("w", encoding="utf-8") as handle:
+        for segment in transcript.segments:
+            handle.write(
+                f"[{ms_to_hms(segment.start_ms)} - {ms_to_hms(segment.end_ms)}] "
+                f"{segment.text}\n"
+            )
+    return transcript_path, plain_text_path
+
+
+def _protect_manual_edits(
+    project_root: Path,
+    transcript_path: Path,
+    existing: Transcript,
+    force: bool,
+) -> None:
+    """Refuse to overwrite manual edits that are not stored as revisions."""
+    store = revisions.load(project_root, existing.source_hash)
+    stored = {
+        transcripted_key
+        for transcripted_key in (
+            revisions.transcript_key(
+                existing.source_hash, segment.start_ms, segment.end_ms
+            )
+            for segment in existing.segments
+            if segment.original_text is not None or segment.revision_note is not None
+        )
+    }
+    covered = {
+        revision.target.key
+        for revision in store.revisions
+        if revision.target.kind == "transcript" and revision.target.field == "text"
+    }
+    if not force and stored - covered:
+        raise TranscriptError(
+            "transcript contains manual edits that are not stored as revisions; "
+            "save them as revisions, or use --force to back up and replace them."
+        )
+    if force or stored:
+        checkpoint.backup(project_root, transcript_path, "transcript")
+
+
 def transcribe_project(
     project_root: Path,
     cfg: Config,
@@ -236,29 +283,7 @@ def transcribe_project(
 
     if transcript_path.is_file():
         existing = Transcript.model_validate_json(transcript_path.read_text(encoding="utf-8"))
-        store = revisions.load(project_root, existing.source_hash)
-        stored = {
-            transcripted_key
-            for transcripted_key in (
-                revisions.transcript_key(
-                    existing.source_hash, segment.start_ms, segment.end_ms
-                )
-                for segment in existing.segments
-                if segment.original_text is not None or segment.revision_note is not None
-            )
-        }
-        covered = {
-            revision.target.key
-            for revision in store.revisions
-            if revision.target.kind == "transcript" and revision.target.field == "text"
-        }
-        if not force and stored - covered:
-            raise TranscriptError(
-                "transcript contains manual edits that are not stored as revisions; "
-                "save them as revisions, or use --force to back up and replace them."
-            )
-        if force or stored:
-            checkpoint.backup(project_root, transcript_path, "transcript")
+        _protect_manual_edits(project_root, transcript_path, existing, force)
 
     checkpoint.begin(project_root, state, "transcribe", fingerprint)
 
@@ -355,17 +380,7 @@ def transcribe_project(
             segments=segments,
             quality=quality,
         )
-        checkpoint.atomic_write_json(
-            transcript_path, transcript.model_dump(mode="json")
-        )
-        plain_text_path = project_root / "transcript" / "transcript.txt"
-        plain_text_path.parent.mkdir(parents=True, exist_ok=True)
-        with plain_text_path.open("w", encoding="utf-8") as handle:
-            for segment in segments:
-                handle.write(
-                    f"[{ms_to_hms(segment.start_ms)} - {ms_to_hms(segment.end_ms)}] "
-                    f"{segment.text}\n"
-                )
+        transcript_path, plain_text_path = _write_transcript_files(project_root, transcript)
         _prune_chunk_cache(cache_dir, cache_names)
         if progress is not None and reused:
             progress(f"reused {reused}/{len(chunks)} saved chunks")
@@ -385,5 +400,81 @@ def transcribe_project(
             *[project_root / chunk["file"] for chunk in chunks],
         ],
         warnings=[issue.message for issue in quality],
+    )
+    return transcript
+
+
+def save_external_transcript(
+    project_root: Path,
+    transcript: Transcript,
+    *,
+    input_sha256: str,
+    force: bool = False,
+    resume: bool = True,
+) -> Transcript:
+    """Persist a transcript produced outside the ASR workflow.
+
+    The same overwrite protections as ASR apply: an identical re-import is
+    returned from disk byte-for-byte, unsaved manual edits refuse replacement
+    unless forced (with a backup), and the run checkpoint records the external
+    inputs.  Audio is not required and ``transcript/chunks/`` belongs to the
+    ASR workflow, so saved chunks are never touched here.
+    """
+    evidence: EvidenceManifest = manifest.load(project_root)
+    state = checkpoint.load(project_root)
+    if state is None:
+        raise TranscriptError("run state missing; run `mediagist process` first")
+    if transcript.source_hash != evidence.source.content_hash:
+        raise TranscriptError(
+            "external transcript source hash does not match the project source"
+        )
+    if not transcript.segments:
+        raise TranscriptError("external transcript has no segments")
+
+    fingerprint = stage_fingerprint(
+        source=evidence.source,
+        stage_config={
+            "external": True,
+            "provider": transcript.provider,
+            "model": transcript.model,
+            "language": transcript.language,
+            "input_sha256": input_sha256,
+        },
+        extra={
+            "segments": stable_hash(
+                [
+                    {
+                        "start": segment.start_ms,
+                        "end": segment.end_ms,
+                        "text": segment.text,
+                    }
+                    for segment in transcript.segments
+                ]
+            ),
+            "request_config": transcript.request_config,
+        },
+    )
+    transcript_path = project_root / "transcript" / "transcript.json"
+    if resume and not force and checkpoint.is_complete(
+        project_root, state, "transcribe", fingerprint
+    ):
+        return Transcript.model_validate_json(transcript_path.read_text(encoding="utf-8"))
+
+    if transcript_path.is_file():
+        existing = Transcript.model_validate_json(transcript_path.read_text(encoding="utf-8"))
+        _protect_manual_edits(project_root, transcript_path, existing, force)
+
+    checkpoint.begin(project_root, state, "transcribe", fingerprint)
+    try:
+        transcript_path, plain_text_path = _write_transcript_files(project_root, transcript)
+    except Exception as exc:
+        checkpoint.fail(project_root, state, "transcribe", fingerprint, str(exc))
+        raise
+    checkpoint.complete(
+        project_root,
+        state,
+        "transcribe",
+        fingerprint,
+        [transcript_path, plain_text_path],
     )
     return transcript

@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 from . import knowledge as knowledge_mod
 from . import manifest, revisions
+from . import reading as reading_mod
 from .knowledge import _NON_TITLE
 from .models import (
     EvidenceManifest,
@@ -56,6 +57,10 @@ def _effective_segments(project_root: Path) -> dict:
         return {}
     effective, _ = revisions.apply_transcript(transcript, revisions.load(project_root, transcript.source_hash))
     return {segment.id: segment for segment in effective.segments}
+
+
+def _source_label(project_root: Path) -> str:
+    return reading_mod.source_label(knowledge_mod.load_transcript(project_root))
 
 
 def _is_noise(text: str) -> bool:
@@ -108,6 +113,7 @@ def export_markdown(project_root: Path) -> Path:
     target = export_dir / "notes.md"
     segments = _effective_segments(project_root)
     ocr = _ocr_texts(project_root)
+    source_label = _source_label(project_root)
 
     lines: list[str] = []
     title = Path(evidence.source.path).stem
@@ -206,7 +212,7 @@ def export_markdown(project_root: Path) -> Path:
                     lines.append("")
                 if transcript_text:
                     lines.append("<details>")
-                    lines.append("<summary>语音识别稿（ASR）</summary>")
+                    lines.append(f"<summary>{html.escape(source_label)}</summary>")
                     lines.append("")
                     lines.append(f"<pre>{html.escape(transcript_text)}</pre>")
                     lines.append("")
@@ -316,7 +322,7 @@ def _source_card_evidence(
 def _segment_detail(segment) -> str:
     text = f"[{ms_to_hms(segment.start_ms)}] {segment.text}"
     if segment.original_text is not None:
-        text += f"\n  原始识别：{segment.original_text}\n  人工修订：{segment.text}"
+        text += f"\n  原文：{segment.original_text}\n  人工修订：{segment.text}"
         if segment.revision_note:
             text += f"\n  修订说明：{segment.revision_note}"
     return text
@@ -415,6 +421,7 @@ def _render_unit(
     segments: dict,
     ocr: dict[str, str],
     package_mode: str,
+    source_label: str,
 ) -> str:
     start = _ref_time(unit.evidence[0]) if unit.evidence else 0
     images_list = _unit_images(unit, evidence, ocr)
@@ -453,7 +460,7 @@ def _render_unit(
             )
         if transcript_text:
             evidence_html += (
-                "<details><summary>语音识别稿（ASR）</summary>"
+                f"<details><summary>{html.escape(source_label)}</summary>"
                 f"<pre>{html.escape(transcript_text)}</pre></details>"
             )
         evidence_html += conditions
@@ -490,6 +497,7 @@ def export_html(project_root: Path) -> Path:
     target = export_dir / "index.html"
     segments = _effective_segments(project_root)
     ocr = _ocr_texts(project_root)
+    source_label = _source_label(project_root)
 
     units_by_id = {unit.id: unit for unit in package.units}
     visuals_by_chapter: dict[str, list[Visual]] = {}
@@ -532,7 +540,7 @@ def export_html(project_root: Path) -> Path:
         cards = [
             _render_unit(
                 units_by_id[unit_id], evidence, export_dir, segments, ocr,
-                package_mode=package.mode,
+                package_mode=package.mode, source_label=source_label,
             )
             for unit_id in chapter.unit_ids
             if unit_id in units_by_id
@@ -663,14 +671,41 @@ video {{ width:100%; max-height:42vh; background:#000; border-radius:10px; }}
 </div>
 <script>
 const player = document.getElementById('player');
+const START_MS = {evidence.source.format_start_ms or 0};
+let pendingSeek = null;
+function landSeek(target) {{
+  player.currentTime = target;
+  player.scrollIntoView({{behavior:'smooth', block:'start'}});
+  player.play().catch(() => {{}});
+}}
+player.addEventListener('durationchange', () => {{
+  if (pendingSeek !== null) {{
+    const target = pendingSeek;
+    pendingSeek = null;
+    landSeek(target);
+  }}
+}});
+function seekTo(ms) {{
+  const target = (ms + START_MS) / 1000;
+  // Chrome exposes the container timeline for files with a start offset and
+  // reports a stale normalized duration first; a seek past it would clamp to
+  // the first frame, so wait once for the settled duration.
+  if (START_MS > 0 && player.readyState >= 1 && target > player.duration) {{
+    pendingSeek = target;
+    setTimeout(() => {{
+      if (pendingSeek !== null) {{
+        const pending = pendingSeek;
+        pendingSeek = null;
+        landSeek(pending);
+      }}
+    }}, 600);
+    return;
+  }}
+  landSeek(target);
+}}
 document.querySelectorAll('.seek').forEach(button => {{
   button.addEventListener('click', () => {{
-    const ms = Number(button.dataset.ms || 0);
-    if (player) {{
-      player.currentTime = ms / 1000;
-      player.scrollIntoView({{behavior:'smooth', block:'start'}});
-      player.play().catch(() => {{}});
-    }}
+    if (player) seekTo(Number(button.dataset.ms || 0));
   }});
 }});
 const search = document.getElementById('search');
@@ -701,4 +736,6 @@ search.addEventListener('input', () => {{
 def export_all(project_root: Path) -> dict[str, str]:
     markdown = export_markdown(project_root)
     html_path = export_html(project_root)
-    return {"markdown": str(markdown), "html": str(html_path)}
+    paths = {"markdown": str(markdown), "html": str(html_path)}
+    paths.update(export_reading(project_root))
+    return paths

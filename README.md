@@ -53,10 +53,14 @@ mediagist serve --root "/path/to/learning-projects"
 ```bash
 mediagist process video.mp4 -o out --profile talk
 mediagist transcribe out/ --model mlx-community/whisper-small-mlx --language zh
+mediagist transcribe out/ --from-subtitles captions.vtt   # 本地 VTT/SRT 导入，不跑 ASR
+mediagist import course2md NOTE_DIR --media video.mp4 -o out --receipt run.json
 mediagist ocr out/ --max-slides 20
 mediagist knowledge out/                    # 证据整理版
 mediagist knowledge out/ --enrich           # 语义整理版（需配置模型）
-mediagist export out/
+mediagist export out/                       # 知识页 + 阅读版
+mediagist export out/ --reading-only        # 只重建阅读版，不需要知识包
+mediagist terms suggest out/                # OCR 术语候选（需 pypinyin）
 mediagist verify out/
 ```
 

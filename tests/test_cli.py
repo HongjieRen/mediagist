@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -36,7 +37,7 @@ def test_cli_transcribe_persists_choices_and_ocr_options(tmp_path: Path, monkeyp
     root = tmp_path
     calls = []
     transcript = Transcript(
-        source_hash="f" * 64, provider="fixture", model="custom-model", language="zh",
+        source_hash="f" * 64, provider="mlx-whisper", model="custom-model", language="zh",
         request_config={"provider": "mlx-whisper", "model": "custom-model", "language": "zh"},
         segments=[TranscriptSegment(id="s", start_ms=0, end_ms=1, text="speech")],
     )
@@ -64,6 +65,71 @@ def test_cli_explicit_config_wins(tmp_path: Path) -> None:
     path = tmp_path / "custom.toml"
     path.write_text('[audio]\nchunk_minutes=25\n')
     assert cli._project_config(tmp_path, path).audio.chunk_minutes == 25
+
+
+def test_cli_export_reading_only_without_knowledge(synthetic_video: Path, tmp_path: Path) -> None:
+    root = tmp_path / "out"
+    assert runner.invoke(cli.app, ["process", str(synthetic_video), "-o", str(root)]).exit_code == 0
+    result = runner.invoke(cli.app, ["export", str(root), "--reading-only"])
+    assert result.exit_code == 0, result.output
+    assert (root / "knowledge" / "reading.html").is_file()
+    assert (root / "knowledge" / "reading.md").is_file()
+    assert not (root / "knowledge" / "knowledge.json").exists()
+
+    assert runner.invoke(cli.app, ["knowledge", str(root)]).exit_code == 0
+    assert runner.invoke(cli.app, ["export", str(root)]).exit_code == 0
+    for name in ("notes.md", "index.html", "reading.md", "reading.html"):
+        assert (root / "knowledge" / name).is_file()
+
+
+def test_cli_transcribe_from_subtitles(synthetic_video: Path, tmp_path: Path) -> None:
+    root = tmp_path / "out"
+    assert runner.invoke(cli.app, ["process", str(synthetic_video), "-o", str(root)]).exit_code == 0
+    subtitles = tmp_path / "captions.vtt"
+    subtitles.write_text(
+        "WEBVTT\n\n00:00:00.200 --> 00:00:01.200\n第一句 3.5%\n\n"
+        "00:00:01.200 --> 00:00:02.000\n第二句 keeps spaces\n",
+        encoding="utf-8",
+    )
+    conflict = runner.invoke(
+        cli.app, ["transcribe", str(root), "--from-subtitles", str(subtitles), "--model", "x"]
+    )
+    assert conflict.exit_code == 1
+    result = runner.invoke(cli.app, ["transcribe", str(root), "--from-subtitles", str(subtitles)])
+    assert result.exit_code == 0, result.output
+    transcript = Transcript.model_validate_json(
+        (root / "transcript" / "transcript.json").read_text(encoding="utf-8")
+    )
+    assert transcript.provider == "subtitle"
+    assert transcript.model == "本地字幕"
+    assert transcript.language is None
+    assert [segment.text for segment in transcript.segments] == ["第一句 3.5%", "第二句 keeps spaces"]
+    assert transcript.request_config["subtitle_file"] == "captions.vtt"
+    assert len(transcript.request_config["subtitle_sha256"]) == 64
+    assert str(subtitles) not in json.dumps(transcript.request_config)
+
+
+def test_cli_transcribe_does_not_inherit_external_provider(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path
+    calls = []
+    transcript = Transcript(
+        source_hash="f" * 64, provider="subtitle", model="本地字幕", language=None,
+        request_config={"subtitle_file": "a.vtt", "subtitle_sha256": "ab" * 32},
+        segments=[TranscriptSegment(id="s", start_ms=0, end_ms=1, text="speech")],
+    )
+    path = root / "transcript/transcript.json"
+    path.parent.mkdir()
+    path.write_text(transcript.model_dump_json())
+
+    def fake_transcribe(project, cfg, **kwargs):
+        calls.append(cfg.transcribe.model_dump())
+        return transcript
+
+    monkeypatch.setattr(transcribe, "transcribe_project", fake_transcribe)
+    assert runner.invoke(cli.app, ["transcribe", str(root)]).exit_code == 0
+    # An external import must not become the ASR default provider/model.
+    assert calls[-1]["provider"] == "auto"
+    assert calls[-1]["model"] == Config().transcribe.model
 
 
 def test_provider_wrappers_without_model_download(monkeypatch, tmp_path: Path) -> None:

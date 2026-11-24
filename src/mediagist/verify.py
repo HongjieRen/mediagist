@@ -190,6 +190,11 @@ def _check_revisions(
             report.errors.append(
                 f"revision {item.id} no longer matches rebuilt content: {item.value[:60]}"
             )
+        elif item.status == "stale":
+            report.warnings.append(
+                f"revision {item.id} no longer matches the current transcript "
+                f"text and was not applied: {item.value[:60]}"
+            )
     if package is not None:
         for unit_id in revisions.uncovered_edits(package, store):
             report.errors.append(
