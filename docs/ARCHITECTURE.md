@@ -261,6 +261,8 @@ ASR 的 `quote_ref_id` 可选；指定时，只返回覆盖该片段的匹配。
 - 由 `transcribe_project` 加上块起点；
 - 新 provider 必须返回真实时间，不得用固定时长伪造。
 
+分块续跑：每块返回后，块内结果（`start_ms`/`end_ms`/`text` 与检测语言）原子写入 `transcript/chunks/chunk_NNNN.json`。键为 `transcribe` 阶段指纹、块文件路径、起止时间、块文件完整 SHA-256、provider、model 和请求语言的哈希；文件另存内容摘要。键或摘要不符、字段类型不对、文件损坏时该块重新识别，不报错也不沿用。阶段完成时删除已不存在的块序号的结果。这些文件不列入阶段输出：删掉它们只会让下次失败后多识别几块，不影响已完成阶段的复用。`cancelled` 在每块开始前检查，取消抛出 `TranscriptCancelled`，阶段记为失败、已完成的块保留。
+
 ### OCR
 
 实现 `OcrProvider.read(path) -> [{text, score, box}]`。
