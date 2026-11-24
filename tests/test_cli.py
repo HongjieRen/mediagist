@@ -109,6 +109,75 @@ def test_cli_transcribe_from_subtitles(synthetic_video: Path, tmp_path: Path) ->
     assert str(subtitles) not in json.dumps(transcript.request_config)
 
 
+def test_cli_transcribe_rolling_vtt(synthetic_video: Path, tmp_path: Path) -> None:
+    from mediagist.fingerprint import file_hash
+
+    root = tmp_path / "out"
+    assert runner.invoke(cli.app, ["process", str(synthetic_video), "-o", str(root)]).exit_code == 0
+    subtitles = tmp_path / "rolling.vtt"
+    subtitles.write_text(
+        "WEBVTT\n\n"
+        "00:00:00.200 --> 00:00:02.000\n"
+        " \n"
+        "<00:00:00.400>第一句 <00:00:01.000>3.5%\n"
+        "\n"
+        "00:00:02.000 --> 00:00:04.000\n"
+        "第一句 3.5%\n"
+        "<00:00:02.500>第二句 − 破折\n"
+        "\n"
+        "00:00:04.000 --> 00:00:05.000\n"
+        "第二句 − 破折\n",
+        encoding="utf-8",
+    )
+    sha_before = file_hash(subtitles)
+    transcript_path = root / "transcript" / "transcript.json"
+
+    plain = runner.invoke(cli.app, ["transcribe", str(root), "--from-subtitles", str(subtitles)])
+    assert plain.exit_code == 0, plain.output
+    plain_payload = json.loads(transcript_path.read_text(encoding="utf-8"))
+    assert [s["text"] for s in plain_payload["segments"]] == [
+        "第一句 3.5%",
+        "第一句 3.5% 第二句 − 破折",
+        "第二句 − 破折",
+    ]
+    assert "subtitle_rolling_vtt" not in plain_payload["request_config"]
+
+    rolled = runner.invoke(
+        cli.app, ["transcribe", str(root), "--from-subtitles", str(subtitles), "--rolling-vtt"]
+    )
+    assert rolled.exit_code == 0, rolled.output
+    rolled_payload = json.loads(transcript_path.read_text(encoding="utf-8"))
+    assert [s["text"] for s in rolled_payload["segments"]] == ["第一句 3.5%", "第二句 − 破折"]
+    assert rolled_payload["request_config"]["subtitle_rolling_vtt"] is True
+    assert rolled_payload["request_config"]["subtitle_sha256"] == sha_before
+    assert file_hash(subtitles) == sha_before
+    rolled_bytes = transcript_path.read_bytes()
+
+    assert runner.invoke(cli.app, ["transcribe", str(root), "--rolling-vtt"]).exit_code == 1
+    assert transcript_path.read_bytes() == rolled_bytes
+
+    srt = tmp_path / "captions.srt"
+    srt.write_text("1\n00:00:01,000 --> 00:00:02,000\nHi\n", encoding="utf-8")
+    misuse = runner.invoke(
+        cli.app, ["transcribe", str(root), "--from-subtitles", str(srt), "--rolling-vtt"]
+    )
+    assert misuse.exit_code == 1
+    assert transcript_path.read_bytes() == rolled_bytes
+
+    conflict = tmp_path / "conflict.vtt"
+    conflict.write_text(
+        "WEBVTT\n\n"
+        "00:00:01.000 --> 00:00:02.000\nalpha\n\n"
+        "00:00:01.000 --> 00:00:02.000\nbeta\n",
+        encoding="utf-8",
+    )
+    bad = runner.invoke(
+        cli.app, ["transcribe", str(root), "--from-subtitles", str(conflict), "--rolling-vtt"]
+    )
+    assert bad.exit_code == 1
+    assert transcript_path.read_bytes() == rolled_bytes
+
+
 def test_cli_transcribe_does_not_inherit_external_provider(tmp_path: Path, monkeypatch) -> None:
     root = tmp_path
     calls = []

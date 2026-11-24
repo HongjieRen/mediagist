@@ -63,6 +63,7 @@ def _import_subtitles(
     *,
     force: bool,
     resume: bool,
+    rolling_vtt: bool = False,
 ) -> None:
     """Import a local VTT/SRT file as the project transcript (no ASR)."""
     from .fingerprint import file_hash
@@ -73,20 +74,26 @@ def _import_subtitles(
         # One logical read: hash before and after parsing; a file that changes
         # mid-import is rejected instead of imported half-seen.
         before = file_hash(subtitle_path)
-        segments = load_subtitles(subtitle_path, evidence.duration_ms)
+        segments = load_subtitles(
+            subtitle_path, evidence.duration_ms, rolling_vtt=rolling_vtt
+        )
         if file_hash(subtitle_path) != before:
             raise transcribe_mod.TranscriptError(
                 "subtitle file changed while it was being imported"
             )
+        request_config: dict[str, object] = {
+            "subtitle_file": subtitle_path.name,
+            "subtitle_sha256": before,
+        }
+        if rolling_vtt:
+            # Part of the resume fingerprint: toggling the flag re-imports.
+            request_config["subtitle_rolling_vtt"] = True
         transcript = Transcript(
             source_hash=evidence.source.content_hash,
             provider="subtitle",
             model="本地字幕",
             language=None,
-            request_config={
-                "subtitle_file": subtitle_path.name,
-                "subtitle_sha256": before,
-            },
+            request_config=request_config,
             segments=segments,
         )
         transcript = transcribe_mod.save_external_transcript(
@@ -263,6 +270,11 @@ def transcribe(
     from_subtitles: Optional[Path] = typer.Option(
         None, "--from-subtitles", help="Import a local VTT/SRT file instead of running ASR"
     ),
+    rolling_vtt: bool = typer.Option(
+        False,
+        "--rolling-vtt",
+        help="Deduplicate rolling YouTube-style auto captions (VTT only, with --from-subtitles)",
+    ),
     force: bool = typer.Option(False, "--force"),
     resume: bool = typer.Option(True, "--resume/--no-resume"),
 ) -> None:
@@ -273,7 +285,13 @@ def transcribe(
                 "--from-subtitles cannot be combined with --provider/--model/--language"
             ))
             return
-        _import_subtitles(project_dir, from_subtitles, force=force, resume=resume)
+        _import_subtitles(
+            project_dir, from_subtitles,
+            force=force, resume=resume, rolling_vtt=rolling_vtt,
+        )
+        return
+    if rolling_vtt:
+        _handle(transcribe_mod.TranscriptError("--rolling-vtt requires --from-subtitles"))
         return
     cfg = _project_config(project_dir, config_file)
     if config_file is None:

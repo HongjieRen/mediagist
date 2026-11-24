@@ -54,6 +54,9 @@ mediagist serve --root "/path/to/learning-projects"
 mediagist process video.mp4 -o out --profile talk
 mediagist transcribe out/ --model mlx-community/whisper-small-mlx --language zh
 mediagist transcribe out/ --from-subtitles captions.vtt   # 本地 VTT/SRT 导入，不跑 ASR
+mediagist transcribe out/ --from-subtitles captions.vtt --rolling-vtt
+# 滚动自动字幕（YouTube 风格）：去掉与上一 cue 末行重复的首行；默认仅清理行内时间标记
+# 已导入的项目可用原文件加 --rolling-vtt 重跑，指纹变化会触发重新导入
 mediagist import course2md NOTE_DIR --media video.mp4 -o out --receipt run.json
 mediagist ocr out/ --max-slides 20
 mediagist knowledge out/                    # 证据整理版

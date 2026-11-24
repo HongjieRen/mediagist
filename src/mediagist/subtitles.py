@@ -1,16 +1,20 @@
 """Local subtitle files (VTT/SRT) parsed into playback-time transcript segments.
 
 Times stay in media playback milliseconds: no container offset is subtracted
-and no cue text is rewritten.  A trailing cue may overshoot the probed duration
-by at most 500 ms of container rounding and is clamped; anything further is an
-error, as are zero-length, reversed, or ambiguous cues.  Only cues that are
-time-adjacent and byte-identical are merged — rolling overlaps with different
-text are legitimate repetitions and stay as separate segments.
+and no cue text is rewritten.  Raw inline WebVTT timestamp tags
+(``<MM:SS.mmm>``) are markup, not text, and are removed before parsing; an
+escaped ``&lt;...&gt;`` stays literal.  A trailing cue may overshoot the probed
+duration by at most 500 ms of container rounding and is clamped; anything
+further is an error, as are zero-length, reversed, or ambiguous cues.  Only
+cues that are time-adjacent and byte-identical are merged — rolling overlaps
+with different text are legitimate repetitions and stay as separate segments
+unless the caller explicitly enables rolling-caption deduplication.
 """
 
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable
 from html.parser import HTMLParser
 from pathlib import Path
@@ -23,14 +27,22 @@ _TAIL_TOLERANCE_MS = 500
 
 _VTT_TIMESTAMP = re.compile(r"^(?:(\d+):)?(\d{2}):(\d{2})\.(\d{3})$")
 _SRT_TIMESTAMP = re.compile(r"^(\d+):(\d{2}):(\d{2})[,.](\d{3})$")
+_INLINE_VTT_TIMESTAMP = re.compile(r"<(?:(\d+):)?(\d{2}):(\d{2})\.(\d{3})>")
 
 
 class SubtitleError(RuntimeError):
     """Raised when a subtitle file or cue list cannot be imported safely."""
 
 
-def load_subtitles(path: Path, duration_ms: int) -> list[TranscriptSegment]:
-    """Parse a VTT or SRT file into validated, numbered transcript segments."""
+def load_subtitles(
+    path: Path, duration_ms: int, *, rolling_vtt: bool = False
+) -> list[TranscriptSegment]:
+    """Parse a VTT or SRT file into validated, numbered transcript segments.
+
+    ``rolling_vtt`` opts into deduplication of YouTube-style rolling auto
+    captions (a cue whose first line repeats the previous cue's last line);
+    it is only meaningful for WebVTT input.
+    """
     raw = path.read_bytes()
     try:
         text = raw.decode("utf-8-sig")
@@ -41,10 +53,14 @@ def load_subtitles(path: Path, duration_ms: int) -> list[TranscriptSegment]:
     if first is None:
         raise SubtitleError(f"{path.name}: no cues found")
     if lines[first].strip().startswith("WEBVTT"):
-        cues = _parse_vtt(lines, first)
+        cues = _parse_vtt(lines, first, rolling=rolling_vtt, duration_ms=duration_ms)
     elif path.suffix.lower() == ".vtt":
         raise SubtitleError(f"{path.name}: VTT file is missing the WEBVTT header")
     else:
+        if rolling_vtt:
+            raise SubtitleError(
+                f"{path.name}: rolling cue handling needs a WebVTT file, not SRT"
+            )
         cues = _parse_srt(lines, first)
     if not cues:
         raise SubtitleError(f"{path.name}: no valid cues found")
@@ -119,9 +135,11 @@ def _segments_from_cues(
     ]
 
 
-def _parse_vtt(lines: list[str], header: int) -> list[tuple[int, int, str]]:
-    cues: list[tuple[int, int, str]] = []
-    for block in _blocks(lines, header + 1):
+def _parse_vtt(
+    lines: list[str], header: int, *, rolling: bool, duration_ms: int
+) -> list[tuple[int, int, str]]:
+    parsed: list[tuple[int, int, list[str]]] = []
+    for block in _blocks(lines, header + 1, keep_placeholders=True):
         first = block[0].strip()
         if first in {"STYLE", "REGION"}:
             continue
@@ -133,11 +151,16 @@ def _parse_vtt(lines: list[str], header: int) -> list[tuple[int, int, str]]:
             timeline, text_lines = block[1], block[2:]
         else:
             raise SubtitleError(f"cue block without timeline: {first!r}")
-        if not text_lines:
+        if not any(line.strip() for line in text_lines):
             raise SubtitleError(f"cue without text at {timeline.strip()!r}")
         start_ms, end_ms = _timeline(timeline, _vtt_timestamp)
-        cues.append((start_ms, end_ms, _cue_text(text_lines)))
-    return cues
+        parsed.append((start_ms, end_ms, text_lines))
+    if rolling:
+        parsed = _dedup_rolling(parsed, duration_ms)
+    return [
+        (start_ms, end_ms, _cue_text(text_lines, strip_timestamps=True))
+        for start_ms, end_ms, text_lines in parsed
+    ]
 
 
 def _parse_srt(lines: list[str], start: int) -> list[tuple[int, int, str]]:
@@ -156,11 +179,18 @@ def _parse_srt(lines: list[str], start: int) -> list[tuple[int, int, str]]:
     return cues
 
 
-def _blocks(lines: list[str], start: int) -> list[list[str]]:
+def _blocks(
+    lines: list[str], start: int, *, keep_placeholders: bool = False
+) -> list[list[str]]:
     blocks: list[list[str]] = []
     current: list[str] = []
     for line in lines[start:]:
         if line.strip():
+            current.append(line)
+        elif keep_placeholders and current and line and _awaiting_cue_text(current):
+            # Auto-caption VTT pads a cue with whitespace-only lines between
+            # the timeline and the first text line; keep them in the block.
+            # A truly empty line still ends the block.
             current.append(line)
         elif current:
             blocks.append(current)
@@ -168,6 +198,14 @@ def _blocks(lines: list[str], start: int) -> list[list[str]]:
     if current:
         blocks.append(current)
     return blocks
+
+
+def _awaiting_cue_text(block: list[str]) -> bool:
+    """True while a VTT block has its timeline but no visible text line yet."""
+    for index, line in enumerate(block):
+        if "-->" in line:
+            return all(not later.strip() for later in block[index + 1 :])
+    return False
 
 
 def _timeline(line: str, parse: Callable[[str], int]) -> tuple[int, int]:
@@ -179,15 +217,19 @@ def _timeline(line: str, parse: Callable[[str], int]) -> tuple[int, int]:
     return parse(start_token.strip()), parse(end_tokens[0])
 
 
+def _vtt_parts_valid(hours: str | None, minutes: str, seconds: str) -> bool:
+    if int(seconds) >= 60:
+        return False
+    return hours is None or int(minutes) < 60
+
+
 def _vtt_timestamp(token: str) -> int:
     match = _VTT_TIMESTAMP.match(token)
-    if match is None:
+    if match is None or not _vtt_parts_valid(match.group(1), match.group(2), match.group(3)):
         raise SubtitleError(f"invalid VTT timestamp: {token!r}")
     hours = int(match.group(1)) if match.group(1) is not None else 0
     minutes = int(match.group(2))
     seconds = int(match.group(3))
-    if seconds >= 60 or (match.group(1) is not None and minutes >= 60):
-        raise SubtitleError(f"invalid VTT timestamp: {token!r}")
     return ((hours * 60 + minutes) * 60 + seconds) * 1000 + int(match.group(4))
 
 
@@ -214,8 +256,86 @@ class _TextExtractor(HTMLParser):
         self.parts.append(data)
 
 
-def _cue_text(lines: list[str]) -> str:
+def _strip_inline_timestamps(text: str) -> tuple[str, bool]:
+    """Remove raw inline VTT timestamp tags; report whether a valid one was seen.
+
+    Only strict ``<MM:SS.mmm>``/``<HH:MM:SS.mmm>`` shapes with in-range fields
+    are removed (no replacement space); anything else is left untouched.
+    """
+    had_valid = False
+
+    def repl(match: re.Match[str]) -> str:
+        nonlocal had_valid
+        if not _vtt_parts_valid(match.group(1), match.group(2), match.group(3)):
+            return match.group(0)
+        had_valid = True
+        return ""
+
+    return _INLINE_VTT_TIMESTAMP.sub(repl, text), had_valid
+
+
+def _display_lines(lines: list[str]) -> list[tuple[int, str, bool]]:
+    """Per visible cue line: ``(raw index, cleaned text, had inline timestamp)``."""
+    display: list[tuple[int, str, bool]] = []
+    for index, line in enumerate(lines):
+        cleaned, had_tag = _strip_inline_timestamps(line)
+        extractor = _TextExtractor()
+        extractor.feed(cleaned)
+        extractor.close()
+        text = " ".join("".join(extractor.parts).split())
+        if text:
+            display.append((index, text, had_tag))
+    return display
+
+
+def _dedup_rolling(
+    cues: list[tuple[int, int, list[str]]], duration_ms: int
+) -> list[tuple[int, int, list[str]]]:
+    """Drop one repeated leading display line from adjacent rolling cues.
+
+    YouTube-style rolling auto captions repeat the previous cue's last line as
+    the next cue's first line.  Only that exact, untagged repeat is removed —
+    one line per cue, compared case- and punctuation-sensitively against the
+    previous input cue's untrimmed lines.  Cues whose clamped ``(start, end)``
+    key is shared with another cue are never trimmed; they keep their text and
+    are left for the standard merge/conflict handling in
+    ``_segments_from_cues``.
+    """
+    displays = [_display_lines(text_lines) for _start, _end, text_lines in cues]
+    keys: list[tuple[int, int]] = []
+    for start_ms, end_ms, _text_lines in cues:
+        if duration_ms < end_ms <= duration_ms + _TAIL_TOLERANCE_MS:
+            end_ms = duration_ms
+        keys.append((start_ms, end_ms))
+    counts = Counter(keys)
+    duplicated = {key for key, count in counts.items() if count > 1}
+
+    deduped: list[tuple[int, int, list[str]]] = []
+    for index, (start_ms, end_ms, text_lines) in enumerate(cues):
+        display = displays[index]
+        if index > 0 and keys[index] not in duplicated and display:
+            prev_start, prev_end, _ = cues[index - 1]
+            previous = displays[index - 1]
+            if (
+                prev_start < start_ms <= prev_end
+                and previous
+                and display[0][1] == previous[-1][1]
+                and not display[0][2]
+                and any(had_tag for _raw, _text, had_tag in display[1:])
+            ):
+                raw_index = display[0][0]
+                text_lines = [
+                    line for raw, line in enumerate(text_lines) if raw != raw_index
+                ]
+        deduped.append((start_ms, end_ms, text_lines))
+    return deduped
+
+
+def _cue_text(lines: list[str], *, strip_timestamps: bool = False) -> str:
+    text = "\n".join(lines)
+    if strip_timestamps:
+        text, _ = _strip_inline_timestamps(text)
     extractor = _TextExtractor()
-    extractor.feed("\n".join(lines))
+    extractor.feed(text)
     extractor.close()
     return " ".join("".join(extractor.parts).split())

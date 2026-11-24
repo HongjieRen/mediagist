@@ -287,3 +287,254 @@ def test_text_stored_unchanged() -> None:
 def test_blank_text_rejected() -> None:
     with pytest.raises(SubtitleError):
         segments_from_cues([(0, 1000, "   ")], DURATION)
+
+
+def test_vtt_inline_timestamps_removed(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        "inline.vtt",
+        "WEBVTT\n\n"
+        "00:01.000 --> 00:02.000\n"
+        "<00:00:01.200>Hello <00:00:01.600>world 3.5%\n"
+        "\n"
+        "00:02.000 --> 00:03.000\n"
+        "第二行<00:00:02.500>中文\n"
+        "\n"
+        "00:03.000 --> 00:04.000\n"
+        "literal &lt;00:00:01.234&gt; and <00:00:99.000> invalid\n"
+        "\n"
+        "00:04.000 --> 00:05.000\n"
+        "<100:00:01.234>multi hour <99:59.999>long minute <00:99:59.999>kept\n",
+    )
+    segments = load_subtitles(path, DURATION)
+    assert [(s.start_ms, s.end_ms, s.text) for s in segments] == [
+        (1000, 2000, "Hello world 3.5%"),
+        (2000, 3000, "第二行中文"),
+        (3000, 4000, "literal <00:00:01.234> and <00:00:99.000> invalid"),
+        (4000, 5000, "multi hour long minute <00:99:59.999>kept"),
+    ]
+
+
+def test_srt_numeric_tags_kept(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        "tags.srt",
+        "1\n00:00:01,000 --> 00:00:02,000\nkeep <00:00:01.200> as text\n",
+    )
+    (segment,) = load_subtitles(path, DURATION)
+    assert segment.text == "keep <00:00:01.200> as text"
+
+
+def test_vtt_whitespace_placeholder_lines(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        "placeholder.vtt",
+        "WEBVTT\n\n"
+        "00:01.000 --> 00:02.000\n"
+        " \n"
+        "padded cue\n"
+        "\n"
+        "00:02.000 --> 00:03.000\n"
+        "next\n",
+    )
+    segments = load_subtitles(path, DURATION)
+    assert [(s.start_ms, s.end_ms, s.text) for s in segments] == [
+        (1000, 2000, "padded cue"),
+        (2000, 3000, "next"),
+    ]
+
+
+def test_vtt_placeholder_without_text_rejected(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        "empty-pad.vtt",
+        "WEBVTT\n\n00:01.000 --> 00:02.000\n \n\n00:03.000 --> 00:04.000\nReal\n",
+    )
+    with pytest.raises(SubtitleError):
+        load_subtitles(path, DURATION)
+
+
+def test_rolling_vtt_dedup_chain(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        "rolling.vtt",
+        "WEBVTT\n\n"
+        "00:01.000 --> 00:02.000\n"
+        "one <00:00:01.500>two\n"
+        "\n"
+        "00:02.000 --> 00:03.000\n"
+        "one two\n"
+        "<00:00:02.200>three\n"
+        "\n"
+        "00:03.000 --> 00:04.000\n"
+        "three\n"
+        "<00:00:03.200>four\n",
+    )
+    plain = load_subtitles(path, DURATION)
+    assert [(s.start_ms, s.end_ms, s.text) for s in plain] == [
+        (1000, 2000, "one two"),
+        (2000, 3000, "one two three"),
+        (3000, 4000, "three four"),
+    ]
+    rolled = load_subtitles(path, DURATION, rolling_vtt=True)
+    assert [(s.start_ms, s.end_ms, s.text) for s in rolled] == [
+        (1000, 2000, "one two"),
+        (2000, 3000, "three"),
+        (3000, 4000, "four"),
+    ]
+
+
+def test_rolling_vtt_single_line_transition_merges(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        "transition.vtt",
+        "WEBVTT\n\n"
+        "00:01.000 --> 00:02.000\n"
+        "one <00:00:01.500>two\n"
+        "\n"
+        "00:02.000 --> 00:03.000\n"
+        "one two\n"
+        "<00:00:02.200>three\n"
+        "\n"
+        "00:03.000 --> 00:04.000\n"
+        "three\n",
+    )
+    rolled = load_subtitles(path, DURATION, rolling_vtt=True)
+    assert [(s.start_ms, s.end_ms, s.text) for s in rolled] == [
+        (1000, 2000, "one two"),
+        (2000, 4000, "three"),
+    ]
+
+
+def test_rolling_vtt_compare_is_exact(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        "exact.vtt",
+        "WEBVTT\n\n"
+        "00:01.000 --> 00:02.000\n"
+        "Hello world\n"
+        "\n"
+        "00:02.000 --> 00:03.000\n"
+        "hello world\n"
+        "<00:00:02.200>next\n"
+        "\n"
+        "00:03.000 --> 00:04.000\n"
+        "next!\n"
+        "<00:00:03.200>last\n",
+    )
+    rolled = load_subtitles(path, DURATION, rolling_vtt=True)
+    assert [s.text for s in rolled] == ["Hello world", "hello world next", "next! last"]
+
+
+def test_rolling_vtt_tagged_first_line_kept(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        "tagged.vtt",
+        "WEBVTT\n\n"
+        "00:01.000 --> 00:02.000\n"
+        "repeat\n"
+        "\n"
+        "00:02.000 --> 00:03.000\n"
+        "<00:00:02.100>repeat\n"
+        "<00:00:02.500>fresh\n",
+    )
+    rolled = load_subtitles(path, DURATION, rolling_vtt=True)
+    assert [s.text for s in rolled] == ["repeat", "repeat fresh"]
+
+
+def test_rolling_vtt_requires_tagged_later_line(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        "notag.vtt",
+        "WEBVTT\n\n"
+        "00:01.000 --> 00:02.000\n"
+        "repeat\n"
+        "\n"
+        "00:02.000 --> 00:03.000\n"
+        "repeat\n"
+        "untagged continuation\n",
+    )
+    rolled = load_subtitles(path, DURATION, rolling_vtt=True)
+    assert [s.text for s in rolled] == ["repeat", "repeat untagged continuation"]
+
+
+def test_rolling_vtt_requires_time_adjacency(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        "gap.vtt",
+        "WEBVTT\n\n"
+        "00:01.000 --> 00:02.000\n"
+        "repeat\n"
+        "\n"
+        "00:02.500 --> 00:03.500\n"
+        "repeat\n"
+        "<00:00:02.700>new\n",
+    )
+    rolled = load_subtitles(path, DURATION, rolling_vtt=True)
+    assert [s.text for s in rolled] == ["repeat", "repeat new"]
+
+
+def test_rolling_vtt_same_time_conflict_kept(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        "conflict.vtt",
+        "WEBVTT\n\n"
+        "00:01.000 --> 00:02.000\n"
+        "alpha\n"
+        "\n"
+        "00:01.000 --> 00:02.000\n"
+        "beta\n",
+    )
+    with pytest.raises(SubtitleError):
+        load_subtitles(path, DURATION, rolling_vtt=True)
+
+
+def test_rolling_vtt_duplicate_tail_key_keeps_text(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        "tailkey.vtt",
+        "WEBVTT\n\n"
+        "00:50.000 --> 00:52.000\n"
+        "shared first\n"
+        "<00:00:51.000>prev tail\n"
+        "\n"
+        "00:52.000 --> 01:00.100\n"
+        "prev tail\n"
+        "<00:00:53.000>new one\n"
+        "\n"
+        "00:52.000 --> 01:00.200\n"
+        "prev tail\n"
+        "<00:00:53.000>new one\n",
+    )
+    segments = load_subtitles(path, DURATION, rolling_vtt=True)
+    assert [(s.start_ms, s.end_ms, s.text) for s in segments] == [
+        (50000, 52000, "shared first prev tail"),
+        (52000, 60000, "prev tail new one"),
+    ]
+
+
+def test_rolling_vtt_duplicate_tail_key_conflict(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        "tailconflict.vtt",
+        "WEBVTT\n\n"
+        "00:50.000 --> 00:52.000\n"
+        "shared first\n"
+        "<00:00:51.000>prev tail\n"
+        "\n"
+        "00:52.000 --> 01:00.100\n"
+        "prev tail\n"
+        "<00:00:53.000>new one\n"
+        "\n"
+        "00:52.000 --> 01:00.200\n"
+        "prev tail\n"
+        "<00:00:54.000>new two\n",
+    )
+    with pytest.raises(SubtitleError):
+        load_subtitles(path, DURATION, rolling_vtt=True)
+
+
+def test_rolling_vtt_rejects_srt(tmp_path: Path) -> None:
+    path = _write(tmp_path, "plain.srt", "1\n00:00:01,000 --> 00:00:02,000\nHi\n")
+    with pytest.raises(SubtitleError, match="WebVTT"):
+        load_subtitles(path, DURATION, rolling_vtt=True)
