@@ -135,11 +135,28 @@ def _segments_from_cues(
     ]
 
 
+def _vtt_cue_start(lines: list[str], header: int) -> int:
+    """First line after the WEBVTT header that can start cue content.
+
+    yt-dlp writes ``Kind: captions`` / ``Language: en`` header lines between
+    the WEBVTT line and the first blank line; they are metadata, not cue
+    blocks.  Scan to the first blank line, or to the first timeline line for
+    files that start cues without a separating blank line.
+    """
+    index = header + 1
+    while index < len(lines):
+        line = lines[index]
+        if not line.strip() or "-->" in line:
+            break
+        index += 1
+    return index
+
+
 def _parse_vtt(
     lines: list[str], header: int, *, rolling: bool, duration_ms: int
 ) -> list[tuple[int, int, str]]:
     parsed: list[tuple[int, int, list[str]]] = []
-    for block in _blocks(lines, header + 1, keep_placeholders=True):
+    for block in _blocks(lines, _vtt_cue_start(lines, header), keep_placeholders=True):
         first = block[0].strip()
         if first in {"STYLE", "REGION"}:
             continue

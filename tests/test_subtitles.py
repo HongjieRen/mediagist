@@ -538,3 +538,78 @@ def test_rolling_vtt_rejects_srt(tmp_path: Path) -> None:
     path = _write(tmp_path, "plain.srt", "1\n00:00:01,000 --> 00:00:02,000\nHi\n")
     with pytest.raises(SubtitleError, match="WebVTT"):
         load_subtitles(path, DURATION, rolling_vtt=True)
+
+
+def test_vtt_yt_dlp_header_lines_skipped(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        "ytdlp.vtt",
+        "WEBVTT\n"
+        "Kind: captions\n"
+        "Language: en\n"
+        "\n"
+        "00:01.000 --> 00:02.000\n"
+        "Hello\n"
+        "\n"
+        "00:02.000 --> 00:03.000\n"
+        "world\n",
+    )
+    segments = load_subtitles(path, DURATION)
+    assert [(s.start_ms, s.end_ms, s.text) for s in segments] == [
+        (1000, 2000, "Hello"),
+        (2000, 3000, "world"),
+    ]
+
+
+def test_vtt_header_without_blank_line_before_cue(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        "noblank.vtt",
+        "WEBVTT\n"
+        "Kind: captions\n"
+        "Language: en\n"
+        "00:01.000 --> 00:02.000\n"
+        "Direct cue\n",
+    )
+    (segment,) = load_subtitles(path, DURATION)
+    assert (segment.start_ms, segment.end_ms, segment.text) == (1000, 2000, "Direct cue")
+
+
+def test_rolling_vtt_yt_dlp_full_shape(tmp_path: Path) -> None:
+    """yt-dlp auto-caption shape: header lines, whitespace placeholders,
+    <c>-wrapped inline timestamps and a 10ms single-line transition cue."""
+    path = _write(
+        tmp_path,
+        "auto.vtt",
+        "WEBVTT\n"
+        "Kind: captions\n"
+        "Language: en\n"
+        "\n"
+        "00:00:00.000 --> 00:00:02.000\n"
+        " \n"
+        "<c>Hello </c><00:00:00.500><c>world</c>\n"
+        "\n"
+        "00:00:02.000 --> 00:00:04.000\n"
+        "Hello world\n"
+        "<00:00:02.300><c>this is</c>\n"
+        "\n"
+        "00:00:03.990 --> 00:00:04.000\n"
+        "this is\n"
+        "\n"
+        "00:00:04.000 --> 00:00:06.000\n"
+        "this is\n"
+        "<00:00:04.200><c>a test</c>\n",
+    )
+    plain = load_subtitles(path, DURATION)
+    assert [s.text for s in plain] == [
+        "Hello world",
+        "Hello world this is",
+        "this is",
+        "this is a test",
+    ]
+    rolled = load_subtitles(path, DURATION, rolling_vtt=True)
+    assert [(s.start_ms, s.end_ms, s.text) for s in rolled] == [
+        (0, 2000, "Hello world"),
+        (2000, 4000, "this is"),  # 10ms transition cue merged, not trimmed
+        (4000, 6000, "a test"),
+    ]

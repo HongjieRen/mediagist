@@ -282,6 +282,7 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 - 合成 MP4：红 1 秒→蓝 2 秒，`-output_ts_offset 5`（ffprobe `format_start_ms=4977`）。导入 `00:00:01.200` 字幕，转写保持 `start_ms=1200`；Chrome 实测回跳落在蓝段（截图采样 blue 15792 / red 0）。播放器按播放毫秒 + 容器偏移定位，必要时等一次 `durationchange`；不把容器偏移从字幕时间减掉。
 - 在线 course2md 3.0.0（eda79caf4da2，SHA-256 `58b481ac…25941c`）用官方 `yt-dlp 2026.11.23` 拉取 MIT OCW 短课，98.4 秒完成。人工 CC 轨道被 YouTube 429 拒绝，上游回退自动字幕（`transcript_source=auto-caption`）；线上获取与字幕管线通过，人工字幕路径未验证。回执核验 `media_verified=true`，尾端 97.28s 事件钳到容器时长并记 `course2md_tail_clamp`。导入 33 段后 `verify` 通过，离线阅读版对 719ms 与 92159ms 字幕实测回跳误差 <0.6 秒。
 - VTT/SRT 保留 `3.5%`、负号与英文词间空格；同输入重复导入保持转写字节与 mtime；媒体/回执不匹配、未知 schema、空时间线、起点越界的负例均被拒绝且不改原转写。
+- 真实 yt-dlp VTT（2026-11-25，`yt-dlp 2026.11.23` 只拉字幕不下视频，MIT OCW「Python vs. Math」96 秒，带 `Kind: captions`/`Language: en` 头部）：修复头部解析后 `--from-subtitles --rolling-vtt` 导入 27 段，`verify` 通过；与 course2md 同片 33 段对照，词袋重叠 203/212（ ours ）与 203/216（ ref ），无相邻重复段。该轨道为人工 CC 形态（无行内时间戳），滚动去重未触发；滚动形态由合成 yt-dlp 全形状 fixture（头部、空白占位、`<c>` 行内时间戳、10ms 过渡条）冻结回归。
 
 ### 阅读版
 
@@ -289,6 +290,7 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 - 圈注在 160×90 签名上只覆盖单个 tile 的 1.3–1.9%，全图变化率 0.0008–0.0036；已验证未变化的帧对（停止条件三帧、06:58 两帧、开场重复帧）灰阶差 >32 的像素数为 0。规则版本 `reading-2` 将 tile 阈值定为 1%（原 3% 漏报），并加入同尺度回归测试；阈值只影响展示，不回写证据。
 - 五分钟路演隔离副本按 PPT / 讲者 / 交界三窗口人工核对：0–10s 讲者手持产品谈表情墨镜；19–62s 的 30%/50% 统计页与 “well intentioned but improper care” 英文页对应原句；290–300s 收尾从讲者切到舞台全景。均未发现图文错配。该素材为 talk 配置（20 秒采样），run 多为单样本，阅读版按保守规则输出文字主视图 + 同期画面折叠，不伪造主图，也不展示未经代表图校验的 OCR。
 - 全片 5.18 小时隔离副本：`reading.build` 1.68s、`load_current` 1.59s；`reading.json` 2,304,252 字节、`reading.html` 1,236,311 字节、`reading.md` 3,094,455 字节；11 节、4 个主图节。长样片只用于规模与耗时，不作质量泛化。
+- `reading-3` 分窗（2026-11-25，隔离副本 `export --reading-only` 重建，归档未动）：全片 11 → 55 节，主图节 5 个不变，最长无主图窗口 6,160.12s → 360.00s；`reading.build` 1.40s、`load_current` 0.97s，`reading.json` 2,312,742 字节。MIT 短课 24 → 24 节（最长纯文字 103.94s 不变），主图身份、时点与修订原文逐键一致；五分钟路演 1 → 1 节（300.08s 不变）。三份样片的转写成员与已展示附图按 `(id,start,end,text,original,note)` 与 `(slide_id,file,at_ms,ocr)` 全量一致。工作台与 `file://` 离线页的节目录、锚点不 seek、节/图按钮回跳（±1s）经 Chrome 实测。
 - 工作台：改修订后 `/api/reading` 返回 `reading:null` 与原因，阅读版 tab 提示重新整理；重建后 API 与离线 HTML 均显示新字，原始折叠保留。修订前后 `manifest.json`、`transcript.json`、画面、OCR 负载与视频 SHA-256 不变（MIT 与含 OCR 的路演各测一次）。顺带修复工作台切换项目时的旧响应竞态（序列号守卫），避免把上一项目的转写/阅读数据挂到当前项目名下。
 - Chrome `file://` 打开实际 `reading.html`：144 张图片全部加载（懒加载需滚动与展开折叠），无脚本错误。
 
@@ -302,6 +304,6 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 ### 门禁与限制
 
 - 阶段 2 收口：`ruff`、`mypy src/mediagist` 通过，全量 pytest 317 项通过；`tests/browser_workspace.py --browser chrome` 通过。阶段 3：`terms-venv` 下 `test_suggest.py` 26 项、`test_serve.py` 11 项通过。
-- 未验证：真实人工 CC 轨道获取（429）、真实素材的阅读版图文质量泛化、真实 ASR 的错误率、跨浏览器 seek 行为（只测 Chrome）。工作台的项目级锁只在单进程内生效，不宣称两进程并发写同一项目安全。
+- 未验证：真实滚动自动字幕轨道的端到端去重（2026-11-25 拉到的是人工 CC 形态；滚动形状只有合成 fixture）、真实素材的阅读版图文质量泛化、真实 ASR 的错误率、跨浏览器 seek 行为（只测 Chrome）。工作台的项目级锁只在单进程内生效，不宣称两进程并发写同一项目安全。
 
 复核补测：字幕、course2md 导入和阅读缓存定向回归共 99 项通过；用已下载的在线样本及回执重新导入，33 段并通过 `verify`。Chrome 增加慢项目切换场景：新项目的转写请求尚未返回时，旧项目标题和正文保持一致；加载完成后同时切换。此次未重跑模型或重新下载字幕。
