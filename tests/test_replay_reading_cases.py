@@ -171,3 +171,76 @@ def test_source_media_mismatch_is_structural(
     assert _main(monkeypatch, archive, fixtures, baseline) == 2
     assert calls == []
     assert not baseline.exists()
+
+
+@pytest.mark.parametrize("alias", [False, True], ids=["direct", "symlink-parent"])
+def test_baseline_cannot_write_into_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    alias: bool,
+) -> None:
+    archive, root, case = _project(tmp_path)
+    fixtures = _write_fixture(tmp_path, [case])
+    manifest = root / "manifest.json"
+    original = manifest.read_bytes()
+    if alias:
+        link = tmp_path / "linked-project"
+        link.symlink_to(root, target_is_directory=True)
+        baseline = link / "new" / "baseline.json"
+    else:
+        baseline = manifest
+    _forbid_compute(monkeypatch)
+    assert _main(monkeypatch, archive, fixtures, baseline) == 2
+    assert "outside the archive" in capsys.readouterr().err
+    assert manifest.read_bytes() == original
+    assert not (root / "new").exists()
+
+
+def test_baseline_never_overwrites_external_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    archive, root, case = _project(tmp_path)
+    fixtures = _write_fixture(tmp_path, [case])
+    source = (root / "source.fixture").rename(tmp_path / "external-source.fixture")
+    manifest = root / "manifest.json"
+    data = json.loads(manifest.read_text())
+    data["source"]["path"] = str(source)
+    manifest.write_text(json.dumps(data))
+    original = source.read_bytes()
+    assert _main(monkeypatch, archive, fixtures, source) == 2
+    assert "must be a new file" in capsys.readouterr().err
+    assert source.read_bytes() == original
+
+
+def test_missing_support_frame_does_not_pass_negative_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    archive, root, case = _project(tmp_path)
+    fixtures = _write_fixture(tmp_path, [{**case, "expected_primaries": []}])
+    before, _, code = replay.run(archive, ["proj"], fixtures)
+    assert code == 1
+    assert before["projects"]["proj"][0]["unexpected"] == case["expected_primaries"]
+    (root / "s1.jpg").unlink()
+    _forbid_compute(monkeypatch)
+    baseline = tmp_path / "baseline.json"
+    assert _main(monkeypatch, archive, fixtures, baseline) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["projects"] == {}
+    assert any("proj" in e and "s1.jpg" in e for e in report["structural_errors"])
+    assert not baseline.exists()
+
+
+def test_bad_manifest_config_is_structural(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    archive, root, case = _project(tmp_path)
+    path = root / "manifest.json"
+    data = json.loads(path.read_text())
+    data["config"]["scenes"]["periodic_sec"] = "invalid"
+    path.write_text(json.dumps(data))
+    fixtures = _write_fixture(tmp_path, [case])
+    baseline = tmp_path / "baseline.json"
+    assert _main(monkeypatch, archive, fixtures, baseline) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["projects"] == {}
+    assert any("proj" in e and "invalid" in e for e in report["structural_errors"])
+    assert not baseline.exists()

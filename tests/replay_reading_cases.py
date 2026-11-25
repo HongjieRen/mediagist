@@ -27,6 +27,7 @@ conflicts — restore the matching archive).
 
 ``--baseline PATH`` writes the observed per-window primaries (the current
 rules' actual identities, not truth) for rule-candidate diffs.
+Baseline output must be a new file outside the archive.
 """
 from __future__ import annotations
 
@@ -46,7 +47,7 @@ from mediagist.fingerprint import source_matches  # noqa: E402
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "reading_cases"
 PROJECTS = ["mit-skeleton", "pitch-second-pass", "full-roadshow"]
 
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_SHA256_RE = re.compile(r"[0-9a-fA-F]{64}")
 
 # (slide_id, file, at_ms, sha256)
 _Identity = tuple[str, str, int, str]
@@ -59,8 +60,8 @@ class StructuralError(Exception):
 def load_cases(path: Path) -> list[dict]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError as exc:
-        raise StructuralError(f"fixture missing: {path}") from exc
+    except OSError as exc:
+        raise StructuralError(f"cannot read fixture {path}: {exc}") from exc
     except ValueError as exc:
         raise StructuralError(f"fixture not valid JSON: {path}: {exc}") from exc
     if not isinstance(data, list) or not data:
@@ -113,10 +114,8 @@ def validate_cases(cases: list[dict], *, path: Path) -> None:
                     kind is int and isinstance(primary[key], bool)
                 ):
                     raise StructuralError(f"{path}: expected primary {key} must be {kind.__name__}")
-            if not _SHA256_RE.match(primary["sha256"]):
-                raise StructuralError(
-                    f"{path}: expected primary sha256 must be 64 lowercase hex chars"
-                )
+            if not _SHA256_RE.fullmatch(primary["sha256"]):
+                raise StructuralError(f"{path}: expected primary sha256 must be 64 hex chars")
             if not (case["start_ms"] <= primary["at_ms"] < case["end_ms"]):
                 raise StructuralError(
                     f"{path}: expected primary at_ms {primary['at_ms']} outside "
@@ -141,10 +140,9 @@ def validate_project(
     errors: list[str] = []
     try:
         evidence = manifest.load(project_root)
-    except FileNotFoundError:
-        return [f"{project}: archive project missing: {project_root}; restore the matching archive"], None
-    except ValueError as exc:
-        return [f"{project}: manifest not valid: {exc}; restore the matching archive"], None
+    except (OSError, ValueError) as exc:
+        return [f"{project}: cannot load {project_root / 'manifest.json'}: {exc}; "
+                "restore the matching archive"], None
 
     source_hash = evidence.source.content_hash
     for case in cases:
@@ -154,14 +152,19 @@ def validate_project(
                 f"{case['source_hash'][:16]}... vs manifest {source_hash[:16]}...; "
                 "restore the matching archive"
             )
-    ok, reason = source_matches(evidence.source, Path(evidence.source.path))
-    if not ok:
-        errors.append(f"{project}: source media mismatch: {reason}; restore the matching archive")
     try:
+        ok, reason = source_matches(evidence.source, Path(evidence.source.path))
+        if not ok:
+            errors.append(f"{project}: source media mismatch: {reason}; restore the matching archive")
+            return errors, None
         candidates, images = reading._expand_candidates(project_root, evidence)
-    except reading.ReadingError as exc:
-        errors.append(f"{project}: cannot expand candidates: {exc}; restore the matching archive")
+    except (OSError, ValueError, reading.ReadingError) as exc:
+        errors.append(f"{project}: cannot validate evidence: {exc}; restore the matching archive")
         return errors, None
+    # A missing support frame can change stability even when it is not
+    # itself a labeled primary (including in windows expecting no primary).
+    for rel in sorted(path for path, digest in images.items() if digest == "missing"):
+        errors.append(f"{project}: missing image file: {project_root / rel}; restore the matching archive")
     candidate_keys = {(c.slide_id, c.file, c.at_ms) for c in candidates}
     for case in cases:
         for primary in case["expected_primaries"]:
@@ -172,12 +175,7 @@ def validate_project(
                     "restore the matching archive"
                 )
             actual = images.get(primary["file"])
-            if actual is None or actual == "missing":
-                errors.append(
-                    f"{project}/{case['id']}: missing image file: "
-                    f"{project_root / primary['file']}; restore the matching archive"
-                )
-            elif actual != primary["sha256"]:
+            if key in candidate_keys and actual != primary["sha256"].lower():
                 errors.append(
                     f"{project}/{case['id']}: candidate sha256 conflict for {primary['file']}: "
                     f"fixture {primary['sha256'][:16]}... vs file {actual[:16]}...; "
@@ -191,7 +189,7 @@ def compare_case(
 ) -> tuple[dict, list[dict]]:
     """Compare one window; return (report row, observed baseline rows)."""
     expected: list[_Identity] = [
-        (p["slide_id"], p["file"], p["at_ms"], p["sha256"])
+        (p["slide_id"], p["file"], p["at_ms"], p["sha256"].lower())
         for p in case["expected_primaries"]
     ]
     window: list[_Identity] = sorted(
@@ -227,11 +225,9 @@ def compare_case(
     return row, observed
 
 
-def replay_project(
-    project_root: Path, cases: list[dict], images: dict[str, str]
+def _compare_project(
+    document: reading.ReadingDocument, cases: list[dict], images: dict[str, str]
 ) -> tuple[list[dict], dict[str, list[dict]]]:
-    """Compare every case of one validated project against a fresh compute."""
-    document = reading._compute(project_root)
     actual_primaries = [
         (section.primary.slide_id, section.primary.file, section.primary.at_ms)
         for section in document.sections
@@ -275,10 +271,22 @@ def run(
     if structural:
         return report, {}, 2
 
+    documents = {}
+    for project in validated:
+        try:
+            documents[project] = reading._compute(archive_root / project)
+        except (OSError, ValueError, TypeError, AttributeError, OverflowError, reading.ReadingError) as exc:
+            structural.append(
+                f"{project}: cannot compute reading from {archive_root / project}: "
+                f"{type(exc).__name__}: {exc}; restore the matching archive"
+            )
+    if structural:
+        return report, {}, 2
+
     baseline_dump: dict[str, dict[str, list[dict]]] = {}
     total = mismatch = 0
     for project, (cases, images) in validated.items():
-        results, baseline = replay_project(archive_root / project, cases, images)
+        results, baseline = _compare_project(documents[project], cases, images)
         report["projects"][project] = results
         baseline_dump[project] = baseline
         for row in results:
@@ -296,7 +304,7 @@ def main(argv: list[str] | None = None) -> int:
         "--baseline",
         type=Path,
         default=None,
-        help="also write observed per-window primaries (current rules, not truth) here",
+        help="write observed per-window primaries to a new file outside the archive",
     )
     parser.add_argument(
         "--project", action="append", choices=PROJECTS, help="restrict to these projects"
@@ -308,25 +316,37 @@ def main(argv: list[str] | None = None) -> int:
         print(f"archive root not found: {archive_root}", file=sys.stderr)
         return 2
 
+    baseline = None
+    if args.baseline is not None:
+        try:
+            baseline = args.baseline.resolve()
+        except (OSError, RuntimeError, ValueError) as exc:
+            print(f"invalid --baseline path: {exc}", file=sys.stderr)
+            return 2
+        if baseline.is_relative_to(archive_root):
+            print(f"--baseline must be outside the archive: {baseline}", file=sys.stderr)
+            return 2
+        if baseline.exists():
+            print(f"--baseline must be a new file: {baseline}", file=sys.stderr)
+            return 2
+
     projects = args.project or PROJECTS
     report, baseline_dump, code = run(archive_root, projects, FIXTURE_DIR)
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
-    if code != 2 and args.baseline is not None:
-        args.baseline.parent.mkdir(parents=True, exist_ok=True)
-        args.baseline.write_text(
-            json.dumps(
-                {
-                    "rules": reading.RULES_VERSION,
-                    "archive_root": str(archive_root),
-                    "windows": baseline_dump,
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
+    if code != 2 and baseline is not None:
+        try:
+            baseline.parent.mkdir(parents=True, exist_ok=True)
+            with baseline.open("x", encoding="utf-8") as stream:
+                json.dump(
+                    {"rules": reading.RULES_VERSION, "archive_root": str(archive_root),
+                     "windows": baseline_dump},
+                    stream, ensure_ascii=False, indent=2,
+                )
+                stream.write("\n")
+        except OSError as exc:
+            print(f"cannot write --baseline {baseline}: {exc}", file=sys.stderr)
+            return 2
     return code
 
 
