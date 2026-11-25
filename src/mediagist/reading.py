@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import cv2
 import numpy as np
 from pydantic import Field
 
@@ -28,7 +29,7 @@ from .models import (
     TranscriptSegment,
 )
 
-RULES_VERSION = "reading-3"
+RULES_VERSION = "reading-4"
 SCHEMA_VERSION = 1
 READING_FILE = Path("knowledge") / "reading.json"
 
@@ -44,6 +45,11 @@ STABLE_MIN_SPAN_MS = 800  # unchanged samples must span at least this
 PAUSE_BREAK_MS = 3500  # paragraph break on a pause greater than this
 PARAGRAPH_MAX_CHARS = 420  # Unicode code points per merged paragraph
 OVERLAP_MIN_FRACTION = 0.5  # section must cover >=half the segment
+# Coarse-sampling primary veto (reading-4): a primary backed by exactly two
+# samples spanning less than half the sampling period, on a coarse (talk
+# preset) period, with a spec-P text-line score at or below this, is demoted.
+VETO_MIN_PERIODIC_MS = 20_000
+VETO_MAX_TEXT_LINE_SCORE = 2
 # Long text-only sections become navigation windows of at most one chapter
 # (knowledge.MAX_CHAPTER_MS); the cut prefers a pause near the deadline.
 WINDOW_LOOKBACK_MS = 60_000
@@ -272,6 +278,92 @@ def _build_runs(
         ):
             run.primary = run.samples[0]
     return runs
+
+
+def _primary_text_line_score(path: Path) -> int:
+    """Fixed spec-P text-line score of one full image.
+
+    Grayscale decode; downscale to a 640px long edge only when larger
+    (INTER_AREA, sides rounded, minimum 1px); 3x3 gradient thresholded at
+    >=48; long horizontal/vertical rules (33px openings) subtracted; one
+    9x1 horizontal close; 4-connectivity.  A component counts when its bbox
+    is 12-80% of W wide, 1-8% of H tall, aspect >=3.5, the line-removed
+    pre-close fill inside the bbox is 8-65%, and all four bbox sides stay
+    within a 3% image margin (bounds inclusive).  Unreadable images score 0.
+    """
+    image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+    if image is None or image.size == 0:
+        return 0
+    height, width = image.shape
+    longest = max(height, width)
+    if longest > 640:
+        scale = 640.0 / longest
+        scaled = cv2.resize(
+            image,
+            (max(1, round(width * scale)), max(1, round(height * scale))),
+            interpolation=cv2.INTER_AREA,
+        )
+    else:
+        scaled = image
+    gradient = cv2.morphologyEx(scaled, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
+    binary = (gradient >= 48).astype(np.uint8)
+    horizontal = cv2.morphologyEx(binary, cv2.MORPH_OPEN, np.ones((1, 33), np.uint8))
+    vertical = cv2.morphologyEx(binary, cv2.MORPH_OPEN, np.ones((33, 1), np.uint8))
+    stripped = cv2.subtract(binary, cv2.bitwise_or(horizontal, vertical))
+    closed = cv2.morphologyEx(stripped, cv2.MORPH_CLOSE, np.ones((1, 9), np.uint8))
+    count, _labels, stats, _centroids = cv2.connectedComponentsWithStats(
+        closed, connectivity=4
+    )
+    height, width = closed.shape
+    lines = 0
+    for index in range(1, count):
+        x, y, w, h, _area = (int(value) for value in stats[index])
+        if not (0.12 * width <= w <= 0.80 * width):
+            continue
+        if not (0.01 * height <= h <= 0.08 * height):
+            continue
+        if w < 3.5 * h:
+            continue
+        fill = float(stripped[y : y + h, x : x + w].mean())
+        if not (0.08 <= fill <= 0.65):
+            continue
+        if (
+            x < 0.03 * width
+            or y < 0.03 * height
+            or x + w > 0.97 * width
+            or y + h > 0.97 * height
+        ):
+            continue
+        lines += 1
+    return lines
+
+
+def _veto_short_coarse_primaries(root: Path, runs: list[_Run], periodic_ms: int) -> None:
+    """Demote primaries whose only evidence is two coarse samples spanning
+    less than half the sampling period with weak text signal.
+
+    A run is vetoed only when ALL hold: the sampling period is coarse
+    (``periodic_ms >= VETO_MIN_PERIODIC_MS``; the 3s slides default and
+    disabled periodic sampling are untouched); the run has a primary and
+    exactly two usable samples (so the second agrees with the anchor under
+    the existing stability decision); ``2 * span < periodic_ms``; and the
+    full primary image scores at most ``VETO_MAX_TEXT_LINE_SCORE`` spec-P
+    text lines.  The span is sampling evidence, not a claimed dwell time.
+    Runs without a primary, with a span of at least half a period, or with
+    more than two samples are never decoded here.  Vetoing only clears
+    ``run.primary``: runs, samples and alternates stay, no replacement frame
+    is picked, and section assembly keeps its usual text-run output, so the
+    former first frame survives once as a collapsed contemporaneous image.
+    """
+    if periodic_ms < VETO_MIN_PERIODIC_MS:
+        return
+    for run in runs:
+        if run.primary is None or len(run.samples) != 2:
+            continue
+        if 2 * (run.samples[-1].at_ms - run.samples[0].at_ms) >= periodic_ms:
+            continue
+        if _primary_text_line_score(root / run.primary.file) <= VETO_MAX_TEXT_LINE_SCORE:
+            run.primary = None
 
 
 def _build_sections(
@@ -633,6 +725,7 @@ def _compute(project_root: Path) -> ReadingDocument:
     runs = _build_runs(
         project_root, candidates, changed_ratio=changed_ratio, roi=roi
     )
+    _veto_short_coarse_primaries(project_root, runs, periodic_ms)
     sections = _build_sections(
         runs, duration_ms=evidence.source.duration_ms, periodic_ms=periodic_ms
     )

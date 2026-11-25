@@ -1,0 +1,219 @@
+[
+  {
+    "id": "ROAD-W2",
+    "source_hash": "53af3e7359ebaaf37691e2ec47537815b6f335ab0d2d2c0a50d3797f4b88534b",
+    "split": "calibration",
+    "start_ms": 6100000,
+    "end_ms": 6210000,
+    "tags": [
+      "纯讲者",
+      "稳定run"
+    ],
+    "expected_primaries": [
+      {
+        "slide_id": "slide_0465",
+        "file": "slides/raw/000006160120_0545.jpg",
+        "at_ms": 6160120,
+        "sha256": "1a8efe34e7900a7d320f9b0ee891465d796dd06500b30d11629907695c35e21a"
+      }
+    ],
+    "note": "6100120-6144840为演播室主持/嘉宾镜头(含女主持与演播屏同框的slide_0091宽机位，屏上仅节目LOGO)，均不可作主图；6155000参考帧起切入全屏节目字卡'赢在AI+ 走进杭州'，slide_0465稳定run(6160120起多采样、窗内持续)首帧6160120确为该画面段落的主图——但注意它是全屏节目字卡而非talk内容页，若认为字卡不算正例可将本窗期望清空。"
+  },
+  {
+    "id": "ROAD-W3",
+    "source_hash": "53af3e7359ebaaf37691e2ec47537815b6f335ab0d2d2c0a50d3797f4b88534b",
+    "split": "calibration",
+    "start_ms": 9390000,
+    "end_ms": 9420000,
+    "tags": [
+      "纯讲者",
+      "A->B->A"
+    ],
+    "expected_primaries": [],
+    "note": "9391360(slide_0620)为演播室宽机位：男嘉宾+女主持并立、左侧演播屏显示节目LOGO页；9396880/9400120(slide_0632)为卡其外套男嘉宾中景(9405000参考帧同)，9414400(slide_0639)切女主持持麦镜头，9418920又回到0632嘉宾中景，构成讲者机位A->B->A。整窗无内容幻灯片，全部候选均应拒绝。"
+  },
+  {
+    "id": "ROAD-W4",
+    "source_hash": "53af3e7359ebaaf37691e2ec47537815b6f335ab0d2d2c0a50d3797f4b88534b",
+    "split": "holdout",
+    "start_ms": 10000000,
+    "end_ms": 10340000,
+    "tags": [
+      "画中画",
+      "talk幻灯片",
+      "单样本幻灯片",
+      "纯讲者"
+    ],
+    "expected_primaries": [
+      {
+        "slide_id": "slide_0682",
+        "file": "slides/raw/000010040120_0848.jpg",
+        "at_ms": 10040120,
+        "sha256": "4eed7d8f3bdf7dc01536a5841f17d25548e3587e900619d3549afa6e402a6657"
+      },
+      {
+        "slide_id": "slide_0684",
+        "file": "slides/raw/000010080120_0850.jpg",
+        "at_ms": 10080120,
+        "sha256": "165749de94c2e4cf0b9f5030d47ff4d629c9e472f0268e0d8b51efb77e8a8410"
+      },
+      {
+        "slide_id": "slide_0686",
+        "file": "slides/raw/000010120120_0852.jpg",
+        "at_ms": 10120120,
+        "sha256": "a2c4618d0c8c2d46ec02620a481ab79f87a2ae2e76cee2cb33d3820e7468c6c8"
+      },
+      {
+        "slide_id": "slide_0687",
+        "file": "slides/raw/000010140120_0853.jpg",
+        "at_ms": 10140120,
+        "sha256": "f4f0e5c325f3326ff1939956c9ae5b2caa0c2b57505632a242e2961e1f3a66bd"
+      },
+      {
+        "slide_id": "slide_0688",
+        "file": "slides/raw/000010160120_0854.jpg",
+        "at_ms": 10160120,
+        "sha256": "9e2ee8251e18d4808cf820ecac06853e1efba928e83ed38a9436005a73732c2b"
+      },
+      {
+        "slide_id": "slide_0689",
+        "file": "slides/raw/000010180120_0855.jpg",
+        "at_ms": 10180120,
+        "sha256": "906de0d7021bf0e525ac1a1bd33256924defed0aaac8b8c07b62729efec7e755"
+      },
+      {
+        "slide_id": "slide_0690",
+        "file": "slides/raw/000010200120_0856.jpg",
+        "at_ms": 10200120,
+        "sha256": "92ddaed606d4a7c6238ccde04b6b1b1afd8aff9b112d367ed03ea2bc761c2b60"
+      },
+      {
+        "slide_id": "slide_0693",
+        "file": "slides/raw/000010260120_0859.jpg",
+        "at_ms": 10260120,
+        "sha256": "bb354d8796de86c0d6a6697ad72315a05922f9179fd4d3a526e95b9f53b5a227"
+      },
+      {
+        "slide_id": "slide_0694",
+        "file": "slides/raw/000010280120_0860.jpg",
+        "at_ms": 10280120,
+        "sha256": "fc62232af506bb71103ba37f7163c18c8392895802ff5a35500395963c2a8696"
+      },
+      {
+        "slide_id": "slide_0695",
+        "file": "slides/raw/000010300120_0861.jpg",
+        "at_ms": 10300120,
+        "sha256": "1f9d6ec9a936fc946f1fbafcb074a6a933b7e02b323e0987a40b800a48a24596"
+      }
+    ],
+    "note": "分屏路演片：0682/0684 双样本 run 首帧，0686-0689/0690/0693/0694/0695 单样本页（短至 ~10s 但有内容，人工确认保留）；0683/0685 为 run 延续帧、0691/0692 为 PRO 版同页不作主图；片前 0679/0680 纯讲者负例。"
+  },
+  {
+    "id": "ROAD-W1",
+    "source_hash": "53af3e7359ebaaf37691e2ec47537815b6f335ab0d2d2c0a50d3797f4b88534b",
+    "split": "calibration",
+    "start_ms": 11700000,
+    "end_ms": 12040000,
+    "tags": [
+      "画中画",
+      "talk幻灯片",
+      "单样本幻灯片",
+      "纯讲者",
+      "模板改一行"
+    ],
+    "expected_primaries": [
+      {
+        "slide_id": "slide_0809",
+        "file": "slides/raw/000011740120_0993.jpg",
+        "at_ms": 11740120,
+        "sha256": "335fa34f5d7b98da14093c5b2fe938d785376be1c2bb967cc050f49b00e88439"
+      },
+      {
+        "slide_id": "slide_0810",
+        "file": "slides/raw/000011760120_0994.jpg",
+        "at_ms": 11760120,
+        "sha256": "0551d34da1155f99f5b18c4a5b4d364cbeae505d1d7befab436361c93b069f06"
+      },
+      {
+        "slide_id": "slide_0811",
+        "file": "slides/raw/000011780120_0995.jpg",
+        "at_ms": 11780120,
+        "sha256": "f3392a1fbb51208fb89ac70100a9edaa94fa8efacf6ebf67b75262ba4315de42"
+      },
+      {
+        "slide_id": "slide_0812",
+        "file": "slides/raw/000011800120_0996.jpg",
+        "at_ms": 11800120,
+        "sha256": "12d4b13e2284f6da1af5013a60dac63c539f0158183753d62cf1364ff690967b"
+      },
+      {
+        "slide_id": "slide_0813",
+        "file": "slides/raw/000011820120_0997.jpg",
+        "at_ms": 11820120,
+        "sha256": "c0069c336bbb6da50b4a456f35aa52233d061dffb4c0ca316b98fd534412c632"
+      },
+      {
+        "slide_id": "slide_0814",
+        "file": "slides/raw/000011840120_0998.jpg",
+        "at_ms": 11840120,
+        "sha256": "08f858760617e318691b7c719312c42170b1bfe6bdb3f759f72b742ff48c9bef"
+      },
+      {
+        "slide_id": "slide_0815",
+        "file": "slides/raw/000011860120_0999.jpg",
+        "at_ms": 11860120,
+        "sha256": "e9519983e366b6d77f5fe4ac2aedb264d2e25946f1ca74fa6fb3c0ac773c9caa"
+      },
+      {
+        "slide_id": "slide_0816",
+        "file": "slides/raw/000011880120_1000.jpg",
+        "at_ms": 11880120,
+        "sha256": "a72f7c999108fa7262f4496dcb67e82ec3f3f468768853a259733ee93e5bbb73"
+      },
+      {
+        "slide_id": "slide_0817",
+        "file": "slides/raw/000011900120_1001.jpg",
+        "at_ms": 11900120,
+        "sha256": "00b5997ab61385fbab44f75bd049d7bc0ef5e5459fc0301d510e9f6fbce35c82"
+      },
+      {
+        "slide_id": "slide_0818",
+        "file": "slides/raw/000011940120_1003.jpg",
+        "at_ms": 11940120,
+        "sha256": "c134ac041d2a0ce2775c8a9bc0286a65083d639019712e85a5cce0da77adada6"
+      },
+      {
+        "slide_id": "slide_0819",
+        "file": "slides/raw/000011960120_1004.jpg",
+        "at_ms": 11960120,
+        "sha256": "1fd0444957738485954ce18a180a3f14c29d1c3f8be98147716b22cf9258db72"
+      },
+      {
+        "slide_id": "slide_0820",
+        "file": "slides/raw/000011980120_1005.jpg",
+        "at_ms": 11980120,
+        "sha256": "77e25a335e8f3abc26ec901da1e73b8712f537410841d2b5f6e55c8e8488ae2d"
+      },
+      {
+        "slide_id": "slide_0821",
+        "file": "slides/raw/000012000120_1006.jpg",
+        "at_ms": 12000120,
+        "sha256": "6f0fff80a6d173a0b33851871daf46d0046a72da912e627f5b507100e4f9014a"
+      }
+    ],
+    "note": "PITCH PILOT 13 页分屏路演片每页留存至下一不同画面（探针证实）；相邻页文案重复（0809-0810、0812-0813、0814-0815、0819-0820），按模板增量页计；片头 11715440/11720120 与片尾 12020120 为讲者负例。"
+  },
+  {
+    "id": "ROAD-W5",
+    "source_hash": "53af3e7359ebaaf37691e2ec47537815b6f335ab0d2d2c0a50d3797f4b88534b",
+    "split": "holdout",
+    "start_ms": 14560000,
+    "end_ms": 14610000,
+    "tags": [
+      "纯讲者",
+      "A->B->A"
+    ],
+    "expected_primaries": [],
+    "note": "14560120(slide_0954)为评审席女评委持麦近景；14575680/14580120(slide_0620)为宽机位：男嘉宾+蓝衣女主持并立、演播屏显示节目LOGO页；14583080(slide_0952)切男嘉宾中景(14585000参考帧同)；14597080又回到0620宽机位，构成A->B->A；14600080(slide_0955)评审席全景、14602520(slide_0956)男评委近景。整窗无内容幻灯片，全部候选均应拒绝。"
+  }
+]

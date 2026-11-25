@@ -1,0 +1,124 @@
+[
+  {
+    "id": "MIT-W1",
+    "source_hash": "b9e49579d4eff7a8c45bad0c369de14e62db3849fe0f74e84a01a6886667df4d",
+    "split": "calibration",
+    "start_ms": 19000,
+    "end_ms": 34000,
+    "tags": [
+      "快切"
+    ],
+    "expected_primaries": [
+      {
+        "slide_id": "slide_0001",
+        "file": "slides/raw/000000032633_0011.jpg",
+        "at_ms": 32633,
+        "sha256": "084a33e2a22bddce0f61ab3419084576faca25224372728d3fad09cd20d952bb"
+      }
+    ],
+    "note": "窗内前4个候选均为讲者近景快切（约3秒一切、角度微变）；32.633s 回切 slide_0001 内容页，原片核对自 32.633s 起持续至至少 54.000s 均为该页（32.400s 与 55.000s 不匹配），用户复核确认为本窗唯一应有主图；并非此前判断的闪现。"
+  },
+  {
+    "id": "MIT-W2",
+    "source_hash": "b9e49579d4eff7a8c45bad0c369de14e62db3849fe0f74e84a01a6886667df4d",
+    "split": "calibration",
+    "start_ms": 63000,
+    "end_ms": 77000,
+    "tags": [
+      "稳定run"
+    ],
+    "expected_primaries": [
+      {
+        "slide_id": "slide_0001",
+        "file": "slides/raw/000000063964_0022.jpg",
+        "at_ms": 63964,
+        "sha256": "28994a8593628fa31295b8040f896d430e4acc93d3a0013c13dc81744e63d5d6"
+      },
+      {
+        "slide_id": "slide_0009",
+        "file": "slides/raw/000000066066_0023.jpg",
+        "at_ms": 66066,
+        "sha256": "cfc86adeefe984f2b829c08c97156cf82a7991a07b110e33e1e8e8af00733e73"
+      }
+    ],
+    "note": "63063 为讲者机位；63964 经用户复核确认为幻灯页（66066 稳定 run 前 2.1s，人工确认补入正例）；66066-75075 为同一数值例题幻灯（含红圈墨迹）；76376 讲者负例。"
+  },
+  {
+    "id": "MIT-W3",
+    "source_hash": "b9e49579d4eff7a8c45bad0c369de14e62db3849fe0f74e84a01a6886667df4d",
+    "split": "calibration",
+    "start_ms": 381000,
+    "end_ms": 396000,
+    "tags": [
+      "手写圈注",
+      "稳定run"
+    ],
+    "expected_primaries": [
+      {
+        "slide_id": "slide_0085",
+        "file": "slides/raw/000000381381_0137.jpg",
+        "at_ms": 381381,
+        "sha256": "da17f59e5ae8774491d9200054ef39e4afe15dcbc2ab7b983ba6d5c85f34cdc8"
+      }
+    ],
+    "note": "381_381 与 384_384 为无圈注的 slide_0085 数值示例页；387_387 起讲师逐笔手写红圈（先圈 3，后圈 3 与 9），属同一页上的渐进墨迹，不另立主图；395_996 切回讲者。主图为该页首帧 381_381。"
+  },
+  {
+    "id": "MIT-W4",
+    "source_hash": "b9e49579d4eff7a8c45bad0c369de14e62db3849fe0f74e84a01a6886667df4d",
+    "split": "holdout",
+    "start_ms": 408000,
+    "end_ms": 420000,
+    "tags": [
+      "手写圈注"
+    ],
+    "expected_primaries": [
+      {
+        "slide_id": "slide_0085",
+        "file": "slides/raw/000000409709_0147.jpg",
+        "at_ms": 409709,
+        "sha256": "c2a5befef5fe65931440f6cf30c7e0368fb778ed5574f0a5ba0ec7ebd2a4cc9a"
+      }
+    ],
+    "note": "408408 为纯讲者帧（黑板前人像，无文字信息量），不作主图；409709 圈注页为窗内唯一主图；419686 讲者负例。"
+  },
+  {
+    "id": "MIT-W5",
+    "source_hash": "b9e49579d4eff7a8c45bad0c369de14e62db3849fe0f74e84a01a6886667df4d",
+    "split": "holdout",
+    "start_ms": 450000,
+    "end_ms": 483000,
+    "tags": [
+      "模板改一行",
+      "A->B->A",
+      "稳定run"
+    ],
+    "expected_primaries": [
+      {
+        "slide_id": "slide_0108",
+        "file": "slides/raw/000000453453_0162.jpg",
+        "at_ms": 453453,
+        "sha256": "c81415c83fd2661889c475b86e8d2c24de70c4571bd11bda3ae8026e6879eb98"
+      },
+      {
+        "slide_id": "slide_0109",
+        "file": "slides/raw/000000456456_0163.jpg",
+        "at_ms": 456456,
+        "sha256": "cf71c3d37a99cc637aca16df6abbbe3aef64029d1c08c3a24982d75273db9b6f"
+      },
+      {
+        "slide_id": "slide_0109",
+        "file": "slides/raw/000000471137_0169.jpg",
+        "at_ms": 471137,
+        "sha256": "86064797cb99fa41ff17b9a88947e622c555661b06dcdf03c3a9fc1ecffb29df"
+      },
+      {
+        "slide_id": "slide_0115",
+        "file": "slides/raw/000000474474_0170.jpg",
+        "at_ms": 474474,
+        "sha256": "f27eaffb0298ec4b081cfb68ba283e6ef28c207dda6a185510361b44489520f8"
+      }
+    ],
+    "note": "WHAT IS A RECIPE 模板逐步构建：453453 仅清单图标，456456/471137 加拼图图示（同模板增量），474474 起再加 STOP 稳定 run；457958-468468 五个纯讲者负例；471137 为 slide_0109 回现（A->B->A）。"
+  }
+]

@@ -833,3 +833,100 @@ def test_reading_2_cache_is_stale(tmp_path: Path, monkeypatch) -> None:
         reading.build(root)
     with pytest.raises(reading.ReadingError, match="out of date"):
         reading.load_current(root)
+
+
+def test_reading_3_cache_is_stale(tmp_path: Path, monkeypatch) -> None:
+    root = _write_project(tmp_path, segments=[("s1", 0, 1000, "你好")])
+    with monkeypatch.context() as patch:
+        patch.setattr(reading, "RULES_VERSION", "reading-3")
+        reading.build(root)
+    with pytest.raises(reading.ReadingError, match="out of date"):
+        reading.load_current(root)
+
+
+def _text_lines_png(path: Path, rows: tuple[int, ...]) -> None:
+    """Fixed spec-P fixture: 320x180 white, rows of 3x5 black blocks at
+    x=48,56,...,144; two rows (y=36,74) score 2, three rows score 3."""
+    marks = tuple(
+        (x, y, x + 2, y + 4) for y in rows for x in range(48, 145, 8)
+    )
+    _png(path, marks=marks)
+
+
+def _talk_period(config) -> None:
+    config["scenes"]["periodic_sec"] = 20
+
+
+def _two_row_slide(tmp_path: Path, times: list[int]) -> list[dict]:
+    files = []
+    for index, ts in enumerate(times):
+        name = f"s{index}.jpg"
+        _text_lines_png(tmp_path / name, rows=(36, 74))
+        files.append((ts, name))
+    return [_slide("slide_a", times[0], files)]
+
+
+def test_fixed_line_score_fixture(tmp_path: Path) -> None:
+    _text_lines_png(tmp_path / "two.jpg", rows=(36, 74))
+    _text_lines_png(tmp_path / "three.jpg", rows=(36, 74, 112))
+    assert reading._primary_text_line_score(tmp_path / "two.jpg") == 2
+    assert reading._primary_text_line_score(tmp_path / "three.jpg") == 3
+
+
+def test_coarse_short_span_low_text_primary_is_demoted(tmp_path: Path) -> None:
+    root = _write_project(
+        tmp_path,
+        slides=_two_row_slide(tmp_path, [0, 4_000]),
+        segments=[("seg1", 500, 3_500, "同窗文本")],
+        config_edit=_talk_period,
+    )
+    document = reading.build(root)
+    assert len(document.sections) == 1
+    section = document.sections[0]
+    assert section.primary is None
+    # the former first frame survives once as a collapsed contemporaneous image
+    assert [(img.slide_id, img.file, img.at_ms) for img in section.additional] == [
+        ("slide_a", "s0.jpg", 0)
+    ]
+    members = [m for p in section.paragraphs for m in p.segments]
+    assert [(m.id, m.start_ms, m.end_ms, m.text) for m in members] == [
+        ("seg1", 500, 3_500, "同窗文本")
+    ]
+
+
+def test_half_period_span_keeps_primary(tmp_path: Path) -> None:
+    root = _write_project(
+        tmp_path,
+        slides=_two_row_slide(tmp_path, [0, 10_000]),  # 2*span == periodic: kept
+        config_edit=_talk_period,
+    )
+    document = reading.build(root)
+    assert [s.primary.at_ms if s.primary else None for s in document.sections] == [0]
+
+
+def test_fine_sampling_not_vetoed(tmp_path: Path) -> None:
+    root = _write_project(tmp_path, slides=_two_row_slide(tmp_path, [0, 1_000]))
+    document = reading.build(root)  # default 3s period: veto gate stays closed
+    assert [s.primary.at_ms if s.primary else None for s in document.sections] == [0]
+
+
+def test_third_sample_not_vetoed(tmp_path: Path) -> None:
+    root = _write_project(
+        tmp_path,
+        slides=_two_row_slide(tmp_path, [0, 2_000, 4_000]),
+        config_edit=_talk_period,
+    )
+    document = reading.build(root)
+    assert [s.primary.at_ms if s.primary else None for s in document.sections] == [0]
+
+
+def test_high_text_score_not_vetoed(tmp_path: Path) -> None:
+    _text_lines_png(tmp_path / "s0.jpg", rows=(36, 74, 112))
+    _text_lines_png(tmp_path / "s1.jpg", rows=(36, 74, 112))
+    root = _write_project(
+        tmp_path,
+        slides=[_slide("slide_a", 0, [(0, "s0.jpg"), (4_000, "s1.jpg")])],
+        config_edit=_talk_period,
+    )
+    document = reading.build(root)
+    assert [s.primary.at_ms if s.primary else None for s in document.sections] == [0]

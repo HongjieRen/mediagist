@@ -1,0 +1,103 @@
+[
+  {
+    "id": "PITCH-W1",
+    "source_hash": "88dd59d61c57de9b5b5acb45663519937c85de211e1a5ea9a6f49d24a9655123",
+    "split": "calibration",
+    "start_ms": 0,
+    "end_ms": 20000,
+    "tags": [
+      "纯讲者"
+    ],
+    "expected_primaries": [],
+    "note": "两个候选均为讲者手持盒子的近景（带央视频/赢在AI+台标），是讲者反例；窗内穿插舞台全景（实体屏上先后可见Plantalk标题页与30%/50%页），约13s起切换为左幻灯片右讲者的画中画布局并持续到窗尾，但画中画段落内没有任何候选，故窗内无主图。"
+  },
+  {
+    "id": "PITCH-W2",
+    "source_hash": "88dd59d61c57de9b5b5acb45663519937c85de211e1a5ea9a6f49d24a9655123",
+    "split": "calibration",
+    "start_ms": 20000,
+    "end_ms": 62000,
+    "tags": [
+      "画中画",
+      "快切",
+      "单样本幻灯片"
+    ],
+    "expected_primaries": [
+      {
+        "slide_id": "slide_0003",
+        "file": "slides/raw/000000020000_0002.jpg",
+        "at_ms": 20000,
+        "sha256": "dd5030cd60f752d1c4547dbe48f7038829a3eba6c894bd3dfac0e80581b31c4f"
+      },
+      {
+        "slide_id": "slide_0005",
+        "file": "slides/raw/000000060000_0004.jpg",
+        "at_ms": 60000,
+        "sha256": "8cdbfde879556a677ccd97eabe1965f2f443486b3710e48843dbe864d6754799"
+      }
+    ],
+    "note": "三个候选均为画中画合成帧（左侧幻灯片+右侧讲者小窗+底部标语条与台标）。左侧30%/50%页从窗首稳定持续到约40.2s（25/30/35/39/40.1s参考帧确认），随后切为英文AI Overview页并稳定到窗尾（40.5/40.8/45/55/61s参考帧确认）。slide_0004@40s采样后约0.3s画面即被切走，属闪现，不作主图；slide_0003与slide_0005各为单样本，分别统领其画面区段。"
+  },
+  {
+    "id": "PITCH-W3",
+    "source_hash": "88dd59d61c57de9b5b5acb45663519937c85de211e1a5ea9a6f49d24a9655123",
+    "split": "calibration",
+    "start_ms": 80040,
+    "end_ms": 102000,
+    "tags": [
+      "画中画",
+      "稳定run"
+    ],
+    "expected_primaries": [
+      {
+        "slide_id": "slide_0006",
+        "file": "slides/raw/000000080040_0005.jpg",
+        "at_ms": 80040,
+        "sha256": "9b3604cfdf8963d7dde801786aa8b779f38059a70e733a7411bae905162d13e1"
+      }
+    ],
+    "note": "双样本run。80.04与100.04两样本及85/91/95/101s参考帧均为同一画中画合成帧：左侧「创始人经历：7年美国大宗农业」幻灯片（拖拉机田景与培训场景照片）+右侧讲者，仅讲者姿态微动；画面跨整个窗口稳定留存，80.04候选统领整段。"
+  },
+  {
+    "id": "PITCH-W4",
+    "source_hash": "88dd59d61c57de9b5b5acb45663519937c85de211e1a5ea9a6f49d24a9655123",
+    "split": "holdout",
+    "start_ms": 220040,
+    "end_ms": 242000,
+    "tags": [
+      "画中画",
+      "稳定run"
+    ],
+    "expected_primaries": [
+      {
+        "slide_id": "slide_0012",
+        "file": "slides/raw/000000220040_0012.jpg",
+        "at_ms": 220040,
+        "sha256": "655d2b761b4a318afbc4d6df2b5d94cab6cac65ffab3d1fecf01d7eada25b8f0"
+      }
+    ],
+    "note": "双样本run。220.04与240.04两样本及225/231/235/241s参考帧均为同一画中画合成帧：左侧「终极未来：具身园丁机器人的大脑」幻灯片（人形机器人与庭院照片）+右侧讲者，仅讲者姿态微动；画面跨整个窗口稳定留存，220.04候选统领整段。"
+  },
+  {
+    "id": "PITCH-W5",
+    "source_hash": "88dd59d61c57de9b5b5acb45663519937c85de211e1a5ea9a6f49d24a9655123",
+    "split": "holdout",
+    "start_ms": 280040,
+    "end_ms": 300080,
+    "tags": [
+      "画中画",
+      "纯讲者",
+      "A->B->A",
+      "单样本幻灯片"
+    ],
+    "expected_primaries": [
+      {
+        "slide_id": "slide_0014",
+        "file": "slides/raw/000000280040_0015.jpg",
+        "at_ms": 280040,
+        "sha256": "b47311b24ae85de450fe0409aa394906235b956b0dc0e6fc82992d59a731d0f2"
+      }
+    ],
+    "note": "280.04为画中画合成帧（左侧「读懂自然世界 感受万物有灵」+右侧讲者），283s参考帧仍是该布局，约284-285s切为舞台全景；slide_0014统领其约4-5s区段，是单样本正例。约292s切为讲者中近景（候选292880为纯讲者带台标，讲者反例，不作主图），约299.8s回到舞台全景（候选299880为实体屏+讲者的舞台镜头，非幻灯片画面，且距窗尾仅200ms）。舞台全景呈全景→讲者→全景的A->B->A回归。"
+  }
+]

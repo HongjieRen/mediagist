@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mediagist"
-version = "0.3.0"
+version = "0.4.0rc2"
 description = "Evidence-grounded learning material from long videos"
 requires-python = ">=3.10"
 dependencies = [
