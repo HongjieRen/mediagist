@@ -413,7 +413,12 @@ def main(browser_name="chrome"):
             assert page.input_value("#profile") == "talk"
             page.fill("#video", str(video))
             page.select_option("#profile", "")
-            page.uncheck("#do-transcribe")
+            page.select_option("#text-source", "subtitle")
+            page.wait_for_function('!document.getElementById("sub-opts").classList.contains("hidden")')
+            page.click("#mode-c2m-tab")
+            page.wait_for_function('!document.getElementById("import-c2m-panel").classList.contains("hidden")')
+            page.click("#mode-video-tab")
+            page.select_option("#text-source", "none")
             assert not page.is_checked("#do-ocr")
             with page.expect_response(lambda r: "/api/import" in r.url and r.request.method == "POST") as response:
                 page.click("#import-btn")

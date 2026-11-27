@@ -560,6 +560,9 @@ def serve(
     host: str = typer.Option("127.0.0.1", "--host"),
     port: int = typer.Option(8765, "--port"),
     config_file: Optional[Path] = typer.Option(None, "--config", "-c"),
+    course2md_root: Optional[Path] = typer.Option(
+        None, "--course2md-root", help="Optional course2md notes folder to browse in the workspace"
+    ),
     no_open: bool = typer.Option(False, "--no-open"),
 ) -> None:
     """Open the local study workspace (import, read, correct, export)."""
@@ -568,6 +571,7 @@ def serve(
     try:
         serve_mod.run(
             root, host=host, port=port, config_file=config_file,
+            course2md_root=course2md_root,
             open_browser=not no_open,
         )
     except Exception as exc:

@@ -95,18 +95,61 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
     <input id="search" type="text" placeholder="搜索当前材料…">
     <div id="projects"></div>
     <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
-    <div class="sub">导入新视频</div>
-    <input id="video" type="text" placeholder="/绝对路径/video.mp4">
-    <select id="profile" aria-label="画面提取预设">
-      <option value="">按配置文件</option>
-      <option value="talk" selected>talk · 路演/访谈/电视</option>
-      <option value="slides">slides · 讲座/课程/PPT</option>
-    </select>
-    <div class="sub">选择路演预设时最多识别 120 张，选择课程预设时不限张数；要保留配置文件中的识别上限，请选「按配置文件」。</div>
-    <label class="check"><input type="checkbox" id="do-transcribe" checked>语音转写（本地）</label>
-    <label class="check"><input type="checkbox" id="do-ocr">画面文字识别</label>
-    <label class="check"><input type="checkbox" id="do-enrich">模型整理成章节</label>
-    <button class="action primary" id="import-btn" style="width:100%">开始处理</button>
+    <div class="row" style="margin-bottom:8px">
+      <button class="tab active" id="mode-video-tab" type="button" style="padding:4px 8px;font-size:12px">本地视频</button>
+      <button class="tab" id="mode-c2m-tab" type="button" style="padding:4px 8px;font-size:12px">course2md 笔记</button>
+    </div>
+    <div id="import-video-panel">
+      <input id="video" type="text" placeholder="/绝对路径/video.mp4">
+      <select id="profile" aria-label="画面提取预设">
+        <option value="">按配置文件</option>
+        <option value="talk" selected>talk · 路演/访谈/电视</option>
+        <option value="slides">slides · 讲座/课程/PPT</option>
+      </select>
+      <div class="sub">选择路演预设时最多识别 120 张，选择课程预设时不限张数；要保留配置文件中的识别上限，请选「按配置文件」。</div>
+      <select id="text-source" aria-label="文字来源">
+        <option value="asr:auto" selected>语音识别 · 自动选择</option>
+        <option value="asr:sensevoice">语音识别 · SenseVoice（极速中文）</option>
+        <option value="asr:mlx-whisper">语音识别 · MLX Whisper</option>
+        <option value="subtitle">导入本地 VTT/SRT 字幕</option>
+        <option value="none">不生成文字（仅提取画面）</option>
+      </select>
+      <div id="asr-opts">
+        <select id="asr-lang" aria-label="转写语言">
+          <option value="auto" selected>语言 · 自动</option>
+          <option value="zh">语言 · 中文（zh）</option>
+          <option value="en">语言 · 英文（en）</option>
+        </select>
+      </div>
+      <div id="sub-opts" class="hidden">
+        <input id="subtitle-path" type="text" placeholder="/绝对路径/captions.vtt 或 .srt">
+        <label class="check"><input type="checkbox" id="rolling-vtt">滚动自动字幕（YouTube VTT）</label>
+      </div>
+      <label class="check" style="display:none"><input type="checkbox" id="do-transcribe" checked>语音转写（本地）</label>
+      <label class="check"><input type="checkbox" id="do-ocr">画面文字识别</label>
+      <label class="check"><input type="checkbox" id="do-enrich">模型整理成章节</label>
+      <button class="action primary" id="import-btn" style="width:100%">开始处理</button>
+    </div>
+    <div id="import-c2m-panel" class="hidden">
+      <div id="c2m-library-box" class="hidden">
+        <div class="row" style="justify-content:space-between;margin-bottom:4px">
+          <span class="sub" style="margin:0">笔记库</span>
+          <button class="action" id="c2m-refresh-btn" type="button" style="padding:2px 8px;font-size:12px">刷新列表</button>
+        </div>
+        <select id="c2m-select" aria-label="选择 course2md 笔记"></select>
+      </div>
+      <input id="c2m-note-dir" type="text" placeholder="/绝对路径/course2md/笔记目录">
+      <input id="c2m-video" type="text" placeholder="/绝对路径/对应的原视频.mp4">
+      <input id="c2m-receipt" type="text" placeholder="可选：run.json 回执路径">
+      <select id="c2m-profile" aria-label="course2md 画面预设">
+        <option value="">按配置文件</option>
+        <option value="talk">talk · 路演/访谈/电视</option>
+        <option value="slides" selected>slides · 讲座/课程/PPT</option>
+      </select>
+      <label class="check"><input type="checkbox" id="c2m-ocr">画面文字识别</label>
+      <label class="check"><input type="checkbox" id="c2m-enrich">模型整理成章节</label>
+      <button class="action primary" id="import-c2m-btn" style="width:100%">导入 course2md 笔记</button>
+    </div>
     <div class="sub" style="margin-top:10px">模型后端在配置文件 [enrich] 中设置；未配置时只生成证据整理版。</div>
   </aside>
   <main>
@@ -679,14 +722,75 @@ async function rebuild() {
   await pollJobs();
 }
 
+function syncTextSourceUI() {
+  const mode = $('text-source').value;
+  $('asr-opts').classList.toggle('hidden', !mode.startsWith('asr:'));
+  $('sub-opts').classList.toggle('hidden', mode !== 'subtitle');
+  $('do-transcribe').checked = mode.startsWith('asr:');
+}
+
+function setImportMode(mode) {
+  const isVideo = mode === 'video';
+  $('mode-video-tab').classList.toggle('active', isVideo);
+  $('mode-c2m-tab').classList.toggle('active', !isVideo);
+  $('import-video-panel').classList.toggle('hidden', !isVideo);
+  $('import-c2m-panel').classList.toggle('hidden', isVideo);
+}
+
+async function loadCourse2mdNotes() {
+  const data = await api('/api/course2md/notes');
+  const box = $('c2m-library-box');
+  const sel = $('c2m-select');
+  if (!data.configured) {
+    box.classList.add('hidden');
+    return;
+  }
+  box.classList.remove('hidden');
+  const items = data.notes || [];
+  sel.innerHTML = '<option value="">选择笔记（或下方手填路径）</option>' + items.map((n) => {
+    const dur = n.duration_ms ? ` · ${fmt(n.duration_ms)}` : '';
+    return `<option value="${esc(n.note_dir)}">${esc(n.title)} (${n.speech_count}段${dur})</option>`;
+  }).join('');
+}
+
 async function importVideo() {
   const video = $('video').value.trim();
   if (!video) return;
-  const payload = await api('/api/import', { method: 'POST', body: JSON.stringify({
-    video, profile: $('profile').value || null,
-    transcribe: $('do-transcribe').checked,
+  const source = $('text-source').value;
+  const body = {
+    video,
+    profile: $('profile').value || null,
     ocr: $('do-ocr').checked,
     enrich: $('do-enrich').checked,
+  };
+  if (source === 'subtitle') {
+    body.transcribe = false;
+    body.subtitles = $('subtitle-path').value.trim();
+    body.rolling_vtt = $('rolling-vtt').checked;
+  } else if (source.startsWith('asr:') && $('do-transcribe').checked) {
+    body.transcribe = true;
+    body.asr_provider = source.slice(4);
+    body.asr_language = $('asr-lang').value;
+  } else {
+    body.transcribe = false;
+  }
+  const payload = await api('/api/import', { method: 'POST', body: JSON.stringify(body) });
+  state.jobs.unshift(payload.job);
+  setTab('jobs');
+  await pollJobs();
+}
+
+async function importCourse2md() {
+  const noteDir = $('c2m-note-dir').value.trim();
+  const video = $('c2m-video').value.trim();
+  if (!noteDir || !video) return;
+  const payload = await api('/api/import/course2md', { method: 'POST', body: JSON.stringify({
+    note_dir: noteDir,
+    video,
+    receipt: $('c2m-receipt').value.trim() || null,
+    profile: $('c2m-profile').value || null,
+    ocr: $('c2m-ocr').checked,
+    enrich: $('c2m-enrich').checked,
   }) });
   state.jobs.unshift(payload.job);
   setTab('jobs');
@@ -703,6 +807,22 @@ $('player').addEventListener('durationchange', () => {
 });
 $('modal-save').addEventListener('click', () => saveEdit().catch((error) => alert(error.message)));
 $('import-btn').addEventListener('click', () => importVideo().catch((error) => alert(error.message)));
+$('import-c2m-btn').addEventListener('click', () => importCourse2md().catch((error) => alert(error.message)));
+$('mode-video-tab').addEventListener('click', () => setImportMode('video'));
+$('mode-c2m-tab').addEventListener('click', () => { setImportMode('c2m'); loadCourse2mdNotes().catch(() => {}); });
+$('c2m-refresh-btn').addEventListener('click', () => loadCourse2mdNotes().catch((error) => alert(error.message)));
+$('c2m-select').addEventListener('change', () => { if ($('c2m-select').value) $('c2m-note-dir').value = $('c2m-select').value; });
+$('text-source').addEventListener('change', syncTextSourceUI);
+$('do-transcribe').addEventListener('change', () => {
+  if (!$('do-transcribe').checked && $('text-source').value.startsWith('asr:')) {
+    $('text-source').value = 'none';
+    syncTextSourceUI();
+  } else if ($('do-transcribe').checked && $('text-source').value === 'none') {
+    $('text-source').value = 'asr:auto';
+    syncTextSourceUI();
+  }
+});
+syncTextSourceUI();
 $('rebuild-btn').addEventListener('click', () => rebuild().catch((error) => alert(error.message)));
 $('refresh-btn').addEventListener('click', () => loadProjects().catch((error) => alert(error.message)));
 $('export-btn').addEventListener('click', async () => {

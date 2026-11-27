@@ -482,6 +482,27 @@ def test_import_refuses_project_from_another_source(
         import_course2md(note, synthetic_video, other, Config())
 
 
+def test_list_notes_scans_library_and_skips_hidden_or_escaping_symlinks(
+    tmp_path: Path,
+) -> None:
+    from mediagist.importers.course2md import list_notes
+
+    lib = tmp_path / "library"
+    note1 = _write_note(lib / "local" / "lesson1")
+    # Hidden directory should be skipped.
+    _write_note(lib / ".course2md" / "work" / "ignored")
+    # Symlink escaping library_root should be skipped.
+    outside = _write_note(tmp_path / "outside_note")
+    escape_link = lib / "local" / "escape"
+    escape_link.symlink_to(outside, target_is_directory=True)
+
+    notes = list_notes(lib)
+    assert len(notes) == 1
+    assert notes[0]["note_dir"] == str(note1.resolve())
+    assert notes[0]["speech_count"] == 2
+    assert notes[0]["title"] == "Demo Lecture"
+
+
 @pytest.mark.parametrize(
     ("url", "expected"),
     [

@@ -109,6 +109,10 @@ class EnrichConfig(Section):
     neighbor_chars: int = 1200
 
 
+class Course2mdConfig(Section):
+    library_root: str = ""  # Optional directory of published course2md notes
+
+
 class Config(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -121,6 +125,7 @@ class Config(BaseModel):
     sensevoice: SenseVoiceConfig = SenseVoiceConfig()
     ocr: OcrConfig = OcrConfig()
     reading: ReadingConfig = ReadingConfig()
+    course2md: Course2mdConfig = Course2mdConfig()
     enrich: EnrichConfig = EnrichConfig()
 
     def apply_profile(self, name: str) -> "Config":

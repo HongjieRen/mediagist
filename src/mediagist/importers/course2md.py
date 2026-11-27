@@ -257,3 +257,65 @@ def import_course2md(
         force=False,
         resume=True,
     )
+
+
+def list_notes(library_root: Path, *, max_depth: int = 3) -> list[dict]:
+    """Read-only scan of published course2md note folders under *library_root*.
+
+    Skips hidden directories and symlinks escaping *library_root*.  Never follows
+    paths stored inside JSON payloads.
+    """
+    root = library_root.expanduser().resolve()
+    if not root.is_dir():
+        return []
+
+    notes: list[dict] = []
+
+    def scan(directory: Path, depth: int) -> None:
+        if depth > max_depth:
+            return
+        try:
+            entries = sorted(directory.iterdir(), key=lambda p: p.name)
+        except OSError:
+            return
+        manifest_path = directory / "manifest.json"
+        timeline_path = directory / "timeline.jsonl"
+        if manifest_path.is_file() and timeline_path.is_file():
+            try:
+                manifest_payload = _read_json_object(manifest_path, "manifest")
+                task_id = _non_blank(manifest_payload.get("task_id"))
+                if manifest_payload.get("schema") == UPSTREAM_SCHEMA and task_id is not None:
+                    meta_path = directory / "meta.json"
+                    meta = _read_json_object(meta_path, "meta") if meta_path.is_file() else {}
+                    duration = _finite_number(meta.get("duration"))
+                    speech_count = sum(
+                        1
+                        for line in timeline_path.read_text(encoding="utf-8").splitlines()
+                        if line.strip() and '"speech"' in line
+                    )
+                    notes.append(
+                        {
+                            "note_dir": str(directory),
+                            "task_id": task_id,
+                            "title": _non_blank(meta.get("title")) or directory.name,
+                            "extractor": _non_blank(meta.get("extractor")) or "local",
+                            "duration_ms": round(duration * 1000) if duration and duration > 0 else None,
+                            "speech_count": speech_count,
+                        }
+                    )
+            except (TranscriptError, OSError):
+                pass
+            return
+        for entry in entries:
+            if entry.name.startswith(".") or not entry.is_dir():
+                continue
+            try:
+                resolved = entry.resolve()
+            except OSError:
+                continue
+            if resolved != root and root not in resolved.parents:
+                continue
+            scan(resolved, depth + 1)
+
+    scan(root, 0)
+    return notes

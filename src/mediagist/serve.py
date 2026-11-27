@@ -22,11 +22,14 @@ from pathlib import Path
 from queue import Queue
 from typing import Any
 
-from . import __version__, export, knowledge, manifest, ocr as ocr_mod, project
+from . import __version__, asr_sensevoice, export, knowledge, manifest, ocr as ocr_mod, project
 from . import reading as reading_mod
-from . import revisions, transcribe as transcribe_mod, verify as verify_mod
+from . import revisions, subtitles as subtitles_mod, transcribe as transcribe_mod, verify as verify_mod
 from .config import Config
 from .enrich import EnrichmentCancelled, check_cancelled, resolve_provider
+from .fingerprint import file_hash
+from .importers import course2md as course2md_importer
+from .models import Transcript
 from .timeutil import ms_to_hms
 
 TOKEN_HEADER = "X-Mediagist-Token"
@@ -156,8 +159,12 @@ class JobManager:
             cfg = self.cfg.model_copy(deep=True)
             if job.get("profile"):
                 cfg.apply_profile(str(job["profile"]))
+            if job.get("asr_provider"):
+                cfg.transcribe.provider = str(job["asr_provider"])
+            if job.get("asr_language"):
+                cfg.transcribe.language = str(job["asr_language"])
             self._update(job, stage="extracting evidence")
-            project.process(
+            evidence = project.process(
                 video,
                 project_dir,
                 cfg,
@@ -166,7 +173,42 @@ class JobManager:
             )
             if job.get("cancel_requested"):
                 return
-            if job.get("transcribe"):
+            subtitles_raw = job.get("subtitles")
+            if subtitles_raw:
+                self._update(job, stage="importing subtitles")
+                subtitle_path = Path(str(subtitles_raw)).expanduser()
+                before = file_hash(subtitle_path)
+                segments = subtitles_mod.load_subtitles(
+                    subtitle_path,
+                    evidence.duration_ms,
+                    rolling_vtt=bool(job.get("rolling_vtt")),
+                )
+                if file_hash(subtitle_path) != before:
+                    raise transcribe_mod.TranscriptError(
+                        "subtitle file changed while it was being imported"
+                    )
+                req_cfg: dict[str, object] = {
+                    "subtitle_file": subtitle_path.name,
+                    "subtitle_sha256": before,
+                }
+                if job.get("rolling_vtt"):
+                    req_cfg["subtitle_rolling_vtt"] = True
+                transcript = Transcript(
+                    source_hash=evidence.source.content_hash,
+                    provider="subtitle",
+                    model="本地字幕",
+                    language=None,
+                    request_config=req_cfg,
+                    segments=segments,
+                )
+                transcribe_mod.save_external_transcript(
+                    project_dir,
+                    transcript,
+                    input_sha256=before,
+                    force=bool(job.get("force")),
+                    resume=True,
+                )
+            elif job.get("transcribe"):
                 self._update(job, stage="transcribing audio")
                 transcribe_mod.transcribe_project(
                     project_dir,
@@ -174,6 +216,25 @@ class JobManager:
                     cancelled=lambda: bool(job.get("cancel_requested")),
                     progress=lambda message: self._update(job, stage=message),
                 )
+            if job.get("cancel_requested"):
+                return
+            if job.get("ocr"):
+                self._update(job, stage="reading slides")
+                ocr_mod.ocr_project(project_dir, cfg)
+            check_cancelled(lambda: bool(job.get("cancel_requested")))
+            self._finish(project_dir, cfg, provider)
+        elif job["kind"] == "import_course2md":
+            note_dir = Path(job["note_dir"]).expanduser()
+            video = Path(job["video"]).expanduser()
+            receipt_raw = job.get("receipt")
+            receipt = Path(str(receipt_raw)).expanduser() if receipt_raw else None
+            cfg = self.cfg.model_copy(deep=True)
+            if job.get("profile"):
+                cfg.apply_profile(str(job["profile"]))
+            self._update(job, stage="importing course2md")
+            course2md_importer.import_course2md(
+                note_dir, video, project_dir, cfg, receipt=receipt
+            )
             if job.get("cancel_requested"):
                 return
             if job.get("ocr"):
@@ -224,10 +285,35 @@ def _safe_child(base: Path, relative: str) -> Path:
     return candidate
 
 
+def _unique_project_dir(root: Path, stem: str) -> tuple[str, Path]:
+    name = re.sub(r"[^\w\u4e00-\u9fff.-]+", "_", stem)[:60] or "project"
+    suffix = 1
+    base = name
+    while (root / name).exists():
+        suffix += 1
+        name = f"{base}_{suffix}"
+    return name, root / name
+
+
 class Server(ThreadingHTTPServer):
-    def __init__(self, address, handler, root: Path, cfg: Config) -> None:
+    def __init__(
+        self,
+        address,
+        handler,
+        root: Path,
+        cfg: Config,
+        *,
+        course2md_root: Path | None = None,
+    ) -> None:
         super().__init__(address, handler)
         self.root = root
+        self.cfg = cfg
+        configured = course2md_root or (
+            Path(cfg.course2md.library_root).expanduser()
+            if cfg.course2md.library_root.strip()
+            else None
+        )
+        self.course2md_root = configured.resolve() if configured else None
         self.token = secrets.token_urlsafe(18)
         self.jobs = JobManager(root, cfg)
         self.webapp = (Path(__file__).parent / "webapp.html").read_bytes()
@@ -337,6 +423,37 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True, "version": __version__})
                 return
             if not self._authorized():
+                return
+            if path == "/api/capabilities":
+                sv_status = asr_sensevoice.sensevoice_status(self.server.cfg.sensevoice.model_dir)
+                self._json(
+                    {
+                        "course2md_root": (
+                            str(self.server.course2md_root)
+                            if self.server.course2md_root
+                            else None
+                        ),
+                        "asr": {
+                            "mlx_whisper": transcribe_mod._has_mlx_whisper(),
+                            "sensevoice_package": sv_status["package_installed"],
+                            "sensevoice_ready": sv_status["ready"],
+                        },
+                        "profiles": ["talk", "slides"],
+                    }
+                )
+                return
+            if path == "/api/course2md/notes":
+                if self.server.course2md_root is None:
+                    self._json({"configured": False, "notes": []})
+                    return
+                notes = course2md_importer.list_notes(self.server.course2md_root)
+                self._json(
+                    {
+                        "configured": True,
+                        "root": str(self.server.course2md_root),
+                        "notes": notes,
+                    }
+                )
                 return
             if path == "/api/projects":
                 names = sorted(
@@ -462,15 +579,17 @@ class Handler(BaseHTTPRequestHandler):
                 if not video.is_file():
                     self._error(HTTPStatus.BAD_REQUEST, f"video not found: {video}")
                     return
-                name = re.sub(r"[^\w\u4e00-\u9fff.-]+", "_", video.stem)[:60]
-                if not name:
-                    name = "project"
-                suffix = 1
-                base = name
-                while (self.server.root / name).exists():
-                    suffix += 1
-                    name = f"{base}_{suffix}"
-                project_dir = self.server.root / name
+                subtitles_raw = str(payload.get("subtitles") or "").strip()
+                rolling_vtt = bool(payload.get("rolling_vtt"))
+                if subtitles_raw:
+                    subtitle_path = Path(subtitles_raw).expanduser()
+                    if not subtitle_path.is_file():
+                        self._error(HTTPStatus.BAD_REQUEST, f"subtitle file not found: {subtitle_path}")
+                        return
+                elif rolling_vtt:
+                    self._error(HTTPStatus.BAD_REQUEST, "rolling_vtt requires a subtitles path")
+                    return
+                name, project_dir = _unique_project_dir(self.server.root, video.stem)
                 job = self.server.jobs.submit(
                     {
                         "kind": "import",
@@ -478,7 +597,44 @@ class Handler(BaseHTTPRequestHandler):
                         "name": name,
                         "video": str(video),
                         "profile": payload.get("profile") or None,
-                        "transcribe": bool(payload.get("transcribe")),
+                        "transcribe": bool(payload.get("transcribe")) and not subtitles_raw,
+                        "asr_provider": payload.get("asr_provider") or None,
+                        "asr_language": payload.get("asr_language") or None,
+                        "subtitles": subtitles_raw or None,
+                        "rolling_vtt": rolling_vtt,
+                        "ocr": bool(payload.get("ocr")),
+                        "enrich": bool(payload.get("enrich")),
+                        "force": bool(payload.get("force")),
+                    }
+                )
+                self._json({"job": job})
+                return
+            if path == "/api/import/course2md":
+                note_dir = Path(str(payload.get("note_dir", ""))).expanduser()
+                video = Path(str(payload.get("video", ""))).expanduser()
+                if not note_dir.is_dir() or not (note_dir / "timeline.jsonl").is_file():
+                    self._error(
+                        HTTPStatus.BAD_REQUEST,
+                        f"course2md note directory not found or missing timeline.jsonl: {note_dir}",
+                    )
+                    return
+                if not video.is_file():
+                    self._error(HTTPStatus.BAD_REQUEST, f"video not found: {video}")
+                    return
+                receipt_raw = str(payload.get("receipt") or "").strip()
+                if receipt_raw and not Path(receipt_raw).expanduser().is_file():
+                    self._error(HTTPStatus.BAD_REQUEST, f"receipt not found: {receipt_raw}")
+                    return
+                name, project_dir = _unique_project_dir(self.server.root, video.stem)
+                job = self.server.jobs.submit(
+                    {
+                        "kind": "import_course2md",
+                        "project": str(project_dir),
+                        "name": name,
+                        "note_dir": str(note_dir),
+                        "video": str(video),
+                        "receipt": receipt_raw or None,
+                        "profile": payload.get("profile") or None,
                         "ocr": bool(payload.get("ocr")),
                         "enrich": bool(payload.get("enrich")),
                         "force": bool(payload.get("force")),
@@ -649,6 +805,7 @@ def run(
     host: str = "127.0.0.1",
     port: int = 8765,
     config_file: Path | None = None,
+    course2md_root: Path | None = None,
     open_browser: bool = True,
 ) -> None:
     if host not in {"127.0.0.1", "localhost", "::1"}:
@@ -656,7 +813,7 @@ def run(
     root = root.expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
     cfg = Config.load(config_file)
-    server = Server((host, port), Handler, root, cfg)
+    server = Server((host, port), Handler, root, cfg, course2md_root=course2md_root)
     url = f"http://{host}:{port}/?token={server.token}"
     print(f"mediagist workspace: {url}")
     print("keep this token private; the server stops when this process exits")

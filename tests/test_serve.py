@@ -338,3 +338,105 @@ def test_webapp_is_served(workspace) -> None:
     assert status == 200
     assert b"mediagist" in payload
     assert b"X-Mediagist-Token" in payload
+    assert b"import-c2m-btn" in payload
+    assert b"subtitle-path" in payload
+
+
+def _wait_job(base_url: str, token: str, job_id: str) -> dict:
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        _, payload, _ = _call(base_url, "/api/jobs", token=token)
+        job = next(item for item in payload["jobs"] if item["id"] == job_id)
+        if job["status"] in {"done", "failed", "cancelled"}:
+            return job
+        time.sleep(0.1)
+    raise AssertionError(f"job {job_id} timed out")
+
+
+def test_capabilities_and_course2md_notes_and_imports(
+    synthetic_video: Path, tmp_path: Path
+) -> None:
+    root = tmp_path / "ws"
+    root.mkdir()
+    lib = tmp_path / "c2m_lib"
+    note = lib / "local" / "lec1"
+    note.mkdir(parents=True)
+    (note / "manifest.json").write_text(
+        json.dumps({"schema": 2, "task_id": "t-1"}), encoding="utf-8"
+    )
+    (note / "meta.json").write_text(
+        json.dumps({"title": "测试课程", "duration": 6.0}), encoding="utf-8"
+    )
+    (note / "timeline.jsonl").write_text(
+        json.dumps({"type": "speech", "start": 0.2, "end": 1.8, "text": "第一句"})
+        + "\n",
+        encoding="utf-8",
+    )
+
+    server = serve.Server(
+        ("127.0.0.1", 0), serve.Handler, root, Config(), course2md_root=lib
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        status, caps, _ = _call(base_url, "/api/capabilities", token=server.token)
+        assert status == 200
+        assert caps["course2md_root"] == str(lib.resolve())
+
+        status, listing, _ = _call(base_url, "/api/course2md/notes", token=server.token)
+        assert status == 200 and listing["configured"] is True
+        assert len(listing["notes"]) == 1
+
+        # 1. Import via local VTT subtitles
+        vtt = tmp_path / "sub.vtt"
+        vtt.write_text("WEBVTT\n\n00:00:00.200 --> 00:00:01.600\n字幕句\n", encoding="utf-8")
+        status, sub_resp, _ = _call(
+            base_url,
+            "/api/import",
+            method="POST",
+            body={
+                "video": str(synthetic_video),
+                "profile": "slides",
+                "transcribe": False,
+                "subtitles": str(vtt),
+                "rolling_vtt": False,
+            },
+            token=server.token,
+        )
+        assert status == 200
+        job_sub = _wait_job(base_url, server.token, sub_resp["job"]["id"])
+        assert job_sub["status"] == "done", job_sub
+        _, tr_sub, _ = _call(
+            base_url, f"/api/transcript?name={job_sub['name']}", token=server.token
+        )
+        assert (
+            tr_sub["source_label"] == "本地字幕"
+            and tr_sub["segments"][0]["text"] == "字幕句"
+        )
+
+        # 2. Import via course2md note directory
+        status, c2m_resp, _ = _call(
+            base_url,
+            "/api/import/course2md",
+            method="POST",
+            body={
+                "note_dir": str(note),
+                "video": str(synthetic_video),
+                "profile": "slides",
+            },
+            token=server.token,
+        )
+        assert status == 200
+        job_c2m = _wait_job(base_url, server.token, c2m_resp["job"]["id"])
+        assert job_c2m["status"] == "done", job_c2m
+        _, tr_c2m, _ = _call(
+            base_url, f"/api/transcript?name={job_c2m['name']}", token=server.token
+        )
+        assert (
+            "course2md" in tr_c2m["source_label"]
+            and tr_c2m["segments"][0]["text"] == "第一句"
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
