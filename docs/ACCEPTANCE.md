@@ -211,7 +211,7 @@ python3 tests/browser_workspace.py --browser webkit
 
 上述为旧构件记录，不是 ASR/OCR 精度、跨平台或语义质量验收。当前候选以本节下方的 SHA-256 为准。
 
-## 当前首发候选：macOS arm64 / Chrome
+## 历史首发候选（0.3.0）：macOS arm64 / Chrome
 
 **可交付范围：** macOS arm64、Python 3.12.11、系统 Chrome、本地单用户证据整理版。语义模式仍非默认；不宣称 ASR/OCR 准确率、跨平台或无缓存首装通过。Git 标签已推送，wheel 未公开发布。
 
@@ -331,9 +331,32 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 - **裁决三，OCR 排队预算回放：不推荐预算化。** 排序预算只保留 8/14 个无预算词项（<90%），并丢失了均匀基线已识别的槽位 0、2、4。
 - 后续：`v0.4.0` 发布后，先跑 `ocr_speed_ab.py`（`det960`、`mobile`）摸清提速上限，再据实测单张耗时设计按需高清 OCR。当前仅为诊断结论，不改 OCR 默认范围。
 
+### 中文 ASR 离线对比实验（2026-11-27，未产品化）
+
+脚本、模型与完整评分记录留在本机忽略目录 `.work/asr-zh-eval/`（`ab_eval.py`、`onnx_eval.py`）。对照素材为 `pitch-second-pass`（5 分钟清晰普通话）和 `zh-course`（121.4 分钟重口音论文报告）；`whisper-small-mlx` 复用既有关联转写与归档耗时，其余三款均断网离线实跑（`course2md` 使用 `sandbox-exec (deny network*)`）。
+
+| 模型 | pitch 耗时 (RTF) | zh-course 耗时 (RTF) | zh 循环 | zh 漏段 (>10s) | zh 繁体 |
+|---|---|---|---|---|---|
+| `whisper-small-mlx`（归档） | 20.5s (0.068) | 574.0s / 9.6m (0.079) | 10 次 / 346.9s（含 `好`×104、`m`×103） | 39.7s | 8.12% |
+| `course2md Qwen3-ASR-1.7B-MLX-8bit` | 78.7s (0.262) | 1829.9s / 30.5m (0.251) | 5 次 / 40.7s（口语停顿，无死循环） | 0.0s | 0.05% |
+| `sherpa-onnx SenseVoiceSmall INT8` | 11.1s (0.037) | 261.9s / 4.4m (0.036) | 5 次 / 31.3s（口语停顿，无死循环） | 120.5s | 0% |
+| `sherpa-onnx Paraformer-zh INT8 + 标点` | 8.1s (0.027) | 192.9s / 3.2m (0.027) | 4 次 / 16.1s（口语停顿，无死循环） | 120.5s | 0% |
+
+- **双盲 A/B（零打字，不计算绝对 CER）**：`small` vs `qwen3`（12s 中点切窗）：pitch `qwen3` 4 胜 1 负 1 平；zh-course `qwen3` 6 胜 5 负 1 平（`small` 胜出的 W02/W03/W08 为 `qwen3` 长句中点落在窗外的截断效应，非漏转）。
+- **三路按时间重叠盲评**（`qwen3` vs `sensevoice` vs `paraformer`，pitch 6 窗 + zh-course 12 窗，共 18 窗）：`qwen3` 合计 **10 胜 0 负 8 平**（pitch 4 胜 2 平，zh-course 6 胜 6 平）；三者全部 **18/18 评为可用**。
+- **宽松 VAD 诊断（`sensevoice-v2`，`threshold=0.25, min_silence=0.5`）**：在 `pitch` 确认找回原本因 `threshold=0.5` 丢失的 W06 轻声句（`把有用和有趣这两个点相结合`），但片段合并为 15 秒长段（71 → 27 段）导致推理变慢 4.5 倍（`11.1s` → `50.8s`，RTF 0.169）；`zh-course` 运行至 600s 超时中止。后续在 `v0.4.1` 产品化时需限制最大分块长度并按时长分批。
+- **结论**：`whisper-small-mlx` 不适合中文讲座；配置默认 `whisper-large-v3-turbo` 仍未验收；`course2md Qwen3-ASR-1.7B` 为本机最高中文质量上限（可通过 `mediagist import course2md` 接入），`SenseVoiceSmall INT8`（2 小时约 4.4 分钟、单文件自带标点与 ITN）是 `v0.4.1` 最有潜力的快跑本地候选。
+
 ### 门禁与限制
 
 - 阶段 2 收口：`ruff`、`mypy src/mediagist` 通过，全量 pytest 317 项通过；`tests/browser_workspace.py --browser chrome` 通过。阶段 3：`terms-venv` 下 `test_suggest.py` 26 项、`test_serve.py` 11 项通过。
 - 未验证：真实滚动自动字幕轨道的端到端去重（2026-11-25 拉到的是人工 CC 形态；滚动形状只有合成 fixture）、真实素材的阅读版图文质量泛化、真实 ASR 的错误率、跨浏览器 seek 行为（只测 Chrome）。工作台的项目级锁只在单进程内生效，不宣称两进程并发写同一项目安全。
 
 复核补测：字幕、course2md 导入和阅读缓存定向回归共 99 项通过；用已下载的在线样本及回执重新导入，33 段并通过 `verify`。Chrome 增加慢项目切换场景：新项目的转写请求尚未返回时，旧项目标题和正文保持一致；加载完成后同时切换。此次未重跑模型或重新下载字幕。
+
+## 0.4.0 正式版门禁
+
+**可交付范围：** macOS arm64、系统 Chrome、本地单用户证据整理与阅读工作台（含外部 VTT/SRT 与 `course2md` 原始时间线导入、阅读版 `reading-4` 与 OCR 术语建议）。语义整理质量、跨平台、`whisper-large-v3-turbo` 中文表现与无缓存首装仍未验收。
+
+- 构件：`dist/mediagist-0.4.0-py3-none-any.whl`，SHA-256 `f54b80692d2bf398c1c45c04d48d4d0bb88d8c0d4c42b5960ba7c01f2df803f3`。
+- 门禁：`pytest` **393 项通过**，总覆盖率 **88.46%**（门槛 80%）；`ruff check src tests`、`mypy src/mediagist --ignore-missing-imports` 通过；`python3 tests/browser_workspace.py --browser chrome` 通过。
