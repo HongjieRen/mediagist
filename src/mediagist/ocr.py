@@ -29,10 +29,16 @@ class OcrProvider(Protocol):
         """Return ``[{text, score, box}]`` for one image."""
 
 
+# Extra keyword arguments for ``PaddleOCR(...)``.  Empty keeps Paddle's own
+# pipeline defaults.  When non-empty they are recorded in every OCR page and
+# in the OCR stage fingerprint, so results from different pipelines never mix.
+PADDLE_OPTIONS: dict[str, object] = {}
+
+
 class PaddleOcrProvider:
     name = "paddleocr"
 
-    def __init__(self, lang: str) -> None:
+    def __init__(self, lang: str, options: dict[str, object] | None = None) -> None:
         try:
             from paddleocr import PaddleOCR
         except ImportError as exc:  # pragma: no cover - host dependent
@@ -41,7 +47,8 @@ class PaddleOcrProvider:
                 "with: python -m pip install paddleocr"
             ) from exc
         self.lang = lang
-        self.engine = PaddleOCR(lang=lang)
+        self.options = dict(PADDLE_OPTIONS if options is None else options)
+        self.engine = PaddleOCR(lang=lang, **self.options)
 
     def read(self, path: Path) -> list[dict]:
         raw = None
@@ -132,6 +139,14 @@ def _select_slides(
     return chosen, len(slides) - len(chosen)
 
 
+def _engine_options(provider: OcrProvider | None) -> dict[str, object]:
+    """Pipeline options the run will use: the injected provider's own
+    ``options`` if it has any, otherwise what ``resolve_provider`` passes."""
+    if provider is None:
+        return dict(PADDLE_OPTIONS)
+    return dict(getattr(provider, "options", {}) or {})
+
+
 def resolve_provider(cfg: Config) -> OcrProvider:
     provider = cfg.ocr.provider.lower()
     if provider in {"auto", "paddleocr", "paddle"}:
@@ -155,16 +170,21 @@ def ocr_project(
         raise OcrError("no slides available for OCR")
 
     selected, skipped = _select_slides(slides, evidence.duration_ms, cfg.ocr.max_slides)
+    engine_options = _engine_options(provider)
+    extra: dict = {
+        "slides": stable_hash([slide.model_dump(mode="json") for slide in slides]),
+        "selected": [
+            (slide.slide_id, file_hash(project_root / slide.file))
+            for slide in selected if (project_root / slide.file).is_file()
+        ],
+    }
+    if engine_options:
+        # Only present when set, so existing default-pipeline results stay current.
+        extra["engine_options"] = engine_options
     fingerprint = stage_fingerprint(
         source=evidence.source,
         stage_config=cfg.section("ocr"),
-        extra={
-            "slides": stable_hash([slide.model_dump(mode="json") for slide in slides]),
-            "selected": [
-                (slide.slide_id, file_hash(project_root / slide.file))
-                for slide in selected if (project_root / slide.file).is_file()
-            ],
-        },
+        extra=extra,
     )
     index_path = project_root / "ocr" / "index.json"
     state = checkpoint.load(project_root)
@@ -234,6 +254,8 @@ def ocr_project(
                 "lines": lines,
                 "text": text,
             }
+            if engine_options:
+                payload["engine_options"] = engine_options
             target = output_dir / f"{slide.slide_id}.json"
             checkpoint.atomic_write_json(target, payload)
             index[slide.slide_id] = str(target.relative_to(project_root))
@@ -247,20 +269,20 @@ def ocr_project(
                     )
                 )
 
-        checkpoint.atomic_write_json(
-            index_path,
-            {
-                "schema_version": 2,
-                "source_hash": evidence.source.content_hash,
-                "engine": active.name,
-                "language": cfg.ocr.lang,
-                "total_slides": len(slides),
-                "selected_slides": len(selected),
-                "skipped_slides": skipped,
-                "warnings": [issue.model_dump(mode="json") for issue in warnings],
-                "slides": index,
-            },
-        )
+        index_payload: dict = {
+            "schema_version": 2,
+            "source_hash": evidence.source.content_hash,
+            "engine": active.name,
+            "language": cfg.ocr.lang,
+            "total_slides": len(slides),
+            "selected_slides": len(selected),
+            "skipped_slides": skipped,
+            "warnings": [issue.model_dump(mode="json") for issue in warnings],
+            "slides": index,
+        }
+        if engine_options:
+            index_payload["engine_options"] = engine_options
+        checkpoint.atomic_write_json(index_path, index_payload)
     except Exception as exc:
         checkpoint.fail(project_root, state, "ocr", fingerprint, str(exc))
         raise OcrError(f"OCR failed: {exc}") from exc
