@@ -13,7 +13,7 @@ from typer.testing import CliRunner
 from mediagist import checkpoint, manifest, ocr as ocr_mod, ocr_vision, reading, suggest, verify
 from mediagist.cli import app
 from mediagist.config import Config
-from mediagist.fingerprint import file_hash, sha256_content
+from mediagist.fingerprint import sha256_content
 from mediagist.models import (
     EvidenceManifest,
     SlideInfo,
