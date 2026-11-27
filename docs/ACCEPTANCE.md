@@ -370,3 +370,17 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
   - `zh-course`（121.4 分钟重口音论文报告）：**165.8s / 2 分 46 秒**（RTF **0.0228**），`segs=2320`，`chars=32260`，`uncov=60.4s`（较此前 `120.5s` 减半），`loops=4`（无死循环），此前漏检的 5 个窗口（W06/W03/W04/W10/W12）全部恢复语音识别。
 - 构件：`dist/mediagist-0.4.1-py3-none-any.whl`，SHA-256 `1a4a5b4e9e9e8abd7d93cbe42229d707dc934efad1ce7fb6e9a6ab6986703af2`。
 - 门禁：`pytest` **402 项通过**，总覆盖率 **88.43%**（门槛 80%）；`ruff check src tests`、`mypy src/mediagist --ignore-missing-imports` 通过；`python3 tests/browser_workspace.py --browser chrome` 通过。
+
+## 0.4.2 正式版门禁
+
+**可交付范围：** 在 `0.4.1` 基础上新增 macOS Apple Vision OCR provider（`--provider vision`，`swiftc` 编译缓存 + `--stdin` 常驻模式，零 pip 依赖）与按需高清 OCR 全链路（单张 `mediagist ocr --at-ms` / `POST /api/ocr/frame`、阅读主图批量 `mediagist ocr --reading-hd` / `POST /api/ocr/reading-hd`、`reading.py` 高清图与文本回填、`suggest.py` 帧级高清术语建议、`verify.py` 完整性校验）。
+
+- **离线 OCR 提速盲测与门禁裁决（断网 `sandbox-exec`）：**
+  - 24 槽 / 14 冻结词项（2 轮）：`PaddleOCR default/native` 中位 **3.7885s**（14/14 命中，空 6/48）；`Apple Vision/native` 中位 **0.1222s**（**31.0×** 提速，空 6/48，命中 **12/14**，漏槽 10 `HydroLock`→`HydroLork`、槽 16 `屡屡受挫`→`腰展受挫`）。
+  - 30 张代表图 `ocr_speed_ab.py`（2 轮）：`PaddleOCR default` 中位 **2.901s**（空 5/30）；`nopre` 中位 **2.329s**（`0.803x`，sim `0.807/0.000`）；`nopre-det960` 中位 **3.385s**（`1.167x`，sim `0.800/0.000`）；`Apple Vision` 中位 **0.1157s**（**25.1×** 提速，空 4/30）。
+  - **裁决**：`Apple Vision` 未达 14/14 零丢失门禁，`nopre` / `nopre-det960` 未达 `ocr_speed_ab.py` 门禁，因此 `ocr.provider = "auto"` 保持优先 `PaddleOcrProvider`（`PADDLE_OPTIONS = {}`，未安装 `paddleocr` 时 macOS 回退 `AppleVisionOcrProvider`），并暴露 `--provider vision | paddleocr`。
+- **真实素材端到端按需高清 OCR 实测**：
+  - `zh-course`（121.4 分钟，63 张阅读主图，`--reading-hd --provider vision`）：总耗时 **20.92s**（抽帧 + OCR + 重建阅读版），`verify` 零错误。
+  - `pitch-second-pass`（单帧 `at_ms=20000`，`--provider vision`）：耗时 **0.227s**，识别 8 行，`verify` 零错误。
+- 构件：`dist/mediagist-0.4.2-py3-none-any.whl`，SHA-256 `2c9e4d5baf39f3c1463eb9273fc2b07c4e8a4c5305b7dbf40941c045582256c4`。
+- 门禁：`pytest` **410 项通过**，总覆盖率 **87.73%**（门槛 80%）；`ruff check src tests`、`mypy src/mediagist --ignore-missing-imports` 通过；`python3 tests/browser_workspace.py --browser chrome`（含阅读页 `.hd-ocr-btn` 实测与 375px 无溢出）通过。

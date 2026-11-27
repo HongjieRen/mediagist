@@ -20,7 +20,7 @@
 
 ## 快速开始
 
-macOS arm64 / Chrome 本地证据整理版：当前正式版门禁与构件信息见 [0.4.1 正式版门禁](docs/ACCEPTANCE.md#041-正式版门禁)（历史 0.3.0 / 0.4.0 说明保留在同文档）。以下 editable 安装面向源码开发。
+macOS arm64 / Chrome 本地证据整理版：当前正式版门禁与构件信息见 [0.4.2 正式版门禁](docs/ACCEPTANCE.md#042-正式版门禁)（历史版本说明保留在同文档）。以下 editable 安装面向源码开发。
 
 在项目根目录运行。需要 Python 3.10+，并确保 `ffmpeg` 和 `ffprobe` 在 `PATH` 上。
 
@@ -69,6 +69,9 @@ mediagist transcribe out/ --from-subtitles captions.vtt --rolling-vtt
 # 已导入的项目可用原文件加 --rolling-vtt 重跑，指纹变化会触发重新导入
 mediagist import course2md NOTE_DIR --media video.mp4 -o out --receipt run.json
 mediagist ocr out/ --max-slides 20
+mediagist ocr out/ --reading-hd            # 仅对阅读版主图提取原分辨率帧并 OCR
+mediagist ocr out/ --at-ms 840533          # 单张按需高清帧提取 + OCR
+mediagist ocr out/ --provider vision       # macOS 内置 Apple Vision OCR（零下载、快 25-31 倍）
 mediagist knowledge out/                    # 证据整理版
 mediagist knowledge out/ --enrich           # 语义整理版（需配置模型）
 mediagist export out/                       # 知识页 + 阅读版
@@ -238,7 +241,7 @@ python3 tests/browser_workspace.py --browser firefox
 python3 tests/browser_workspace.py --browser webkit
 ```
 
-当前 `0.4.1` 正式版 macOS 回归：**402 项测试通过，总覆盖率 88.43%**（门槛 80%）；`ruff`、`mypy` 与系统 Chrome 合成回归通过。测试覆盖：
+当前 `0.4.2` 正式版 macOS 回归：**410 项测试通过，总覆盖率 87.73%**（门槛 80%）；`ruff`、`mypy` 与系统 Chrome 合成回归通过。测试覆盖：
 
 - 时间线、重复/跨章节画面、延迟音轨；
 - 缓存内容变更、损坏产物、旧源隔离；
