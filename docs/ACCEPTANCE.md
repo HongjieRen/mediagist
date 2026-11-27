@@ -360,3 +360,13 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 
 - 构件：`dist/mediagist-0.4.0-py3-none-any.whl`，SHA-256 `f54b80692d2bf398c1c45c04d48d4d0bb88d8c0d4c42b5960ba7c01f2df803f3`。
 - 门禁：`pytest` **393 项通过**，总覆盖率 **88.46%**（门槛 80%）；`ruff check src tests`、`mypy src/mediagist --ignore-missing-imports` 通过；`python3 tests/browser_workspace.py --browser chrome` 通过。
+
+## 0.4.1 正式版门禁
+
+**可交付范围：** 在 `0.4.0` 基础上新增本地快速中文 ASR（`sherpa-onnx` `SenseVoiceSmall INT8` + `Silero VAD` 分批推理，可选依赖 `.[asr-zh]` 与 `mediagist models download sensevoice`）以及工作台（`mediagist serve`）完整导入能力（`--course2md-root` 浏览/导入 `course2md` 笔记、本地 VTT/SRT 字幕与 `--rolling-vtt`、ASR provider 与语言选择）。语义整理质量、跨平台、`whisper-large-v3-turbo` 中文表现与按需高清 OCR 仍未纳入本次发布。
+
+- 真实素材实测（`SherpaSenseVoiceProvider`，断网离线，`.work/asr-zh-eval/`）：
+  - `pitch-second-pass`（5 分钟清晰普通话）：**11.5s**（RTF **0.0384**），`segs=113`，`chars=1408`，`uncov=0.0s`，`loops=0`，找回 W06 轻声句。
+  - `zh-course`（121.4 分钟重口音论文报告）：**165.8s / 2 分 46 秒**（RTF **0.0228**），`segs=2320`，`chars=32260`，`uncov=60.4s`（较此前 `120.5s` 减半），`loops=4`（无死循环），此前漏检的 5 个窗口（W06/W03/W04/W10/W12）全部恢复语音识别。
+- 构件：`dist/mediagist-0.4.1-py3-none-any.whl`，SHA-256 `1a4a5b4e9e9e8abd7d93cbe42229d707dc934efad1ce7fb6e9a6ab6986703af2`。
+- 门禁：`pytest` **402 项通过**，总覆盖率 **88.43%**（门槛 80%）；`ruff check src tests`、`mypy src/mediagist --ignore-missing-imports` 通过；`python3 tests/browser_workspace.py --browser chrome` 通过。

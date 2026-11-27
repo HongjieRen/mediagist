@@ -20,7 +20,7 @@
 
 ## 快速开始
 
-macOS arm64 / Chrome 本地证据整理版：当前正式版门禁与构件信息见 [0.4.0 正式版门禁](docs/ACCEPTANCE.md#040-正式版门禁)（历史 0.3.0 说明保留在同文档）。以下 editable 安装面向源码开发。
+macOS arm64 / Chrome 本地证据整理版：当前正式版门禁与构件信息见 [0.4.1 正式版门禁](docs/ACCEPTANCE.md#041-正式版门禁)（历史 0.3.0 / 0.4.0 说明保留在同文档）。以下 editable 安装面向源码开发。
 
 在项目根目录运行。需要 Python 3.10+，并确保 `ffmpeg` 和 `ffprobe` 在 `PATH` 上。
 
@@ -30,8 +30,9 @@ source .venv/bin/activate
 python -m pip install -e '.[dev]'
 
 # 可选：真实语音识别与 OCR
-# python -m pip install -e '.[asr]'
-# python -m pip install -e '.[ocr]'   # 同时安装 PaddleOCR 和 PaddlePaddle
+# python -m pip install -e '.[asr-zh]'  # 本地快速中文 SenseVoiceSmall (sherpa-onnx)
+# python -m pip install -e '.[asr]'     # MLX Whisper
+# python -m pip install -e '.[ocr]'     # 同时安装 PaddleOCR 和 PaddlePaddle
 
 mediagist doctor
 ```
@@ -39,12 +40,12 @@ mediagist doctor
 ### 一条命令打开工作台
 
 ```bash
-mediagist serve --root "/path/to/learning-projects"
+mediagist serve --root "/path/to/learning-projects" --course2md-root "/path/to/course2md-notes"
 ```
 
 浏览器会打开 `http://127.0.0.1:8765/?token=...`。页面里可以：
 
-1. 输入视频绝对路径。默认 `talk`（OCR 上限 120 张）；`slides` 不限张数。要保留配置文件中的上限，选择「按配置文件」。
+1. 导入本地视频（可选 `auto` / `sensevoice` / `mlx-whisper` 转写与语言，或直接导入本地 `.vtt`/`.srt` 字幕与 `--rolling-vtt` 滚动去重），或切换到「course2md 笔记」标签浏览并一键导入已处理的 `course2md` 笔记目录。默认 `talk`（OCR 上限 120 张）；`slides` 不限张数。要保留配置文件中的上限，选择「按配置文件」。
 2. 勾选转写、OCR、模型整理。
 3. 查看阶段进度、请求取消；失败后可用同一路径重新导入，CLI 会复用有效阶段。
 4. 阅读总览、章节、单元和图示。
@@ -59,6 +60,8 @@ mediagist serve --root "/path/to/learning-projects"
 
 ```bash
 mediagist process video.mp4 -o out --profile talk
+mediagist models download sensevoice         # 显式下载 SenseVoiceSmall INT8 与 Silero VAD
+mediagist transcribe out/ --provider sensevoice --language zh
 mediagist transcribe out/ --model mlx-community/whisper-small-mlx --language zh
 mediagist transcribe out/ --from-subtitles captions.vtt   # 本地 VTT/SRT 导入，不跑 ASR
 mediagist transcribe out/ --from-subtitles captions.vtt --rolling-vtt
@@ -235,7 +238,7 @@ python3 tests/browser_workspace.py --browser firefox
 python3 tests/browser_workspace.py --browser webkit
 ```
 
-当前 `0.4.0` 正式版 macOS 回归：**393 项测试通过，总覆盖率 88.46%**（门槛 80%）；`ruff`、`mypy` 与系统 Chrome 合成回归通过。测试覆盖：
+当前 `0.4.1` 正式版 macOS 回归：**402 项测试通过，总覆盖率 88.43%**（门槛 80%）；`ruff`、`mypy` 与系统 Chrome 合成回归通过。测试覆盖：
 
 - 时间线、重复/跨章节画面、延迟音轨；
 - 缓存内容变更、损坏产物、旧源隔离；
@@ -259,7 +262,7 @@ python3 tests/browser_workspace.py --browser webkit
 ## 当前限制
 
 1. **本地语义质量尚未达标**：Qwen2.5-7B 4bit 搭配 Whisper small 在历史验收和新版路演原始转写复验中均未达到内容通过线；识别错字仍可能进入正文，部分重要内容依然遗漏。Qwen2.5-14B 固定 revision 的 enrich-v5 诊断同样未过闸门（路演原始宽松最多 3/9、开场原始最多 3/6）。Qwen2.5-32B 固定候选收尾时下载技术阻塞，未运行、未评，不判通过或失败。本地证据整理可用，但这些组合都不是已验收的自动手册后端。其他模型及云端仍未验收，详见 `docs/ACCEPTANCE.md`。
-2. **长视频与离线中文 ASR 限制**：5.18 小时素材约 27 分 19 秒完成提取、ASR、12 张 OCR 和骨架导出，音轨阶段恢复通过，全片语义生成未运行。中文对比显示 `whisper-small-mlx` 存在明显繁体混入（8.12%）与死循环（346.9s），配置默认 `whisper-large-v3-turbo` 仍未验收；本地高精度中文可借 `course2md` `Qwen3-ASR-1.7B` 导入，详见 `docs/ACCEPTANCE.md`。
+2. **长视频与离线中文 ASR 限制**：5.18 小时素材约 27 分 19 秒完成提取、ASR、12 张 OCR 和骨架导出，音轨阶段恢复通过，全片语义生成未运行。`0.4.1` 已内置 `sherpa-onnx` `SenseVoiceSmall INT8`（2 小时中文讲座约 2 分 46 秒、RTF 0.0228）；`whisper-small-mlx` 仍存在明显繁体混入（8.12%）与死循环（346.9s），配置默认 `whisper-large-v3-turbo` 仍未验收；本地最高精度中文上限可经 `course2md` `Qwen3-ASR-1.7B` 导入，详见 `docs/ACCEPTANCE.md`。
 3. **不做模型部署管理**：本地服务需自行启动。
 4. **不做说话人分离、外部事实核查、跨材料知识库、账号协作**。
 5. **修订不自动合并**：切分变化导致身份不匹配时报告冲突，不按顺序猜测。
