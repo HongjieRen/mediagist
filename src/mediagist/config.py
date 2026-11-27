@@ -59,6 +59,15 @@ class TranscribeConfig(Section):
     language: str = "auto"
 
 
+class SenseVoiceConfig(Section):
+    model_dir: str = ""  # Optional local model dir for sherpa-onnx SenseVoiceSmall
+    threads: int = 4
+    vad_threshold: float = 0.35
+    vad_min_silence_sec: float = 0.25
+    vad_min_speech_sec: float = 0.15
+    vad_max_speech_sec: float = 8.0
+
+
 class OcrConfig(Section):
     provider: str = "auto"
     lang: str = "ch"
@@ -109,6 +118,7 @@ class Config(BaseModel):
     dedup: DedupConfig = DedupConfig()
     filter: FilterConfig = FilterConfig()
     transcribe: TranscribeConfig = TranscribeConfig()
+    sensevoice: SenseVoiceConfig = SenseVoiceConfig()
     ocr: OcrConfig = OcrConfig()
     reading: ReadingConfig = ReadingConfig()
     enrich: EnrichConfig = EnrichConfig()

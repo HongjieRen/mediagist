@@ -29,9 +29,17 @@ edge_remove = 0.002
 laplacian_remove = 12.0
 
 [transcribe]
-provider = "auto"          # auto | mlx-whisper
+provider = "auto"          # auto | mlx-whisper | sensevoice
 model = "mlx-community/whisper-large-v3-turbo"
 language = "auto"
+
+# [sensevoice]
+# model_dir = ""           # optional path for SenseVoiceSmall ONNX + silero_vad.onnx
+# threads = 4
+# vad_threshold = 0.35
+# vad_min_silence_sec = 0.25
+# vad_min_speech_sec = 0.15
+# vad_max_speech_sec = 8.0
 
 [ocr]
 provider = "auto"          # auto | paddleocr

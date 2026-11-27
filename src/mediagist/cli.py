@@ -116,6 +116,54 @@ app.add_typer(import_app, name="import")
 terms_app = typer.Typer(help="OCR-backed term suggestions; every change needs review.")
 app.add_typer(terms_app, name="terms")
 
+models_app = typer.Typer(help="Inspect and download optional local models.")
+app.add_typer(models_app, name="models")
+
+
+@models_app.command("status")
+def models_status(
+    model_dir: Optional[Path] = typer.Option(None, "--model-dir", help="SenseVoice model directory"),
+) -> None:
+    """Show local optional ASR model readiness."""
+    from . import asr_sensevoice
+
+    status = asr_sensevoice.sensevoice_status(model_dir)
+    table = Table(title="Optional local ASR models")
+    table.add_column("Item")
+    table.add_column("Value")
+    table.add_row(
+        "sherpa-onnx",
+        "[green]installed[/green]" if status["package_installed"] else "[yellow]not installed[/yellow]",
+    )
+    table.add_row("SenseVoice dir", status["model_dir"])
+    table.add_row(
+        "SenseVoiceSmall",
+        "[green]ready[/green]" if status["ready"] else "[yellow]missing[/yellow]",
+    )
+    console.print(table)
+
+
+@models_app.command("download")
+def models_download(
+    target: str = typer.Argument(..., help="Model bundle to download: sensevoice"),
+    model_dir: Optional[Path] = typer.Option(None, "--dir", help="Destination directory"),
+    force: bool = typer.Option(False, "--force", help="Re-download even if checksum matches"),
+) -> None:
+    """Explicitly download and SHA-256-verify an optional local model bundle."""
+    if target.strip().lower() != "sensevoice":
+        _handle(ValueError(f"unknown model bundle {target!r}; supported: sensevoice"))
+        return
+    from . import asr_sensevoice
+
+    try:
+        result = asr_sensevoice.download_sensevoice(model_dir, force=force)
+    except Exception as exc:
+        _handle(exc)
+        return
+    verb = "downloaded" if result["downloaded"] else "already verified"
+    console.print(f"[green]✓[/green] sensevoice {verb}")
+    console.print(f"  {result['model_dir']}")
+
 
 @terms_app.command("suggest")
 def terms_suggest(
@@ -264,9 +312,14 @@ def process(
 def transcribe(
     project_dir: Path = typer.Argument(..., help="Output directory from `process`"),
     config_file: Optional[Path] = typer.Option(None, "--config", "-c"),
-    provider: Optional[str] = typer.Option(None, "--provider", help="auto or mlx-whisper"),
+    provider: Optional[str] = typer.Option(
+        None, "--provider", help="auto, mlx-whisper, or sensevoice"
+    ),
     model: Optional[str] = typer.Option(None, "--model", help="MLX Whisper model or local path"),
-    language: Optional[str] = typer.Option(None, "--language", help="zh, en, or auto"),
+    model_dir: Optional[Path] = typer.Option(
+        None, "--model-dir", help="Local directory for SenseVoiceSmall ONNX + silero_vad.onnx"
+    ),
+    language: Optional[str] = typer.Option(None, "--language", help="zh, en, ja, ko, yue, or auto"),
     from_subtitles: Optional[Path] = typer.Option(
         None, "--from-subtitles", help="Import a local VTT/SRT file instead of running ASR"
     ),
@@ -280,9 +333,9 @@ def transcribe(
 ) -> None:
     """Transcribe the continuous audio into timestamped segments."""
     if from_subtitles is not None:
-        if provider or model or language:
+        if provider or model or model_dir or language:
             _handle(transcribe_mod.TranscriptError(
-                "--from-subtitles cannot be combined with --provider/--model/--language"
+                "--from-subtitles cannot be combined with --provider/--model/--model-dir/--language"
             ))
             return
         _import_subtitles(
@@ -304,11 +357,18 @@ def transcribe(
                 # Inherit saved choices only from an earlier ASR run; an
                 # external import (subtitle/course2md) must not turn into an
                 # ASR provider/model default.
-                if existing.provider in {"auto", "mlx-whisper", "mlx_whisper"}:
+                if existing.provider in {
+                    "auto",
+                    "mlx-whisper",
+                    "mlx_whisper",
+                    "sensevoice",
+                    "sherpa-onnx",
+                    "sherpa_onnx",
+                }:
                     saved = existing.request_config or {}
                     if provider is None and saved.get("provider"):
                         cfg.transcribe.provider = saved["provider"]
-                    if model is None:
+                    if model is None and existing.provider in {"auto", "mlx-whisper", "mlx_whisper"}:
                         cfg.transcribe.model = saved.get("model", existing.model)
                     if language is None:
                         cfg.transcribe.language = saved.get("language", existing.language or "auto")
@@ -318,6 +378,8 @@ def transcribe(
         cfg.transcribe.provider = provider
     if model:
         cfg.transcribe.model = model
+    if model_dir is not None:
+        cfg.sensevoice.model_dir = str(model_dir)
     if language:
         cfg.transcribe.language = language
     try:
@@ -562,6 +624,7 @@ def doctor() -> None:
         ("numpy", "numpy"),
         ("pydantic", "pydantic"),
         ("mlx_whisper", "mlx-whisper (ASR)"),
+        ("sherpa_onnx", "sherpa-onnx (SenseVoice ASR)"),
         ("paddleocr", "paddleocr (OCR)"),
         ("paddle", "paddlepaddle (OCR engine)"),
     ):
@@ -571,6 +634,15 @@ def doctor() -> None:
             table.add_row(label, f"ok ({version})")
         except Exception:
             table.add_row(label, "[yellow]not installed[/yellow]")
+    from . import asr_sensevoice
+
+    sv = asr_sensevoice.sensevoice_status()
+    table.add_row(
+        "SenseVoiceSmall weights",
+        f"[green]ready[/green] ({sv['model_dir']})"
+        if sv["files"]["model"]
+        else f"[yellow]missing[/yellow] ({sv['model_dir']})",
+    )
     console.print(table)
 
 

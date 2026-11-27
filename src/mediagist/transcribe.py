@@ -13,10 +13,13 @@ recognized again.  ``--force`` and ``--no-resume`` ignore saved chunks.
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import sys
 from pathlib import Path
 from typing import Callable, Protocol
 
+from . import asr_sensevoice
 from . import audio as audio_mod
 from . import checkpoint, manifest, revisions
 from .config import Config
@@ -88,14 +91,73 @@ class MlxWhisperProvider:
         return segments, result.get("language")
 
 
+def _has_mlx_whisper() -> bool:
+    if "mlx_whisper" in sys.modules:
+        return True
+    try:
+        return importlib.util.find_spec("mlx_whisper") is not None
+    except ValueError:
+        return True
+
+
+def _will_use_sensevoice(cfg: Config) -> bool:
+    provider = cfg.transcribe.provider.strip().lower()
+    if provider in {"sensevoice", "sherpa-onnx", "sherpa_onnx"}:
+        return True
+    if provider in {"mlx-whisper", "mlx_whisper"}:
+        return False
+    if provider == "auto":
+        if _language(cfg) == "zh" and asr_sensevoice.sensevoice_ready(cfg.sensevoice.model_dir):
+            return True
+        if not _has_mlx_whisper() and asr_sensevoice.sensevoice_ready(cfg.sensevoice.model_dir):
+            return True
+    return False
+
+
 def resolve_provider(cfg: Config) -> AsrProvider:
-    provider = cfg.transcribe.provider.lower()
-    if provider in {"auto", "mlx-whisper", "mlx_whisper"}:
+    provider = cfg.transcribe.provider.strip().lower()
+    if provider in {"sensevoice", "sherpa-onnx", "sherpa_onnx"}:
+        return asr_sensevoice.SherpaSenseVoiceProvider(cfg)
+    if provider in {"mlx-whisper", "mlx_whisper"}:
+        return MlxWhisperProvider(cfg.transcribe.model)
+    if provider == "auto":
+        if _will_use_sensevoice(cfg):
+            return asr_sensevoice.SherpaSenseVoiceProvider(cfg)
         return MlxWhisperProvider(cfg.transcribe.model)
     raise TranscriptError(
         f"unsupported ASR provider {cfg.transcribe.provider!r}; "
-        "supported: auto, mlx-whisper"
+        "supported: auto, mlx-whisper, sensevoice"
     )
+
+
+def _stage_config_for_fingerprint(cfg: Config, provider: AsrProvider | None) -> dict:
+    """Keep legacy mlx-whisper fingerprint keys unchanged while tracking SenseVoice config."""
+    base = {
+        "provider": cfg.transcribe.provider,
+        "model": cfg.transcribe.model,
+        "language": cfg.transcribe.language,
+        "chunk_minutes": cfg.audio.chunk_minutes,
+    }
+    meta_fn = getattr(provider, "fingerprint_meta", None) if provider is not None else None
+    if callable(meta_fn):
+        meta = meta_fn()
+        if isinstance(meta, dict):
+            return {**base, **meta}
+    if provider is None and _will_use_sensevoice(cfg):
+        extra: dict[str, object] = {
+            "resolved_provider": "sensevoice",
+            "threads": max(1, int(cfg.sensevoice.threads)),
+            "vad_threshold": float(cfg.sensevoice.vad_threshold),
+            "vad_min_silence_sec": float(cfg.sensevoice.vad_min_silence_sec),
+            "vad_min_speech_sec": float(cfg.sensevoice.vad_min_speech_sec),
+            "vad_max_speech_sec": float(cfg.sensevoice.vad_max_speech_sec),
+        }
+        files = asr_sensevoice.find_sensevoice_files(cfg.sensevoice.model_dir)
+        if files is not None:
+            extra["model_sha256"] = file_hash(files[0])
+            extra["vad_sha256"] = file_hash(files[2])
+        return {**base, **extra}
+    return base
 
 
 def _language(cfg: Config) -> str | None:
@@ -269,7 +331,7 @@ def transcribe_project(
 
     fingerprint = stage_fingerprint(
         source=evidence.source,
-        stage_config={**cfg.section("transcribe"), "chunk_minutes": cfg.audio.chunk_minutes},
+        stage_config=_stage_config_for_fingerprint(cfg, provider),
         extra={"audio": file_hash(audio_path), "audio_info": evidence.audio.model_dump(mode="json")},
     )
     transcript_path = project_root / "transcript" / "transcript.json"
@@ -367,16 +429,17 @@ def transcribe_project(
                     severity="warning",
                 )
             )
+        request_config = {
+            "provider": cfg.transcribe.provider,
+            "model": active.model if active.name == "sensevoice" else cfg.transcribe.model,
+            "language": cfg.transcribe.language,
+        }
         transcript = Transcript(
             source_hash=evidence.source.content_hash,
             provider=active.name,
             model=active.model,
             language=detected_language,
-            request_config={
-                "provider": cfg.transcribe.provider,
-                "model": cfg.transcribe.model,
-                "language": cfg.transcribe.language,
-            },
+            request_config=request_config,
             segments=segments,
             quality=quality,
         )

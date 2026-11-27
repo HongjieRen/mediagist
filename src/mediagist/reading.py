@@ -122,6 +122,8 @@ def source_label(transcript: Transcript | None) -> str:
         return "course2md 原始时间线"
     if provider in {"auto", "mlx-whisper", "mlx_whisper"}:
         return "语音识别稿（ASR）"
+    if provider in {"sensevoice", "sherpa-onnx", "sherpa_onnx"}:
+        return "语音识别稿（SenseVoice）"
     return f"转写（{provider}）"
 
 
