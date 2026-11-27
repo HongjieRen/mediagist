@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import checkpoint, knowledge as knowledge_mod, manifest, revisions
+from . import checkpoint, knowledge as knowledge_mod, manifest, ocr as ocr_mod, revisions
 from .fingerprint import source_matches
 from .models import EvidenceManifest, KnowledgePackage, Transcript
 
@@ -252,6 +252,14 @@ def verify(project_root: Path) -> VerifyReport:
             report.checks.append(f"OCR ({len(pages)} pages)")
         except Exception as exc:
             report.errors.append(f"OCR: {exc}")
+    if (project_root / ocr_mod.FRAME_OCR_DIR).is_dir():
+        try:
+            frame_pages, frame_quality = ocr_mod.load_frame_ocr(project_root, evidence)
+            for issue in frame_quality:
+                report.errors.append(issue.message)
+            report.checks.append(f"HD frame OCR ({len(frame_pages)} frames)")
+        except Exception as exc:
+            report.errors.append(f"HD frame OCR: {exc}")
     package = _check_knowledge(evidence, transcript, project_root, report)
 
     if package is not None:

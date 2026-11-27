@@ -10,12 +10,16 @@ from __future__ import annotations
 import json
 from bisect import bisect_right
 from pathlib import Path
-from typing import Protocol
+from typing import Callable, Protocol
 
-from . import checkpoint, manifest
+from . import checkpoint, manifest, scenes
 from .config import Config
 from .fingerprint import file_hash, stable_hash, stage_fingerprint
 from .models import EvidenceManifest, QualityIssue, SlideInfo
+
+FRAME_OCR_DIR = Path("ocr") / "frames"
+HD_SLIDES_DIR = Path("slides") / "hd"
+FRAME_OCR_SCHEMA_VERSION = 1
 
 
 class OcrError(RuntimeError):
@@ -148,11 +152,31 @@ def _engine_options(provider: OcrProvider | None) -> dict[str, object]:
 
 
 def resolve_provider(cfg: Config) -> OcrProvider:
-    provider = cfg.ocr.provider.lower()
-    if provider in {"auto", "paddleocr", "paddle"}:
+    """Resolve the configured OCR provider.
+
+    ``auto`` prefers ``PaddleOcrProvider`` (because Apple Vision missed 2/14
+    frozen terms in offline A/B testing), falling back to ``AppleVisionOcrProvider``
+    on macOS only when ``paddleocr`` is not installed.  Explicit ``vision`` or
+    ``paddleocr`` never falls back silently.
+    """
+    provider = cfg.ocr.provider.lower().strip()
+    if provider in {"vision", "apple-vision", "apple_vision"}:
+        from .ocr_vision import AppleVisionOcrProvider
+
+        return AppleVisionOcrProvider(cfg.ocr.lang)
+    if provider in {"paddleocr", "paddle"}:
         return PaddleOcrProvider(cfg.ocr.lang)
+    if provider == "auto":
+        try:
+            return PaddleOcrProvider(cfg.ocr.lang)
+        except OcrError:
+            from .ocr_vision import AppleVisionOcrProvider, vision_available
+
+            if vision_available():
+                return AppleVisionOcrProvider(cfg.ocr.lang)
+            raise
     raise OcrError(
-        f"unsupported OCR provider {cfg.ocr.provider!r}; supported: auto, paddleocr"
+        f"unsupported OCR provider {cfg.ocr.provider!r}; supported: auto, vision, paddleocr"
     )
 
 
@@ -181,6 +205,8 @@ def ocr_project(
     if engine_options:
         # Only present when set, so existing default-pipeline results stay current.
         extra["engine_options"] = engine_options
+    if provider is not None and getattr(provider, "name", "paddleocr") != "paddleocr":
+        extra["engine"] = provider.name
     fingerprint = stage_fingerprint(
         source=evidence.source,
         stage_config=cfg.section("ocr"),
@@ -286,6 +312,9 @@ def ocr_project(
     except Exception as exc:
         checkpoint.fail(project_root, state, "ocr", fingerprint, str(exc))
         raise OcrError(f"OCR failed: {exc}") from exc
+    finally:
+        if active is not None and provider is None and hasattr(active, "close"):
+            active.close()
     checkpoint.complete(
         project_root,
         state,
@@ -295,3 +324,284 @@ def ocr_project(
         warnings=[issue.message for issue in warnings],
     )
     return {"slides": len(index), "warnings": [issue.model_dump() for issue in warnings]}
+
+
+def _valid_moments(slide: SlideInfo) -> set[int]:
+    return {slide.ts_ms, *(occ.ts_ms for occ in slide.occurrences)}
+
+
+def _find_slide_for_moment(
+    evidence: EvidenceManifest, at_ms: int, slide_id: str | None = None
+) -> SlideInfo:
+    if at_ms < 0:
+        raise OcrError(f"at_ms must be non-negative, got {at_ms}")
+    active_slides = [slide for slide in evidence.slides if slide.status != "filtered"]
+    if slide_id is not None:
+        slide = next((item for item in active_slides if item.slide_id == slide_id), None)
+        if slide is None:
+            raise OcrError(f"slide {slide_id!r} not found or filtered")
+        if at_ms not in _valid_moments(slide):
+            raise OcrError(f"{at_ms}ms is not a measured sample of {slide_id}")
+        return slide
+    matches = [item for item in active_slides if at_ms in _valid_moments(item)]
+    if not matches:
+        raise OcrError(f"no measured slide sample at {at_ms}ms")
+    if len(matches) > 1:
+        ids = ", ".join(item.slide_id for item in matches)
+        raise OcrError(f"multiple slides claim {at_ms}ms ({ids}); pass slide_id")
+    return matches[0]
+
+
+def _ensure_hd_frame(
+    project_root: Path, evidence: EvidenceManifest, slide: SlideInfo, at_ms: int
+) -> Path:
+    rep_path = project_root / slide.file
+    if at_ms == slide.ts_ms and slide.status != "missing" and rep_path.is_file() and rep_path.stat().st_size > 0:
+        return rep_path
+    target = project_root / HD_SLIDES_DIR / f"frame_{at_ms:08d}.jpg"
+    if target.is_file() and target.stat().st_size > 0:
+        return target
+    source_path = Path(evidence.source.path)
+    if not source_path.is_file():
+        raise OcrError(f"source video is missing: {source_path}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_name(f".{target.name}.tmp.jpg")
+    try:
+        ok = scenes.extract_frame(source_path, at_ms, tmp_path, accurate=True)
+        if not ok or not tmp_path.is_file() or tmp_path.stat().st_size == 0:
+            raise OcrError(f"failed to extract HD frame at {at_ms}ms")
+        tmp_path.replace(target)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+    return target
+
+
+def _expected_engine_name(cfg: Config) -> str | None:
+    provider = cfg.ocr.provider.lower().strip()
+    if provider in {"vision", "apple-vision", "apple_vision"}:
+        return "apple-vision"
+    if provider in {"paddleocr", "paddle"}:
+        return "paddleocr"
+    return None
+
+
+def ocr_frame(
+    project_root: Path,
+    cfg: Config,
+    *,
+    at_ms: int,
+    slide_id: str | None = None,
+    provider: OcrProvider | None = None,
+    force: bool = False,
+) -> dict:
+    """Extract an HD frame at a measured sample moment and run OCR on it."""
+    evidence: EvidenceManifest = manifest.load(project_root)
+    slide = _find_slide_for_moment(evidence, at_ms, slide_id)
+    frame_path = _ensure_hd_frame(project_root, evidence, slide, at_ms)
+    rel_file = str(frame_path.relative_to(project_root))
+    image_hash = file_hash(frame_path)
+    target = project_root / FRAME_OCR_DIR / f"frame_{at_ms:08d}.json"
+    expected_engine = provider.name if provider is not None else _expected_engine_name(cfg)
+    engine_options = _engine_options(provider)
+
+    if not force and target.is_file():
+        try:
+            existing = json.loads(target.read_text(encoding="utf-8"))
+        except Exception:
+            existing = None
+        if (
+            isinstance(existing, dict)
+            and existing.get("schema_version") == FRAME_OCR_SCHEMA_VERSION
+            and existing.get("source_hash") == evidence.source.content_hash
+            and existing.get("slide_id") == slide.slide_id
+            and existing.get("at_ms") == at_ms
+            and existing.get("file") == rel_file
+            and existing.get("image_hash") == image_hash
+            and existing.get("language") == cfg.ocr.lang
+            and (expected_engine is None or existing.get("engine") == expected_engine)
+            and existing.get("engine_options", {}) == engine_options
+        ):
+            return {**existing, "cached": True}
+
+    active = provider
+    owns_provider = False
+    try:
+        if active is None:
+            active = resolve_provider(cfg)
+            owns_provider = True
+        lines = active.read(frame_path)
+    finally:
+        if owns_provider and active is not None and hasattr(active, "close"):
+            active.close()
+
+    text = "\n".join(line["text"] for line in lines)
+    payload: dict = {
+        "schema_version": FRAME_OCR_SCHEMA_VERSION,
+        "source_hash": evidence.source.content_hash,
+        "slide_id": slide.slide_id,
+        "at_ms": at_ms,
+        "file": rel_file,
+        "image_hash": image_hash,
+        "engine": active.name,
+        "language": cfg.ocr.lang,
+        "lines": lines,
+        "text": text,
+    }
+    if engine_options:
+        payload["engine_options"] = engine_options
+    checkpoint.atomic_write_json(target, payload)
+    return {**payload, "cached": False}
+
+
+def ocr_reading_hd(
+    project_root: Path,
+    cfg: Config,
+    *,
+    provider: OcrProvider | None = None,
+    force: bool = False,
+    progress: Callable[[str], None] | None = None,
+    cancelled: Callable[[], bool] | None = None,
+) -> dict:
+    """Run on-demand HD frame OCR for every primary image in the reading view."""
+    from . import reading as reading_mod
+
+    doc = reading_mod.build(project_root)
+    targets: list[tuple[str, int]] = []
+    seen: set[tuple[str, int]] = set()
+    for section in doc.sections:
+        if section.primary is None:
+            continue
+        key = (section.primary.slide_id, section.primary.at_ms)
+        if key not in seen:
+            seen.add(key)
+            targets.append(key)
+
+    if not targets:
+        return {"total": 0, "processed": 0, "cached": 0, "cancelled": False, "engine": None}
+
+    active = provider or resolve_provider(cfg)
+    processed = 0
+    cached = 0
+    was_cancelled = False
+    try:
+        for index, (slide_id, at_ms) in enumerate(targets, start=1):
+            if cancelled is not None and cancelled():
+                was_cancelled = True
+                break
+            if progress is not None:
+                progress(f"HD OCR {index}/{len(targets)} ({slide_id})")
+            result = ocr_frame(
+                project_root,
+                cfg,
+                at_ms=at_ms,
+                slide_id=slide_id,
+                provider=active,
+                force=force,
+            )
+            processed += 1
+            if result.get("cached"):
+                cached += 1
+    finally:
+        if provider is None and hasattr(active, "close"):
+            active.close()
+
+    reading_mod.build(project_root)
+    return {
+        "total": len(targets),
+        "processed": processed,
+        "cached": cached,
+        "cancelled": was_cancelled,
+        "engine": active.name,
+    }
+
+
+def load_frame_ocr(
+    project_root: Path, evidence: EvidenceManifest
+) -> tuple[dict[tuple[str, int], dict], list[QualityIssue]]:
+    """Load validated per-frame HD OCR payloads keyed by ``(slide_id, at_ms)``."""
+    frame_dir = project_root / FRAME_OCR_DIR
+    if not frame_dir.is_dir():
+        return {}, []
+    slides = {
+        slide.slide_id: slide
+        for slide in evidence.slides
+        if slide.status != "filtered"
+    }
+    root = project_root.resolve()
+    pages: dict[tuple[str, int], dict] = {}
+    issues: list[QualityIssue] = []
+
+    for path in sorted(frame_dir.glob("*.json")):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            issues.append(
+                QualityIssue(
+                    code="ocr_frame_corrupt",
+                    message=f"corrupt HD frame OCR file {path.name}: {exc}",
+                    severity="warning",
+                    ref=path.name,
+                )
+            )
+            continue
+        if not isinstance(payload, dict) or payload.get("schema_version") != FRAME_OCR_SCHEMA_VERSION:
+            issues.append(
+                QualityIssue(
+                    code="ocr_frame_schema_mismatch",
+                    message=f"unsupported HD frame OCR schema in {path.name}",
+                    severity="warning",
+                    ref=path.name,
+                )
+            )
+            continue
+        if payload.get("source_hash") != evidence.source.content_hash:
+            issues.append(
+                QualityIssue(
+                    code="ocr_frame_source_mismatch",
+                    message=f"HD frame OCR {path.name} belongs to a different source",
+                    severity="warning",
+                    ref=path.name,
+                )
+            )
+            continue
+        slide_id = str(payload.get("slide_id") or "")
+        at_ms = payload.get("at_ms")
+        slide = slides.get(slide_id)
+        if slide is None or not isinstance(at_ms, int) or at_ms not in _valid_moments(slide):
+            issues.append(
+                QualityIssue(
+                    code="ocr_frame_slide_mismatch",
+                    message=f"HD frame OCR {path.name} does not match an active slide moment",
+                    severity="warning",
+                    ref=path.name,
+                )
+            )
+            continue
+        rel_file = str(payload.get("file") or "")
+        try:
+            image_path = (project_root / rel_file).resolve()
+        except OSError:
+            image_path = Path()
+        if not rel_file or not image_path.is_relative_to(root) or not image_path.is_file():
+            issues.append(
+                QualityIssue(
+                    code="ocr_frame_artifact_missing",
+                    message=f"HD frame image missing for {path.name}: {rel_file}",
+                    severity="warning",
+                    ref=path.name,
+                )
+            )
+            continue
+        if file_hash(image_path) != payload.get("image_hash"):
+            issues.append(
+                QualityIssue(
+                    code="ocr_frame_image_mismatch",
+                    message=f"HD frame image hash mismatch for {path.name}",
+                    severity="warning",
+                    ref=path.name,
+                )
+            )
+            continue
+        pages[(slide_id, at_ms)] = payload
+    return pages, issues

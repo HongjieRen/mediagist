@@ -402,20 +402,60 @@ def transcribe(
 def ocr(
     project_dir: Path = typer.Argument(..., help="Output directory from `process`"),
     config_file: Optional[Path] = typer.Option(None, "--config", "-c"),
-    provider: Optional[str] = typer.Option(None, "--provider", help="auto or paddleocr"),
+    provider: Optional[str] = typer.Option(None, "--provider", help="auto, vision, or paddleocr"),
     max_slides: Optional[int] = typer.Option(
         None, "--max-slides", help="Limit OCR to the most visible N slides (0 = all)"
+    ),
+    reading_hd: bool = typer.Option(
+        False, "--reading-hd", help="Extract HD frames and run OCR for all reading-view primaries"
+    ),
+    at_ms: Optional[int] = typer.Option(
+        None, "--at-ms", help="Extract one HD frame at this measured sample timestamp (ms) and run OCR"
+    ),
+    slide_id: Optional[str] = typer.Option(
+        None, "--slide-id", help="Optional slide ID to pair with --at-ms"
     ),
     force: bool = typer.Option(False, "--force"),
     resume: bool = typer.Option(True, "--resume/--no-resume"),
 ) -> None:
-    """Recognize text on representative slides."""
+    """Recognize text on representative slides or on-demand HD reading frames."""
+    if reading_hd and at_ms is not None:
+        _handle(ocr_mod.OcrError("--reading-hd cannot be combined with --at-ms"))
+        return
+    if slide_id is not None and at_ms is None:
+        _handle(ocr_mod.OcrError("--slide-id requires --at-ms"))
+        return
     cfg = _project_config(project_dir, config_file)
     if provider:
         cfg.ocr.provider = provider
     if max_slides is not None:
         cfg.ocr.max_slides = max_slides
     try:
+        if reading_hd:
+            result = ocr_mod.ocr_reading_hd(
+                project_dir,
+                cfg,
+                force=force,
+                progress=lambda msg: console.print(f"[dim]{msg}[/dim]"),
+            )
+            console.print(
+                f"[green]✓[/green] HD OCR processed {result['processed']}/{result['total']} "
+                f"reading primaries ({result['cached']} cached, engine={result['engine']})"
+            )
+            return
+        if at_ms is not None:
+            frame = ocr_mod.ocr_frame(
+                project_dir, cfg, at_ms=at_ms, slide_id=slide_id, force=force
+            )
+            from . import reading as reading_mod
+
+            reading_mod.build(project_dir)
+            console.print(
+                f"[green]✓[/green] HD frame OCR {frame['slide_id']} @ {frame['at_ms']}ms "
+                f"({len(frame['lines'])} lines, engine={frame['engine']}, "
+                f"{'cached' if frame.get('cached') else 'fresh'})"
+            )
+            return
         result = ocr_mod.ocr_project(project_dir, cfg, force=force, resume=resume)
     except Exception as exc:
         _handle(exc)
@@ -638,7 +678,7 @@ def doctor() -> None:
             table.add_row(label, f"ok ({version})")
         except Exception:
             table.add_row(label, "[yellow]not installed[/yellow]")
-    from . import asr_sensevoice
+    from . import asr_sensevoice, ocr_vision
 
     sv = asr_sensevoice.sensevoice_status()
     table.add_row(
@@ -646,6 +686,13 @@ def doctor() -> None:
         f"[green]ready[/green] ({sv['model_dir']})"
         if sv["files"]["model"]
         else f"[yellow]missing[/yellow] ({sv['model_dir']})",
+    )
+    vs = ocr_vision.vision_status()
+    table.add_row(
+        "Apple Vision (OCR)",
+        f"[green]ready[/green] ({'cached' if vs['binary_cached'] else 'swiftc'})"
+        if vs["available"]
+        else f"[yellow]unavailable[/yellow] ({vs['platform']})",
     )
     console.print(table)
 

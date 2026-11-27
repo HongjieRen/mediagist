@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 from pydantic import Field
 
-from . import checkpoint, dedup, knowledge, manifest, revisions
+from . import checkpoint, dedup, knowledge, manifest, ocr as ocr_mod, revisions
 from .fingerprint import file_hash, stable_hash
 from .models import (
     EvidenceManifest,
@@ -68,6 +68,7 @@ class ReadingImage(Model):
     file: str
     at_ms: int = Field(ge=0)
     ocr_text: str | None = None
+    hd: bool = False
 
 
 class ReadingMember(Model):
@@ -429,9 +430,23 @@ def _member(segment: TranscriptSegment) -> ReadingMember:
 
 
 def _image(
-    root: Path, sample: _Sample, slides: dict[str, SlideInfo], ocr: dict[str, dict]
+    root: Path,
+    sample: _Sample,
+    slides: dict[str, SlideInfo],
+    ocr: dict[str, dict],
+    frame_ocr: dict[tuple[str, int], dict] | None = None,
 ) -> ReadingImage:
-    """OCR attaches only to the validated representative frame identity."""
+    """OCR attaches only to the validated frame or representative frame identity."""
+    if frame_ocr is not None:
+        frame_payload = frame_ocr.get((sample.slide_id, sample.at_ms))
+        if frame_payload is not None:
+            return ReadingImage(
+                slide_id=sample.slide_id,
+                file=str(frame_payload["file"]),
+                at_ms=sample.at_ms,
+                ocr_text=frame_payload.get("text"),
+                hd=True,
+            )
     ocr_text = None
     slide = slides.get(sample.slide_id)
     if slide is not None and sample.file == slide.file and sample.slide_id in ocr:
@@ -574,6 +589,7 @@ def _assemble_sections(
     *,
     slides: dict[str, SlideInfo],
     ocr: dict[str, dict],
+    frame_ocr: dict[tuple[str, int], dict] | None = None,
 ) -> list[ReadingSection]:
     """Bind segments to run sections; segments a section cannot cover become
     pure-text sections (never split, never re-illustrated, never borrowed).
@@ -596,13 +612,13 @@ def _assemble_sections(
         primary_run = section.primary_run
         assert primary_run is not None and primary_run.primary is not None
         additional = [
-            _image(root, sample, slides, ocr) for sample in primary_run.alternates
+            _image(root, sample, slides, ocr, frame_ocr) for sample in primary_run.alternates
         ]
         output.append(
             ReadingSection(
                 start_ms=section.start_ms,
                 end_ms=section.end_ms,
-                primary=_image(root, primary_run.primary, slides, ocr),
+                primary=_image(root, primary_run.primary, slides, ocr, frame_ocr),
                 additional=additional,
                 paragraphs=_group_paragraphs(bound),
             )
@@ -610,7 +626,7 @@ def _assemble_sections(
 
     def emit_text_runs(section: _Section, bound: list[TranscriptSegment]) -> None:
         additional = [
-            _image(root, sample, slides, ocr)
+            _image(root, sample, slides, ocr, frame_ocr)
             for run in section.runs
             for sample in [run.samples[0], *run.alternates]
         ]
@@ -672,22 +688,32 @@ def _fingerprint(
     roi_raw: object,
     changed_ratio: float,
     periodic_ms: int,
+    frame_ocr: dict[tuple[str, int], dict] | None = None,
+    frame_ocr_warnings: list[QualityIssue] | None = None,
 ) -> str:
-    return stable_hash(
-        {
-            "rules": RULES_VERSION,
-            "roi": roi_raw,
-            "changed_pixel_ratio": changed_ratio,
-            "periodic_ms": periodic_ms,
-            "source": evidence.source.model_dump(mode="json"),
-            "slides": [slide.model_dump(mode="json") for slide in evidence.slides],
-            "transcript": transcript.model_dump(mode="json") if transcript else None,
-            "revisions": revision_hash,
-            "ocr": ocr,
-            "ocr_warnings": [issue.model_dump(mode="json") for issue in ocr_warnings],
-            "images": images,
+    payload: dict[str, object] = {
+        "rules": RULES_VERSION,
+        "roi": roi_raw,
+        "changed_pixel_ratio": changed_ratio,
+        "periodic_ms": periodic_ms,
+        "source": evidence.source.model_dump(mode="json"),
+        "slides": [slide.model_dump(mode="json") for slide in evidence.slides],
+        "transcript": transcript.model_dump(mode="json") if transcript else None,
+        "revisions": revision_hash,
+        "ocr": ocr,
+        "ocr_warnings": [issue.model_dump(mode="json") for issue in ocr_warnings],
+        "images": images,
+    }
+    if frame_ocr:
+        payload["frame_ocr"] = {
+            f"{slide_id}:{at_ms}": value
+            for (slide_id, at_ms), value in sorted(frame_ocr.items())
         }
-    )
+    if frame_ocr_warnings:
+        payload["frame_ocr_warnings"] = [
+            issue.model_dump(mode="json") for issue in frame_ocr_warnings
+        ]
+    return stable_hash(payload)
 
 
 def _title_author_origin(
@@ -707,6 +733,7 @@ def _compute(project_root: Path) -> ReadingDocument:
         raise ReadingError(f"manifest not found in {project_root}") from exc
     raw_transcript = knowledge.load_transcript(project_root)
     ocr, ocr_warnings = knowledge._load_ocr(project_root, evidence)
+    frame_ocr, frame_ocr_warnings = ocr_mod.load_frame_ocr(project_root, evidence)
     store = revisions.load(project_root, evidence.source.content_hash)
     transcript = raw_transcript
     if transcript is not None:
@@ -746,6 +773,8 @@ def _compute(project_root: Path) -> ReadingDocument:
             roi_raw,
             changed_ratio,
             periodic_ms,
+            frame_ocr=frame_ocr,
+            frame_ocr_warnings=frame_ocr_warnings,
         ),
         source_hash=evidence.source.content_hash,
         title=title,
@@ -754,7 +783,12 @@ def _compute(project_root: Path) -> ReadingDocument:
         duration_ms=evidence.source.duration_ms,
         transcript_label=source_label(transcript),
         sections=_assemble_sections(
-            project_root, sections, segments, slides=slides, ocr=ocr
+            project_root,
+            sections,
+            segments,
+            slides=slides,
+            ocr=ocr,
+            frame_ocr=frame_ocr,
         ),
     )
 

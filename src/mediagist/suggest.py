@@ -19,7 +19,7 @@ from typing import Callable, Literal
 
 from pydantic import Field
 
-from . import checkpoint, knowledge, manifest, revisions
+from . import checkpoint, knowledge, manifest, ocr as ocr_mod, revisions
 from .fingerprint import stable_hash
 from .models import EvidenceManifest, Model, Transcript, TranscriptSegment
 from .timeutil import ms_to_hms
@@ -207,11 +207,11 @@ def _periodic_ms(evidence: EvidenceManifest) -> int:
     return max(0, seconds * 1000)
 
 
-def _intervals(
+def _sample_intervals(
     evidence: EvidenceManifest, periodic_ms: int
-) -> dict[str, tuple[int, int]]:
-    """Sampling interval of each representative frame: its own ``ts_ms`` up to
-    the next candidate sampling moment, capped at one periodic period."""
+) -> dict[tuple[str, int], tuple[int, int]]:
+    """Sampling interval of each measured frame moment: ``ts_ms`` up to the
+    next candidate sampling moment, capped at one periodic period."""
     moments: set[int] = set()
     for slide in evidence.slides:
         if slide.status == "filtered":
@@ -220,26 +220,58 @@ def _intervals(
         for occurrence in slide.occurrences:
             moments.add(occurrence.ts_ms)
     ordered = sorted(moments)
-    output: dict[str, tuple[int, int]] = {}
+    output: dict[tuple[str, int], tuple[int, int]] = {}
     for slide in evidence.slides:
         if slide.status == "filtered":
             continue
-        start = slide.ts_ms
-        end = start + periodic_ms
-        for moment in ordered:
-            if moment > start:
-                end = min(end, moment)
-                break
-        if end > start:
-            output[slide.slide_id] = (start, end)
+        for start in sorted(ocr_mod._valid_moments(slide)):
+            end = start + periodic_ms
+            for moment in ordered:
+                if moment > start:
+                    end = min(end, moment)
+                    break
+            if end > start:
+                output[(slide.slide_id, start)] = (start, end)
     return output
+
+
+def _intervals(
+    evidence: EvidenceManifest, periodic_ms: int
+) -> dict[str, tuple[int, int]]:
+    """Sampling interval of each representative frame."""
+    sample_map = _sample_intervals(evidence, periodic_ms)
+    return {
+        slide.slide_id: sample_map[(slide.slide_id, slide.ts_ms)]
+        for slide in evidence.slides
+        if slide.status != "filtered" and (slide.slide_id, slide.ts_ms) in sample_map
+    }
+
+
+def _effective_ocr(
+    root: Path, evidence: EvidenceManifest
+) -> dict[tuple[str, int], dict]:
+    """Unified OCR view: representative slide OCR plus validated HD frame OCR."""
+    ocr, _quality = knowledge._load_ocr(root, evidence)
+    frame_ocr, _frame_quality = ocr_mod.load_frame_ocr(root, evidence)
+    slides = {
+        slide.slide_id: slide
+        for slide in evidence.slides
+        if slide.status != "filtered"
+    }
+    combined: dict[tuple[str, int], dict] = {}
+    for slide_id, payload in ocr.items():
+        slide = slides.get(slide_id)
+        if slide is not None:
+            combined[(slide_id, slide.ts_ms)] = payload
+    combined.update(frame_ocr)
+    return combined
 
 
 def _generate(
     root: Path,
     evidence: EvidenceManifest,
     transcript: Transcript | None,
-    ocr: dict[str, dict],
+    ocr: dict[tuple[str, int], dict],
     lazy_pinyin: Callable[[str], list[str]],
 ) -> list[Suggestion]:
     if transcript is None:
@@ -247,7 +279,7 @@ def _generate(
     effective, _issues = revisions.apply_transcript(
         transcript, revisions.load(root, transcript.source_hash)
     )
-    intervals = _intervals(evidence, _periodic_ms(evidence))
+    intervals = _sample_intervals(evidence, _periodic_ms(evidence))
     slides = {slide.slide_id: slide for slide in evidence.slides}
     cache: dict[str, str] = {}
     groups: dict[tuple[str, int, int, str, str], list[_Hit]] = defaultdict(list)
@@ -265,8 +297,8 @@ def _generate(
         )
         for start, _end, chunk, signature in windows:
             by_signature[(len(chunk), signature)].append((start, chunk))
-        for slide_id, payload in ocr.items():
-            interval = intervals.get(slide_id)
+        for (slide_id, at_ms), payload in ocr.items():
+            interval = intervals.get((slide_id, at_ms))
             if interval is None:
                 continue
             if max(segment.start_ms, interval[0]) >= min(segment.end_ms, interval[1]):
@@ -317,7 +349,7 @@ def _generate(
                             after=after,
                             base_hash=base_hash,
                             slide_id=slide_id,
-                            at_ms=slide.ts_ms,
+                            at_ms=at_ms,
                             ocr_hash=ocr_hash,
                             ocr_text=ocr_text,
                             risk=_risk(text, start_char, end_char),
@@ -389,7 +421,7 @@ def _usable(
     store: _Store,
     by_key: dict[str, list[TranscriptSegment]],
     evidence: EvidenceManifest,
-    ocr: dict[str, dict],
+    ocr: dict[tuple[str, int], dict],
 ) -> dict[str, Suggestion]:
     """Persisted suggestions that still match every piece of current evidence."""
     slides = {slide.slide_id: slide for slide in evidence.slides}
@@ -410,7 +442,7 @@ def _usable(
             continue
         if segment.text[item.start_char : item.end_char] != item.before:
             continue
-        payload = ocr.get(item.slide_id)
+        payload = ocr.get((item.slide_id, item.at_ms))
         if payload is None:
             continue
         if str(payload.get("text") or "") != item.ocr_text:
@@ -418,7 +450,7 @@ def _usable(
         if _ocr_hash(payload) != item.ocr_hash:
             continue
         slide = slides.get(item.slide_id)
-        if slide is None or slide.ts_ms != item.at_ms:
+        if slide is None or slide.status == "filtered" or item.at_ms not in ocr_mod._valid_moments(slide):
             continue
         output[item.id] = item
     return output
@@ -428,7 +460,7 @@ def _stale_reason(
     store: _Store,
     by_key: dict[str, list[TranscriptSegment]],
     evidence: EvidenceManifest,
-    ocr: dict[str, dict],
+    ocr: dict[tuple[str, int], dict],
     identifier: str,
 ) -> str:
     """Distinguish unknown, rejected, stale evidence and a changed base text."""
@@ -452,7 +484,7 @@ def _stale_reason(
                 "transcript text differs from the suggested base; "
                 "refresh and review the current evidence"
             )
-    payload = ocr.get(item.slide_id)
+    payload = ocr.get((item.slide_id, item.at_ms))
     slide = next(
         (candidate for candidate in evidence.slides if candidate.slide_id == item.slide_id),
         None,
@@ -460,7 +492,8 @@ def _stale_reason(
     if (
         payload is None
         or slide is None
-        or slide.ts_ms != item.at_ms
+        or slide.status == "filtered"
+        or item.at_ms not in ocr_mod._valid_moments(slide)
         or str(payload.get("text") or "") != item.ocr_text
         or _ocr_hash(payload) != item.ocr_hash
     ):
@@ -473,7 +506,7 @@ def refresh(root: Path) -> list[Suggestion]:
     lazy_pinyin = _require_pinyin()
     evidence = manifest.load(root)
     transcript = knowledge.load_transcript(root)
-    ocr, _quality = knowledge._load_ocr(root, evidence)
+    ocr = _effective_ocr(root, evidence)
     store = _load_store(root)
     source_hash = (
         transcript.source_hash
@@ -507,7 +540,7 @@ def list_current(root: Path) -> list[Suggestion]:
     transcript = knowledge.load_transcript(root)
     if transcript is None:
         return []
-    ocr, _quality = knowledge._load_ocr(root, evidence)
+    ocr = _effective_ocr(root, evidence)
     _effective_transcript, by_key = _effective(root, transcript)
     return list(_usable(store, by_key, evidence, ocr).values())
 
@@ -530,7 +563,7 @@ def accept(root: Path, ids: list[str]) -> revisions.Revision:
     transcript = knowledge.load_transcript(root)
     if transcript is None:
         raise SuggestError("no transcript to revise; transcribe or import it first")
-    ocr, _quality = knowledge._load_ocr(root, evidence)
+    ocr = _effective_ocr(root, evidence)
     _effective_transcript, by_key = _effective(root, transcript)
     usable = _usable(store, by_key, evidence, ocr)
     selected: list[Suggestion] = []

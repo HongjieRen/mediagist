@@ -42,7 +42,7 @@ language = "auto"
 # vad_max_speech_sec = 8.0
 
 [ocr]
-provider = "auto"          # auto | paddleocr
+provider = "auto"          # auto | vision | paddleocr (auto uses paddleocr, falling back to vision on macOS)
 lang = "ch"
 max_slides = 0             # 0 = all; talk profile caps this at 120
 
