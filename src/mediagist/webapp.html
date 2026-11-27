@@ -574,11 +574,14 @@ function renderReadingView() {
     content = `<div class="empty">阅读版缺失或已过期，请点“重新整理”重建。<br><span class="muted">${esc(payload?.stale_reason || '')}</span></div>`;
   } else {
     const doc = payload.reading;
-    const slideSrc = (file) => `/media/slide?name=${encodeURIComponent(state.current)}&file=${encodeURIComponent(file)}&token=${encodeURIComponent(token)}`;
+    const slideSrc = (file) => `/media/slide?name=${encodeURIComponent(state.current)}&file=${encodeURIComponent(file)}&token=${encodeURIComponent(token)}${state.hdBust ? `&v=${state.hdBust}` : ''}`;
     const figure = (image) => `
       <figure><img loading="lazy" alt="${esc(image.slide_id)}" src="${slideSrc(image.file)}">
-        <figcaption>${timeLink(image.at_ms)} ${esc(image.slide_id)}</figcaption>
-        ${image.ocr_text ? `<details><summary>画面文字（OCR）</summary><pre>${esc(image.ocr_text)}</pre></details>` : ''}
+        <figcaption class="row">
+          <span>${timeLink(image.at_ms)} ${esc(image.slide_id)}${image.hd ? ' <span class="badge user">HD</span>' : ''}</span>
+          <button class="action hd-ocr-btn" data-slide="${esc(image.slide_id)}" data-ms="${image.at_ms}" type="button">${image.hd ? '重新高清 OCR' : '高清 OCR'}</button>
+        </figcaption>
+        ${image.ocr_text ? `<details${image.hd ? ' open' : ''}><summary>画面文字（OCR）</summary><pre>${esc(image.ocr_text)}</pre></details>` : ''}
       </figure>`;
     const member = (item) => `
       <span class="member">${timeLink(item.start_ms)} ${esc(item.text)}${item.original_text != null ? `
@@ -591,7 +594,10 @@ function renderReadingView() {
         </ol>
       </details>` : '';
     content = `
-      <p class="muted">来源：${esc(doc.transcript_label)} · ${esc(hms(doc.duration_ms))}${doc.origin_url ? ` · <a href="${esc(doc.origin_url)}" target="_blank" rel="noopener">查看来源</a>` : ''}</p>
+      <div class="row" style="margin-bottom:10px">
+        <p class="muted" style="margin:0">来源：${esc(doc.transcript_label)} · ${esc(hms(doc.duration_ms))}${doc.origin_url ? ` · <a href="${esc(doc.origin_url)}" target="_blank" rel="noopener">查看来源</a>` : ''}</p>
+        <button class="action" id="reading-hd-all" type="button">阅读主图批量高清 OCR</button>
+      </div>
       ${toc}
       ${doc.sections.length ? doc.sections.map((section, index) => `
         <div class="card reading-section" id="reading-section-${index + 1}">
@@ -604,6 +610,47 @@ function renderReadingView() {
   target.innerHTML = content + renderSuggestions();
   document.querySelectorAll('#reading-view .seek').forEach((button) => {
     button.addEventListener('click', () => playAt(Number(button.dataset.ms || 0)));
+  });
+  const hdAll = $('reading-hd-all');
+  if (hdAll) {
+    hdAll.addEventListener('click', async () => {
+      try {
+        const payload = await api('/api/ocr/reading-hd', { method: 'POST', body: JSON.stringify({ name: state.current }) });
+        state.jobs.unshift(payload.job);
+        setTab('jobs');
+        await pollJobs();
+      } catch (error) { alert(error.message); }
+    });
+  }
+  document.querySelectorAll('#reading-view .hd-ocr-btn').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const origLabel = button.textContent;
+      button.disabled = true;
+      button.textContent = '识别中…';
+      try {
+        const seq = state.selectSeq;
+        const name = state.current;
+        const res = await api('/api/ocr/frame', {
+          method: 'POST',
+          body: JSON.stringify({
+            name,
+            slide_id: button.dataset.slide,
+            at_ms: Number(button.dataset.ms || 0),
+          }),
+        });
+        if (seq !== state.selectSeq || name !== state.current) return;
+        state.hdBust = Date.now();
+        state.reading = { reading: res.reading, stale_reason: null };
+        if (res.suggestions !== null && res.suggestions !== undefined) {
+          state.suggestions = { suggestions: res.suggestions };
+        }
+        renderReadingView();
+      } catch (error) {
+        button.disabled = false;
+        button.textContent = origLabel;
+        alert(error.message);
+      }
+    });
   });
   wireSuggestions();
 }
@@ -678,6 +725,7 @@ async function pollJobs() {
   } else if (!active && (state.poll || completed)) {
     clearInterval(state.poll);
     state.poll = null;
+    state.hdBust = Date.now();
     await loadProjects();
     if (state.current) await selectProject(state.current);
   }

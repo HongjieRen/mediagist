@@ -361,6 +361,16 @@ def main(browser_name="chrome"):
             page.locator('#reading-section-3 .seek[data-ms="358000"]').click()
             page.wait_for_function('Math.abs(document.getElementById("player").currentTime - 358) < 1')
             page.locator('#player').evaluate('(video) => video.pause()')
+            expect(page.locator('#reading-hd-all')).to_be_visible()
+            first_hd_btn = page.locator('#reading-view .hd-ocr-btn').first
+            expect(first_hd_btn).to_be_visible()
+            with page.expect_response(lambda r: "/api/ocr/frame" in r.url and r.request.method == "POST") as hd_resp:
+                first_hd_btn.click()
+            assert hd_resp.value.ok
+            page.wait_for_function('document.querySelector("#reading-view figcaption .badge") !== null')
+            expect(page.locator('#reading-view .hd-ocr-btn').first).to_contain_text("重新高清 OCR")
+            page.set_viewport_size({"width": 375, "height": 812})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             assert not errors, errors
             page.close()
 

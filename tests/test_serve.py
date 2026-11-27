@@ -340,6 +340,8 @@ def test_webapp_is_served(workspace) -> None:
     assert b"X-Mediagist-Token" in payload
     assert b"import-c2m-btn" in payload
     assert b"subtitle-path" in payload
+    assert b"reading-hd-all" in payload
+    assert b"hd-ocr-btn" in payload
 
 
 def _wait_job(base_url: str, token: str, job_id: str) -> dict:
@@ -437,6 +439,57 @@ def test_capabilities_and_course2md_notes_and_imports(
             "course2md" in tr_c2m["source_label"]
             and tr_c2m["segments"][0]["text"] == "第一句"
         )
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_serve_ocr_frame_and_reading_hd(
+    tmp_path: Path, synthetic_video: Path, monkeypatch
+) -> None:
+    from mediagist import ocr as ocr_mod
+    from tests.test_ocr_hd_and_vision import _FakeProvider, _make_hd_project
+
+    ws_root = tmp_path / "ws"
+    ws_root.mkdir()
+    proj_dir = _make_hd_project(ws_root, synthetic_video)
+    provider = _FakeProvider(
+        {"frame_": [{"text": "工作台高清文字", "score": 0.98, "box": None}]}
+    )
+    monkeypatch.setattr(ocr_mod, "resolve_provider", lambda cfg: provider)
+
+    server = serve.Server(("127.0.0.1", 0), serve.Handler, ws_root, Config())
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        status, caps, _ = _call(base_url, "/api/capabilities", token=server.token)
+        assert status == 200
+        assert "ocr" in caps
+        assert "vision_available" in caps["ocr"]
+
+        status, frame_res, _ = _call(
+            base_url,
+            "/api/ocr/frame",
+            method="POST",
+            token=server.token,
+            body={"name": proj_dir.name, "slide_id": "slide_0001", "at_ms": 2000},
+        )
+        assert status == 200
+        assert frame_res["frame"]["file"] == "slides/hd/frame_00002000.jpg"
+        assert "工作台高清文字" in frame_res["frame"]["text"]
+        assert frame_res["reading"] is not None
+
+        status, job_res, _ = _call(
+            base_url,
+            "/api/ocr/reading-hd",
+            method="POST",
+            token=server.token,
+            body={"name": proj_dir.name},
+        )
+        assert status == 200
+        done = _wait_job(base_url, server.token, job_res["job"]["id"])
+        assert done["status"] == "done", done
     finally:
         server.shutdown()
         server.server_close()

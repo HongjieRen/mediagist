@@ -18,6 +18,7 @@ import urllib.parse
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import importlib.util
 from pathlib import Path
 from queue import Queue
 from typing import Any
@@ -219,6 +220,8 @@ class JobManager:
             if job.get("cancel_requested"):
                 return
             if job.get("ocr"):
+                if job.get("ocr_provider"):
+                    cfg.ocr.provider = str(job["ocr_provider"])
                 self._update(job, stage="reading slides")
                 ocr_mod.ocr_project(project_dir, cfg)
             check_cancelled(lambda: bool(job.get("cancel_requested")))
@@ -238,10 +241,32 @@ class JobManager:
             if job.get("cancel_requested"):
                 return
             if job.get("ocr"):
+                if job.get("ocr_provider"):
+                    cfg.ocr.provider = str(job["ocr_provider"])
                 self._update(job, stage="reading slides")
                 ocr_mod.ocr_project(project_dir, cfg)
             check_cancelled(lambda: bool(job.get("cancel_requested")))
             self._finish(project_dir, cfg, provider)
+        elif job["kind"] == "reading_hd_ocr":
+            cfg = self.cfg.model_copy(deep=True)
+            if job.get("ocr_provider"):
+                cfg.ocr.provider = str(job["ocr_provider"])
+            self._update(job, stage="reading HD frames")
+            ocr_mod.ocr_reading_hd(
+                project_dir,
+                cfg,
+                force=bool(job.get("force")),
+                progress=lambda message: self._update(job, stage=message),
+                cancelled=lambda: bool(job.get("cancel_requested")),
+            )
+            check_cancelled(lambda: bool(job.get("cancel_requested")))
+            self._update(job, stage="refreshing suggestions")
+            try:
+                from . import suggest as suggest_mod
+
+                suggest_mod.refresh(project_dir)
+            except Exception:
+                pass
         else:
             cfg = self.cfg
             self._finish(project_dir, cfg, provider)
@@ -425,7 +450,12 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorized():
                 return
             if path == "/api/capabilities":
+                from . import ocr_vision
+
                 sv_status = asr_sensevoice.sensevoice_status(self.server.cfg.sensevoice.model_dir)
+                paddle_ok = importlib.util.find_spec("paddleocr") is not None
+                vision_ok = ocr_vision.vision_available()
+                default_ocr = "paddleocr" if paddle_ok else ("vision" if vision_ok else "paddleocr")
                 self._json(
                     {
                         "course2md_root": (
@@ -437,6 +467,11 @@ class Handler(BaseHTTPRequestHandler):
                             "mlx_whisper": transcribe_mod._has_mlx_whisper(),
                             "sensevoice_package": sv_status["package_installed"],
                             "sensevoice_ready": sv_status["ready"],
+                        },
+                        "ocr": {
+                            "vision_available": vision_ok,
+                            "paddleocr_available": paddle_ok,
+                            "default_provider": default_ocr,
                         },
                         "profiles": ["talk", "slides"],
                     }
@@ -603,6 +638,7 @@ class Handler(BaseHTTPRequestHandler):
                         "subtitles": subtitles_raw or None,
                         "rolling_vtt": rolling_vtt,
                         "ocr": bool(payload.get("ocr")),
+                        "ocr_provider": payload.get("ocr_provider") or None,
                         "enrich": bool(payload.get("enrich")),
                         "force": bool(payload.get("force")),
                     }
@@ -636,7 +672,58 @@ class Handler(BaseHTTPRequestHandler):
                         "receipt": receipt_raw or None,
                         "profile": payload.get("profile") or None,
                         "ocr": bool(payload.get("ocr")),
+                        "ocr_provider": payload.get("ocr_provider") or None,
                         "enrich": bool(payload.get("enrich")),
+                        "force": bool(payload.get("force")),
+                    }
+                )
+                self._json({"job": job})
+                return
+            if path == "/api/ocr/frame":
+                project_dir = self._project(payload.get("name", ""))
+                at_ms_raw = payload.get("at_ms")
+                if at_ms_raw is None or isinstance(at_ms_raw, bool):
+                    raise ValueError("at_ms is required")
+                at_ms = int(at_ms_raw)
+                slide_id = str(payload["slide_id"]) if payload.get("slide_id") else None
+                cfg = self.server.cfg.model_copy(deep=True)
+                if payload.get("provider"):
+                    cfg.ocr.provider = str(payload["provider"])
+                with self.server.project_lock(project_dir):
+                    frame = ocr_mod.ocr_frame(
+                        project_dir,
+                        cfg,
+                        at_ms=at_ms,
+                        slide_id=slide_id,
+                        force=bool(payload.get("force")),
+                    )
+                    document = reading_mod.build(project_dir)
+                    suggestions_payload: list[dict] | None = None
+                    try:
+                        from . import suggest as suggest_mod
+
+                        items = suggest_mod.refresh(project_dir)
+                        suggestions_payload = [
+                            item.model_dump(mode="json") for item in items
+                        ]
+                    except Exception:
+                        suggestions_payload = None
+                self._json(
+                    {
+                        "frame": frame,
+                        "reading": document.model_dump(mode="json"),
+                        "suggestions": suggestions_payload,
+                    }
+                )
+                return
+            if path == "/api/ocr/reading-hd":
+                project_dir = self._project(payload.get("name", ""))
+                job = self.server.jobs.submit(
+                    {
+                        "kind": "reading_hd_ocr",
+                        "project": str(project_dir),
+                        "name": project_dir.name,
+                        "ocr_provider": payload.get("provider") or None,
                         "force": bool(payload.get("force")),
                     }
                 )
