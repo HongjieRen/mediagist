@@ -19,11 +19,17 @@ from .models import EvidenceManifest, QualityIssue, SlideInfo
 
 FRAME_OCR_DIR = Path("ocr") / "frames"
 HD_SLIDES_DIR = Path("slides") / "hd"
-FRAME_OCR_SCHEMA_VERSION = 1
+# v2: every re-extracted frame is checked against the measured sample image
+# at the same moment before its OCR may stand in for that moment (``match``).
+FRAME_OCR_SCHEMA_VERSION = 2
 
 
 class OcrError(RuntimeError):
     pass
+
+
+class HdFrameMismatch(OcrError):
+    """A re-extracted frame is not the picture measured at that moment."""
 
 
 class OcrProvider(Protocol):
@@ -352,15 +358,99 @@ def _find_slide_for_moment(
     return matches[0]
 
 
+def _is_representative(project_root: Path, slide: SlideInfo, at_ms: int) -> bool:
+    rep_path = project_root / slide.file
+    return (
+        at_ms == slide.ts_ms
+        and slide.status != "missing"
+        and rep_path.is_file()
+        and rep_path.stat().st_size > 0
+    )
+
+
+def _measured_sample_path(project_root: Path, slide: SlideInfo, at_ms: int) -> Path | None:
+    """The image the evidence layer measured at ``at_ms``: the occurrence
+    thumbnail, or the representative file at exactly ``slide.ts_ms``."""
+    for occurrence in slide.occurrences:
+        if occurrence.ts_ms == at_ms and (project_root / occurrence.thumbnail).is_file():
+            return project_root / occurrence.thumbnail
+    if at_ms == slide.ts_ms and (project_root / slide.file).is_file():
+        return project_root / slide.file
+    return None
+
+
+def _changed_ratio_threshold(evidence: EvidenceManifest) -> float:
+    dedup_config = evidence.config.get("dedup") or {}
+    if not isinstance(dedup_config, dict):
+        return 0.005
+    return float(dedup_config.get("changed_pixel_ratio", 0.005))
+
+
+def _sample_match(
+    project_root: Path,
+    evidence: EvidenceManifest,
+    slide: SlideInfo,
+    at_ms: int,
+    frame_path: Path,
+) -> dict:
+    """Compare a re-extracted frame with the measured sample at the same moment.
+
+    The frame is first scaled to the sample's own size so both go through the
+    same 160x90 signature path; the decision is the reading view's change rule
+    (manifest ``changed_pixel_ratio`` plus the 32px tile rule).  The
+    representative file at ``slide.ts_ms`` is the measured frame itself and is
+    accepted by construction.
+    """
+    if (
+        _is_representative(project_root, slide, at_ms)
+        and frame_path.resolve() == (project_root / slide.file).resolve()
+    ):
+        return {"reference": slide.file, "ratio": 0.0, "tile_changed": False,
+                "same": True, "by": "representative"}
+    reference = _measured_sample_path(project_root, slide, at_ms)
+    if reference is None:
+        raise OcrError(f"no measured sample image at {at_ms}ms to verify the HD frame against")
+    import cv2
+    import numpy as np
+
+    from . import dedup
+    from .reading import _has_changed_tile
+
+    ref_gray = cv2.imread(str(reference), cv2.IMREAD_GRAYSCALE)
+    hd_gray = cv2.imread(str(frame_path), cv2.IMREAD_GRAYSCALE)
+    if ref_gray is None or hd_gray is None or ref_gray.size == 0 or hd_gray.size == 0:
+        raise OcrError(f"cannot decode images to verify the HD frame at {at_ms}ms")
+    height, width = ref_gray.shape
+    scaled = cv2.resize(hd_gray, (width, height), interpolation=cv2.INTER_AREA)
+    ref_sig = np.asarray(cv2.resize(ref_gray, (160, 90), interpolation=cv2.INTER_AREA), dtype=np.uint8)
+    hd_sig = np.asarray(cv2.resize(scaled, (160, 90), interpolation=cv2.INTER_AREA), dtype=np.uint8)
+    ratio = dedup.changed_pixel_ratio(ref_sig, hd_sig)
+    tile_changed = _has_changed_tile(ref_sig, hd_sig)
+    same = ratio <= _changed_ratio_threshold(evidence) and not tile_changed
+    return {
+        "reference": str(reference.relative_to(project_root)),
+        "ratio": round(ratio, 6),
+        "tile_changed": tile_changed,
+        "same": same,
+        "by": "signature",
+    }
+
+
 def _ensure_hd_frame(
     project_root: Path, evidence: EvidenceManifest, slide: SlideInfo, at_ms: int
-) -> Path:
-    rep_path = project_root / slide.file
-    if at_ms == slide.ts_ms and slide.status != "missing" and rep_path.is_file() and rep_path.stat().st_size > 0:
-        return rep_path
+) -> tuple[Path, dict]:
+    """Return a full-resolution frame for a measured moment plus its match
+    record.  A re-extracted frame that differs from the measured sample is
+    deleted and rejected, so another picture can never stand in for it."""
+    if _is_representative(project_root, slide, at_ms):
+        rep_path = project_root / slide.file
+        return rep_path, _sample_match(project_root, evidence, slide, at_ms, rep_path)
     target = project_root / HD_SLIDES_DIR / f"frame_{at_ms:08d}.jpg"
     if target.is_file() and target.stat().st_size > 0:
-        return target
+        match = _sample_match(project_root, evidence, slide, at_ms, target)
+        if match["same"]:
+            return target, match
+        target.unlink()
     source_path = Path(evidence.source.path)
     if not source_path.is_file():
         raise OcrError(f"source video is missing: {source_path}")
@@ -370,11 +460,17 @@ def _ensure_hd_frame(
         ok = scenes.extract_frame(source_path, at_ms, tmp_path, accurate=True)
         if not ok or not tmp_path.is_file() or tmp_path.stat().st_size == 0:
             raise OcrError(f"failed to extract HD frame at {at_ms}ms")
+        match = _sample_match(project_root, evidence, slide, at_ms, tmp_path)
+        if not match["same"]:
+            raise HdFrameMismatch(
+                f"HD frame does not match the measured sample at {at_ms}ms "
+                f"(changed ratio {match['ratio']}, tile changed {match['tile_changed']})"
+            )
         tmp_path.replace(target)
     finally:
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)
-    return target
+    return target, match
 
 
 def _expected_engine_name(cfg: Config) -> str | None:
@@ -398,7 +494,7 @@ def ocr_frame(
     """Extract an HD frame at a measured sample moment and run OCR on it."""
     evidence: EvidenceManifest = manifest.load(project_root)
     slide = _find_slide_for_moment(evidence, at_ms, slide_id)
-    frame_path = _ensure_hd_frame(project_root, evidence, slide, at_ms)
+    frame_path, match = _ensure_hd_frame(project_root, evidence, slide, at_ms)
     rel_file = str(frame_path.relative_to(project_root))
     image_hash = file_hash(frame_path)
     target = project_root / FRAME_OCR_DIR / f"frame_{at_ms:08d}.json"
@@ -421,6 +517,7 @@ def ocr_frame(
             and existing.get("language") == cfg.ocr.lang
             and (expected_engine is None or existing.get("engine") == expected_engine)
             and existing.get("engine_options", {}) == engine_options
+            and existing.get("match") == match
         ):
             return {**existing, "cached": True}
 
@@ -443,6 +540,7 @@ def ocr_frame(
         "at_ms": at_ms,
         "file": rel_file,
         "image_hash": image_hash,
+        "match": match,
         "engine": active.name,
         "language": cfg.ocr.lang,
         "lines": lines,
@@ -483,6 +581,7 @@ def ocr_reading_hd(
     active = provider or resolve_provider(cfg)
     processed = 0
     cached = 0
+    rejected: list[dict] = []
     was_cancelled = False
     try:
         for index, (slide_id, at_ms) in enumerate(targets, start=1):
@@ -491,14 +590,19 @@ def ocr_reading_hd(
                 break
             if progress is not None:
                 progress(f"HD OCR {index}/{len(targets)} ({slide_id})")
-            result = ocr_frame(
-                project_root,
-                cfg,
-                at_ms=at_ms,
-                slide_id=slide_id,
-                provider=active,
-                force=force,
-            )
+            try:
+                result = ocr_frame(
+                    project_root,
+                    cfg,
+                    at_ms=at_ms,
+                    slide_id=slide_id,
+                    provider=active,
+                    force=force,
+                )
+            except HdFrameMismatch as exc:
+                # The measured thumbnail stays on display; no OCR for this moment.
+                rejected.append({"slide_id": slide_id, "at_ms": at_ms, "reason": str(exc)})
+                continue
             processed += 1
             if result.get("cached"):
                 cached += 1
@@ -511,6 +615,7 @@ def ocr_reading_hd(
         "total": len(targets),
         "processed": processed,
         "cached": cached,
+        "rejected": rejected,
         "cancelled": was_cancelled,
         "engine": active.name,
     }
@@ -598,6 +703,23 @@ def load_frame_ocr(
                 QualityIssue(
                     code="ocr_frame_image_mismatch",
                     message=f"HD frame image hash mismatch for {path.name}",
+                    severity="warning",
+                    ref=path.name,
+                )
+            )
+            continue
+        try:
+            match = _sample_match(project_root, evidence, slide, at_ms, image_path)
+        except OcrError as exc:
+            match = {"same": False, "error": str(exc)}
+        if not match.get("same"):
+            issues.append(
+                QualityIssue(
+                    code="ocr_frame_sample_mismatch",
+                    message=(
+                        f"HD frame {rel_file} does not match the measured sample at "
+                        f"{at_ms}ms; rerun `mediagist ocr --at-ms {at_ms}`"
+                    ),
                     severity="warning",
                     ref=path.name,
                 )

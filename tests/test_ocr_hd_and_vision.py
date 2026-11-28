@@ -13,7 +13,7 @@ from typer.testing import CliRunner
 from mediagist import checkpoint, manifest, ocr as ocr_mod, ocr_vision, reading, suggest, verify
 from mediagist.cli import app
 from mediagist.config import Config
-from mediagist.fingerprint import sha256_content
+from mediagist.fingerprint import file_hash, sha256_content
 from mediagist.models import (
     EvidenceManifest,
     SlideInfo,
@@ -24,7 +24,9 @@ from mediagist.models import (
 )
 
 
-def _make_hd_project(tmp_path: Path, video_path: Path | None = None) -> Path:
+def _make_hd_project(
+    tmp_path: Path, video_path: Path | None = None, middle_ms: int = 2000
+) -> Path:
     root = tmp_path / "proj"
     (root / "slides/raw").mkdir(parents=True)
     (root / "slides/thumbs").mkdir(parents=True)
@@ -32,10 +34,14 @@ def _make_hd_project(tmp_path: Path, video_path: Path | None = None) -> Path:
 
     rep_img = root / "slides/raw/000000000000_0001.jpg"
     thumb_0 = root / "slides/thumbs/000000000000.jpg"
-    thumb_1 = root / "slides/thumbs/000000002000.jpg"
+    thumb_1 = root / f"slides/thumbs/{middle_ms:012d}.jpg"
     thumb_2 = root / "slides/thumbs/000000004000.jpg"
-    for p in (rep_img, thumb_0, thumb_1, thumb_2):
-        Image.new("RGB", (320, 180), color=(20, 40, 80)).save(p)
+    # Measured samples: blue at 0/2000ms (a stable run), yellow at 4000ms.
+    # `synthetic_video` is red 0-2s, blue 2-4s, green 4-6s, so a re-extracted
+    # frame at 2000ms matches its sample and one at 4000ms does not.
+    for p in (rep_img, thumb_0, thumb_1):
+        Image.new("RGB", (320, 180), color=(0, 0, 255)).save(p)
+    Image.new("RGB", (320, 180), color=(255, 255, 0)).save(thumb_2)
 
     if video_path is None:
         video_path = tmp_path / "source.mp4"
@@ -56,7 +62,7 @@ def _make_hd_project(tmp_path: Path, video_path: Path | None = None) -> Path:
         status="ok",
         occurrences=[
             SlideOccurrence(ts_ms=0, thumbnail="slides/thumbs/000000000000.jpg"),
-            SlideOccurrence(ts_ms=2000, thumbnail="slides/thumbs/000000002000.jpg"),
+            SlideOccurrence(ts_ms=middle_ms, thumbnail=f"slides/thumbs/{middle_ms:012d}.jpg"),
             SlideOccurrence(ts_ms=4000, thumbnail="slides/thumbs/000000004000.jpg"),
         ],
     )
@@ -362,3 +368,129 @@ def test_ocr_frame_edge_cases_and_cancel(tmp_path: Path, synthetic_video: Path) 
     )
     assert res_cancel["cancelled"] is True
     assert res_cancel["processed"] == 0
+
+
+def test_hd_frame_rejected_when_it_differs_from_measured_sample(
+    tmp_path: Path, synthetic_video: Path
+) -> None:
+    root = _make_hd_project(tmp_path, synthetic_video)
+    provider = _FakeProvider()
+    # The measured sample at 4000ms is yellow; the video shows green there.
+    with pytest.raises(ocr_mod.HdFrameMismatch, match="does not match the measured sample"):
+        ocr_mod.ocr_frame(root, Config(), at_ms=4000, slide_id="slide_0001", provider=provider)
+    assert provider.calls == []
+    assert not (root / "slides/hd/frame_00004000.jpg").exists()
+    assert not list((root / "slides/hd").glob(".*tmp*"))
+    assert not (root / "ocr/frames/frame_00004000.json").exists()
+
+    # A batch run skips the mismatching moment instead of failing.
+    result = ocr_mod.ocr_reading_hd(root, Config(), provider=provider)
+    assert result["rejected"] == []  # the reading primary (0ms) is the representative
+
+    # The matching moment is accepted and records how it was checked.
+    ok = ocr_mod.ocr_frame(root, Config(), at_ms=2000, slide_id="slide_0001", provider=provider)
+    assert ok["match"]["same"] is True
+    assert ok["match"]["by"] == "signature"
+    assert ok["match"]["reference"] == "slides/thumbs/000000002000.jpg"
+
+
+def test_load_frame_ocr_rejects_frame_that_no_longer_matches(
+    tmp_path: Path, synthetic_video: Path
+) -> None:
+    root = _make_hd_project(tmp_path, synthetic_video)
+    provider = _FakeProvider({"frame_": [{"text": "错页文字", "score": 0.9, "box": None}]})
+    ocr_mod.ocr_frame(root, Config(), at_ms=2000, slide_id="slide_0001", provider=provider)
+
+    # Simulate a frame extracted before the check existed: wrong picture, valid hash.
+    hd_file = root / "slides/hd/frame_00002000.jpg"
+    Image.new("RGB", (320, 240), color=(255, 255, 0)).save(hd_file)
+    page_path = root / "ocr/frames/frame_00002000.json"
+    page = json.loads(page_path.read_text(encoding="utf-8"))
+    page["image_hash"] = file_hash(hd_file)
+    page_path.write_text(json.dumps(page, ensure_ascii=False), encoding="utf-8")
+
+    pages, issues = ocr_mod.load_frame_ocr(root, manifest.load(root))
+    assert ("slide_0001", 2000) not in pages
+    assert [issue.code for issue in issues] == ["ocr_frame_sample_mismatch"]
+    doc = reading.build(root)
+    shown = [img for s in doc.sections for img in ([s.primary] if s.primary else []) + s.additional]
+    assert all(img.file != "slides/hd/frame_00002000.jpg" for img in shown)
+    assert all(img.ocr_text != "错页文字" for img in shown)
+    assert not verify.verify(root).ok
+
+
+def test_old_schema_frame_ocr_is_not_loaded(tmp_path: Path, synthetic_video: Path) -> None:
+    root = _make_hd_project(tmp_path, synthetic_video)
+    provider = _FakeProvider()
+    ocr_mod.ocr_frame(root, Config(), at_ms=2000, slide_id="slide_0001", provider=provider)
+    page_path = root / "ocr/frames/frame_00002000.json"
+    page = json.loads(page_path.read_text(encoding="utf-8"))
+    page["schema_version"] = 1
+    page.pop("match", None)
+    page_path.write_text(json.dumps(page, ensure_ascii=False), encoding="utf-8")
+
+    pages, issues = ocr_mod.load_frame_ocr(root, manifest.load(root))
+    assert pages == {}
+    assert [issue.code for issue in issues] == ["ocr_frame_schema_mismatch"]
+    # Re-running regenerates a current page instead of reusing the old one.
+    again = ocr_mod.ocr_frame(root, Config(), at_ms=2000, slide_id="slide_0001", provider=provider)
+    assert again["cached"] is False
+    assert again["schema_version"] == ocr_mod.FRAME_OCR_SCHEMA_VERSION
+
+
+def test_hd_frame_extraction_honours_container_start_offset(
+    tmp_path: Path, synthetic_video: Path
+) -> None:
+    """On an offset container (format start 4.936s from AAC priming, video
+    start 5.0s) playback time is ``pts - format start``: the blue page starts at
+    ~2064ms there, so the measured blue sample sits at 3000ms."""
+    import subprocess
+
+    shifted = tmp_path / "shifted.mp4"
+    subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(synthetic_video),
+         "-c", "copy", "-output_ts_offset", "5", str(shifted)],
+        check=True,
+    )
+    root = _make_hd_project(tmp_path, shifted, middle_ms=3000)
+    provider = _FakeProvider()
+    result = ocr_mod.ocr_frame(root, Config(), at_ms=3000, slide_id="slide_0001", provider=provider)
+    assert result["match"]["same"] is True
+    # Video is still blue at playback 4000ms here; the yellow "sample" is rejected.
+    with pytest.raises(ocr_mod.HdFrameMismatch):
+        ocr_mod.ocr_frame(root, Config(), at_ms=4000, slide_id="slide_0001", provider=provider)
+
+
+@pytest.mark.parametrize("offset", [None, "5"])
+def test_extract_frame_agrees_with_scene_cut_labels(
+    tmp_path: Path, synthetic_video: Path, offset: str | None
+) -> None:
+    """The time a scene cut is labelled with must re-extract that same picture,
+    with or without a container start offset."""
+    import subprocess
+
+    import cv2
+
+    from mediagist import scenes
+    from mediagist.config import SceneConfig
+
+    video = synthetic_video
+    if offset is not None:
+        video = tmp_path / "shifted.mp4"
+        subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(synthetic_video),
+             "-c", "copy", "-output_ts_offset", offset, str(video)],
+            check=True,
+        )
+    pairs, mismatch = scenes._detection_pass(video, tmp_path / "scenes", SceneConfig())
+    assert not mismatch
+    assert len(pairs) == 2  # red->blue and blue->green cuts
+    for ts_ms, thumbnail in pairs:
+        extracted = tmp_path / f"extracted_{ts_ms}.jpg"
+        assert scenes.extract_frame(video, ts_ms, extracted)
+        labelled = cv2.imread(str(thumbnail))
+        again = cv2.imread(str(extracted))
+        assert labelled is not None and again is not None
+        assert int(labelled.reshape(-1, 3).mean(axis=0).argmax()) == int(
+            again.reshape(-1, 3).mean(axis=0).argmax()
+        ), f"cut labelled {ts_ms}ms re-extracts a different picture"

@@ -384,3 +384,5 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
   - `pitch-second-pass`（单帧 `at_ms=20000`，`--provider vision`）：耗时 **0.227s**，识别 8 行，`verify` 零错误。
 - 构件：`dist/mediagist-0.4.2-py3-none-any.whl`，SHA-256 `2c9e4d5baf39f3c1463eb9273fc2b07c4e8a4c5305b7dbf40941c045582256c4`。
 - 门禁：`pytest` **410 项通过**，总覆盖率 **87.73%**（门槛 80%）；`ruff check src tests`、`mypy src/mediagist --ignore-missing-imports` 通过；`python3 tests/browser_workspace.py --browser chrome`（含阅读页 `.hd-ocr-btn` 实测与 375px 无溢出）通过。
+- **更正（2026-11-28）：** 标签 `v0.4.2` 指向的 `68b728e` 里，测试文件有一个未使用的导入，`ruff check src tests` 实际不通过；修复在标签之后的提交 `118954c`（只改测试）。wheel 不含测试，所以构件不受影响；已发布的标签不移动。
+- **已知缺口（在 0.4.3 修复）：** 0.4.2 重新抽出高清帧后，没有和同一时刻实测的缩略图核对是否为同一画面，就直接用于阅读版展示和术语建议。换页瞬间的采样，或时间戳取整、容器偏移，都可能让它显示成另一页。

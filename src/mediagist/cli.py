@@ -442,6 +442,11 @@ def ocr(
                 f"[green]✓[/green] HD OCR processed {result['processed']}/{result['total']} "
                 f"reading primaries ({result['cached']} cached, engine={result['engine']})"
             )
+            for item in result.get("rejected", []):
+                console.print(
+                    f"[yellow]skipped:[/yellow] {item['slide_id']} @ {item['at_ms']}ms "
+                    "— re-extracted frame differs from the measured sample"
+                )
             return
         if at_ms is not None:
             frame = ocr_mod.ocr_frame(

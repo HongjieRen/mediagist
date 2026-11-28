@@ -200,6 +200,12 @@ AND 输出的完整内容哈希匹配
 - 相邻同 slide 出现聚为 run，A→B→A 是三个 run；run 内以首样本为基准比较 `changed_pixel_ratio`（阈值取 manifest dedup 配置）与 32×32 tile 规则（任一 tile ≥1% 像素灰阶差 >32）。该 1% 阈值按冻结 MIT 圈注标定：真实手绘圈注为 1.3–1.9%，已验证未变化的帧对为 0。
 - 稳定主图要求 run 内至少两个间隔 ≥800ms 的未变化样本；其余实测图按时间折叠为“同期画面”。采样窗口到下一候选为止，尾窗最多延长一个 `scenes.periodic_sec`；文字不越过窗口继承图片。
 - `config.reading.roi`（`x1%,y1%-x2%,y2%`）只裁比较矩阵，输出仍引用未裁原文件；非法 ROI 直接报错。画中画或分屏位置固定的素材（左侧幻灯片、右侧讲者小窗），建议把 ROI 设在幻灯片区域并向内收 1%，避免讲者的动作让整段 run 判为"有变化"。五分钟路演的诊断显示，这样能补回漏掉的主图，且不多出主图，但这只是诊断性证据（见 ACCEPTANCE「reading-next 实验」）。ROI 对整个项目生效，分屏与全屏镜头交替的素材（如长路演）不适用。
+- 按需高清帧 OCR（`mediagist ocr --at-ms` / `--reading-hd`，结果在 `ocr/frames/`，帧图在 `slides/hd/`，只新增文件）：
+  - 只接受实测采样时刻。代表图时刻直接使用 `slide.file`。
+  - 其他时刻用 ffmpeg 按播放时间重新抽帧。抽出的帧先缩放到同一时刻实测缩略图的尺寸，再走 160×90 签名，按阅读版同一套变化规则（manifest 的 `changed_pixel_ratio` 加 32px tile 规则）核对。
+  - 核对不一致就删除这一帧，抛出 `HdFrameMismatch`，不写 OCR。批量处理时只跳过并记录在 `rejected`，展示仍用原缩略图。
+  - 核对结果写进帧 OCR 的 `match` 字段（schema 2）。`load_frame_ocr` 每次加载都重新核对，不一致记 `ocr_frame_sample_mismatch`，阅读版和术语建议都不使用这一帧。
+  - 旧 schema 1 的帧 OCR 不再加载，需要重新生成。
 - 段落按时间编排；停顿 >3500ms、合并超过 420 Unicode 字符或换节才断开。OCR 只附在其已校验的代表图身份上，不把带改动的 alternate 当 OCR 原图。
 - 无主图输出（无稳定主图的 run 节、leading/overflow/trailing 纯文字节、无帧整节）在图文归属完成后按导航窗口分节（`reading-3`）：窗口半开 `[start, end)`，跨度不超过一章（`knowledge.MAX_CHAPTER_MS`，360s）；非末窗取 `[deadline−60s, deadline)` 内最后一个满足条件的语音起点为切点——本窗已有语音且其起点距之前语音最大结束时刻 >3500ms，找不到则切在 deadline；某窗无任何事件（语音起点或附图时刻）则跳过、从下一实际事件起步，末尾无事件不产生空节。成员与附图按各自 `start_ms`/`at_ms` 归窗，同起点语音始终同窗，跨窗长句不裁不复写，附图不复用不移时，恰在原节末端的附图归入末窗；≤360s 的节输出不变。主图节永不拆分。标题只表示导航窗口，不是语音或画面覆盖声明。
 - 节数 ≥2 时离线 `reading.html` 与工作台阅读版在正文头部渲染默认折叠的节目录，按数组序号锚点 `reading-section-N` 定位，不触发 seek；回跳原片仍由各节/各图的 seek 按钮完成。Markdown 继续用时间标题导航，不加 HTML 锚点。
