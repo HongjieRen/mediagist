@@ -294,6 +294,52 @@ def test_video_range_request(workspace) -> None:
     assert headers["Content-Range"].startswith("bytes 0-99/")
 
 
+@pytest.mark.parametrize("error", [BrokenPipeError, ConnectionResetError])
+def test_video_client_disconnect_mid_body_is_not_an_error(workspace, error) -> None:
+    """A browser dropping the media stream (seek, tab close) must not make the
+    handler try to answer with an error on the already-closed connection."""
+    handler = serve.Handler.__new__(serve.Handler)
+    sent: list[int] = []
+    errors: list[tuple] = []
+
+    class Gone:
+        def write(self, _chunk: bytes) -> int:
+            raise error()
+
+    handler.headers = {}  # type: ignore[assignment]
+    handler.wfile = Gone()  # type: ignore[assignment]
+    handler.close_connection = False
+    handler.send_response = lambda status, *_: sent.append(int(status))  # type: ignore[method-assign]
+    handler.send_header = lambda *_: None  # type: ignore[method-assign]
+    handler.end_headers = lambda: None  # type: ignore[method-assign]
+    handler._error = lambda *args: errors.append(args)  # type: ignore[method-assign]
+
+    handler._serve_video(workspace["root"] / "demo")
+
+    assert sent == [200]
+    assert errors == []
+    assert handler.close_connection is True
+
+
+def test_serve_file_sends_exactly_content_length(tmp_path) -> None:
+    target = tmp_path / "blob.bin"
+    target.write_bytes(b"x" * (1024 * 256 * 2 + 7))
+    handler = serve.Handler.__new__(serve.Handler)
+    written = bytearray()
+
+    class Sink:
+        def write(self, chunk: bytes) -> int:
+            written.extend(chunk)
+            return len(chunk)
+
+    handler.wfile = Sink()  # type: ignore[assignment]
+    handler.send_response = lambda *_: None  # type: ignore[method-assign]
+    handler.send_header = lambda *_: None  # type: ignore[method-assign]
+    handler.end_headers = lambda: None  # type: ignore[method-assign]
+    handler._serve_file(target)
+    assert bytes(written) == target.read_bytes()
+
+
 def test_import_rejects_missing_video(workspace) -> None:
     status, payload, _ = _call(
         workspace["base"],

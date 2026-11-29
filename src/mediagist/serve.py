@@ -21,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 from pathlib import Path
 from queue import Queue
-from typing import Any
+from typing import Any, BinaryIO
 
 from . import __version__, asr_sensevoice, export, knowledge, manifest, ocr as ocr_mod, project
 from . import reading as reading_mod
@@ -834,8 +834,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         with target.open("rb") as handle:
-            while chunk := handle.read(1024 * 256):
-                self.wfile.write(chunk)
+            self._stream(handle, size)
 
     def _serve_video(self, project_dir: Path) -> None:
         evidence = manifest.load(project_dir)
@@ -877,13 +876,27 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         with target.open("rb") as handle:
             handle.seek(start)
-            remaining = length
+            self._stream(handle, length)
+
+    def _stream(self, handle: BinaryIO, length: int) -> bool:
+        """Copy up to ``length`` bytes to the client; False if it went away.
+
+        Browsers routinely drop a media connection mid-body (seeking, closing
+        the tab).  The status line and headers are already sent, so there is
+        no error response to give: just stop and close the connection.
+        """
+        remaining = length
+        try:
             while remaining > 0:
                 chunk = handle.read(min(1024 * 256, remaining))
                 if not chunk:
                     break
                 self.wfile.write(chunk)
                 remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
+            return False
+        return True
 
 
 def run(
