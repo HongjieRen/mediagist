@@ -45,6 +45,7 @@ def test_reading_markdown_has_obsidian_yaml_frontmatter(evidence_project: Path) 
     assert 'id="reading-search-count"' in html_text
     assert 'id="follow-play"' in html_text
     assert 'data-rate="1.5"' in html_text
+    assert "event.metaKey || event.ctrlKey || event.altKey" in html_text
     assert "data-start='0' data-end='3000'" in html_text
 
 

@@ -327,6 +327,8 @@ player.addEventListener('timeupdate', () => {{
 
 document.addEventListener('keydown', (event) => {{
   const tag = (event.target && event.target.tagName) || '';
+  // Leave browser and OS shortcuts (Cmd+←, Cmd+[ …) alone.
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {{
     if (event.key === 'Escape' && event.target === searchInput) {{
       searchInput.value = '';

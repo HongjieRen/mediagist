@@ -358,6 +358,26 @@ class Server(ThreadingHTTPServer):
             return self._project_locks.setdefault(key, threading.Lock())
 
 
+def _rebuild_reading_after_revision(
+    project_dir: Path, payload: dict
+) -> tuple[dict | None, str | None]:
+    """Refresh an existing reading view after a revision was saved or removed.
+
+    The revision is already durable at this point, so a rebuild failure must
+    not turn the request into an error (the client would report a saved edit
+    as failed and a retry would hit the expected-base check).  The failure is
+    returned alongside instead; the reading view then reports itself stale.
+    """
+    if not payload.get("rebuild_reading"):
+        return None, None
+    if not (project_dir / reading_mod.READING_FILE).is_file():
+        return None, None
+    try:
+        return reading_mod.build(project_dir).model_dump(mode="json"), None
+    except Exception as exc:  # report, the revision itself succeeded
+        return None, str(exc) or type(exc).__name__
+
+
 class Handler(BaseHTTPRequestHandler):
     server: Server
 
@@ -776,25 +796,25 @@ class Handler(BaseHTTPRequestHandler):
                         note=payload.get("note") or None,
                         expected_base=payload.get("expected_base") or None,
                     )
-                    reading_doc = (
-                        reading_mod.build(project_dir).model_dump(mode="json")
-                        if payload.get("rebuild_reading")
-                        and (project_dir / reading_mod.READING_FILE).is_file()
-                        else None
+                    reading_doc, reading_error = _rebuild_reading_after_revision(
+                        project_dir, payload
                     )
-                self._json({"revision": revision.model_dump(), "reading": reading_doc})
+                self._json(
+                    {
+                        "revision": revision.model_dump(),
+                        "reading": reading_doc,
+                        "reading_error": reading_error,
+                    }
+                )
                 return
             if path == "/api/revision/delete":
                 project_dir = self._project(payload.get("name", ""))
                 with self.server.project_lock(project_dir):
                     ok = revisions.delete_edit(project_dir, str(payload.get("id", "")))
-                    reading_doc = (
-                        reading_mod.build(project_dir).model_dump(mode="json")
-                        if payload.get("rebuild_reading")
-                        and (project_dir / reading_mod.READING_FILE).is_file()
-                        else None
+                    reading_doc, reading_error = _rebuild_reading_after_revision(
+                        project_dir, payload
                     )
-                self._json({"deleted": ok, "reading": reading_doc})
+                self._json({"deleted": ok, "reading": reading_doc, "reading_error": reading_error})
                 return
             if path == "/api/suggestions/refresh":
                 from . import suggest as suggest_mod

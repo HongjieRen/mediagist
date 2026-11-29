@@ -867,11 +867,18 @@ async function saveEdit() {
   if (editing.returnTab === 'reading-view') body.rebuild_reading = true;
   const seq = state.selectSeq;
   const submitted = editing;
-  await api('/api/revision', { method: 'POST', body: JSON.stringify(body) });
+  const res = await api('/api/revision', { method: 'POST', body: JSON.stringify(body) });
   if (editing !== submitted) return;
   $('modal').classList.remove('open');
   editing = null;
-  if (seq === state.selectSeq && await selectProject(body.name)) setTab(submitted.returnTab || 'jobs');
+  if (seq === state.selectSeq && await selectProject(body.name)) {
+    setTab(submitted.returnTab || 'jobs');
+    const notice = $('reading-notice');
+    if (res && res.reading_error && notice) {
+      notice.className = 'notice warn';
+      notice.textContent = `修订已保存，但阅读版重建失败：${res.reading_error}`;
+    }
+  }
 }
 
 async function rebuild() {
@@ -1055,6 +1062,8 @@ player().addEventListener('timeupdate', () => {
 
 document.addEventListener('keydown', (event) => {
   const tag = (event.target && event.target.tagName) || '';
+  // Leave browser and OS shortcuts (Cmd+←, Cmd+[ …) alone.
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
   if ($('modal').classList.contains('open')) {
     if (event.key === 'Escape') { $('modal').classList.remove('open'); editing = null; }
     return;
@@ -1067,6 +1076,7 @@ document.addEventListener('keydown', (event) => {
     }
     return;
   }
+  if (event.target && event.target.isContentEditable) return;
   const video = player();
   if (event.key === ' ') {
     event.preventDefault();

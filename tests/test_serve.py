@@ -393,6 +393,7 @@ def test_webapp_is_served(workspace) -> None:
     assert b"hd-ocr-provider" in payload
     assert b"suggest-select-safe" in payload
     assert b"follow-play" in payload
+    assert b"event.metaKey || event.ctrlKey || event.altKey" in payload
 
 
 def _wait_job(base_url: str, token: str, job_id: str) -> dict:
@@ -606,3 +607,60 @@ def test_revision_endpoints_rebuild_existing_reading_json(workspace) -> None:
     assert status == 200
     assert del_res["deleted"] is True
     assert del_res["reading"] is not None
+    assert del_res["reading_error"] is None
+    texts = [
+        member.text
+        for section in reading_mod.load_current(root).sections
+        for para in section.paragraphs
+        for member in para.segments
+    ]
+    assert "阅读版同步修订" not in texts
+    assert seg["text"] in texts
+
+
+def test_revision_survives_reading_rebuild_failure(workspace, monkeypatch) -> None:
+    """The revision is durable before the reading rebuild; a rebuild failure
+    is reported next to it, not as a failed request."""
+    from mediagist import reading as reading_mod
+
+    root = workspace["root"] / "demo"
+    _write_subtitle_transcript(root)
+    reading_mod.build(root)
+    token = workspace["token"]
+    _, tr, _ = _call(workspace["base"], "/api/transcript?name=demo", token=token)
+    seg = tr["segments"][0]
+
+    def _broken(_project_root):
+        raise reading_mod.ReadingError("invalid reading roi 'x'")
+
+    monkeypatch.setattr(reading_mod, "build", _broken)
+    status, rev_res, _ = _call(
+        workspace["base"],
+        "/api/revision",
+        method="POST",
+        token=token,
+        body={
+            "name": "demo",
+            "kind": "transcript",
+            "key": tr["keys"][seg["id"]],
+            "field": "text",
+            "value": "重建失败也要保存",
+            "rebuild_reading": True,
+        },
+    )
+    assert status == 200, rev_res
+    assert rev_res["reading"] is None
+    assert "invalid reading roi" in rev_res["reading_error"]
+    _, after, _ = _call(workspace["base"], "/api/transcript?name=demo", token=token)
+    assert any(item["text"] == "重建失败也要保存" for item in after["segments"])
+
+    status, del_res, _ = _call(
+        workspace["base"],
+        "/api/revision/delete",
+        method="POST",
+        token=token,
+        body={"name": "demo", "id": rev_res["revision"]["id"], "rebuild_reading": True},
+    )
+    assert status == 200, del_res
+    assert del_res["deleted"] is True
+    assert "invalid reading roi" in del_res["reading_error"]
