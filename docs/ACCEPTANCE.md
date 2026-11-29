@@ -443,3 +443,12 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 - `.gitignore` 忽略 `.coverage`；`0.4.2` 小节补了 ruff 的更正。
 
 门禁在打 `v0.4.3` 标签的这个提交上运行（`.work/release-v043/gate.sh`）。测试结果和 wheel 的 SHA-256 在打标签之后的文档提交里补录：构件的哈希没法写进构建它的那个提交本身。
+
+- **门禁结果（2026-11-30，Mac，在 `d357593` 上运行，标签 `v0.4.3` 指向该提交）：**
+  - `ruff check src tests` 通过；`mypy src/mediagist --ignore-missing-imports` 通过（29 个源文件）。
+  - `pytest` **416 项通过**，总覆盖率 **87.69%**（门槛 80%）。
+  - 冻结阅读回放（`reading-4`）：15 个窗口，**0 unexpected、34 missing**，与 `11e7fbe` 时相同。
+  - `tests/browser_workspace.py --browser chrome` 通过。第一次用 `.venv` 运行时因为没有 playwright，导入阶段就失败了；随后改用装有 playwright 的 `python3` 补跑，通过。
+  - 门禁前后工作区没有变化。
+- 构件：`dist/mediagist-0.4.3-py3-none-any.whl`（140989 字节），SHA-256 `0dacfe1e5b7a06cb6da2c94383022f021c2c733ea5aec4e16afc059608565135`。
+- 观察到但不影响结果：Chrome 测试的服务端日志里有一次 `BrokenPipeError`。浏览器中途断开视频流后，`serve._serve_video` 还会尝试在已关闭的连接上回写 400 错误。
