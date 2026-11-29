@@ -487,3 +487,22 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
   - `replay exit=0`（3s）：`windows=15, unexpected=0, missing=34, structural_errors=0`。
   - `wheel exit=0`（0s）：`tree unchanged`。
 - 构件：`dist/mediagist-0.5.1-py3-none-any.whl`，SHA-256 `33ed3c0f90fa30cbfb5a78ed6a4803dd59c27c44f55328f4e14ec843e55b4426`。
+
+
+## M1 / M2 / M3 准备实测结果（阶段一）
+
+- **M1 高清 OCR `shown` 范围与工作台单节高清（未打标签，待纳入 v1.0.0）：**
+  - `mediagist ocr --reading-hd --scope primary|shown` 默认 `primary`；工作台新增 `#hd-ocr-scope` 选择器与每节 `.section-hd-btn`（"识别本节画面"）。
+  - `pytest --cov`：**425 passed**，总覆盖率 **88.07%**；`ruff`、`mypy` 与系统 Chrome 工作台回归通过。
+  - 14 个冻结词项（`--scope shown --provider vision`）：目标时间点覆盖 `14/14`，命中 **`12/14`**（`zh-course` `8/8` 耗时 `118.39s`、`pitch-second-pass` `3/4` 耗时 `4.01s`、`mit-skeleton` `1/1` 耗时 `16.65s`、`full-roadshow` `0/1`），与此前 Apple Vision native 基线 `12/14` 一致。
+  - 长路演 `full-roadshow`（`--scope shown --provider vision`）：`1429/1429` 展示帧全部处理，拒绝 `0`，耗时 **`426.6s`**（约 7.1 分钟）。
+- **M2 中文 `turbo` 防幻觉离线实验（产品默认值 `MLX_WHISPER_OPTIONS` 仍为空 `{}`）：**
+  - `zh-course` 离线对比（`HF_HUB_OFFLINE=1` + `sandbox-exec (deny network*)`）：
+    - Arm 1（`condition_on_previous_text=False, compression_ratio_threshold=2.2`）：`3440` 段，循环 **`5 次 / 251.6s`**（基线 `14 次 / 276.2s`），漏段 `0.0s`，繁体占比 `0.0005`（未过 `≤60s` 门禁）。
+    - Arm 2（Arm 1 + `word_timestamps=True, hallucination_silence_threshold=2.0`）：耗时 `1256.53s`，`3057` 段，循环 **`0 次 / 0.0s`**，漏段 **`0.0s`**，繁体占比 `0.0`（**通过统计门禁**）。
+    - `pitch`（5 分钟，Arm 2 参数）：耗时 `50.04s`，`126` 段，循环 `0 次 / 0.0s`，漏段 `0.0s`。
+  - 18 窗盲评页已生成于 `.work/asr-zh-eval/m2-blind/index.html`（对比原 `turbo`、Arm 2、`sensevoice-prod`），待人工打分不劣于现状后再决定是否改默认参数。
+- **M3 准备：**
+  - `docs/EVAL.md` 新增 `## 阅读版 1.0 通过线`。
+  - 冻结回放 34 张漏图分类审计见 `.work/reading-missing-audit.md`。
+  - 零打字逐节评审页生成器 `.work/reading-eval/build_review_sheet.py` 已在 `zh-course`（106 节）完成 Chrome 无报错验证。
