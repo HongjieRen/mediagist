@@ -678,14 +678,18 @@ function renderReadingView() {
             <option value="vision">Apple Vision 极速${visionNote}</option>
             <option value="paddleocr">PaddleOCR 高精${paddleNote}</option>
           </select>
-          <button class="action" id="reading-hd-all" type="button">阅读主图批量高清 OCR</button>
+          <select id="hd-ocr-scope" aria-label="批量高清范围" style="padding:4px 8px;border:1px solid var(--line);border-radius:999px;font:inherit;font-size:12px;background:#fff">
+            <option value="primary">仅主图</option>
+            <option value="shown">全部展示图</option>
+          </select>
+          <button class="action" id="reading-hd-all" type="button">批量高清 OCR</button>
         </div>
       </div>
       <div id="reading-notice" class="hidden"></div>
       ${toc}
       ${doc.sections.length ? doc.sections.map((section, index) => `
-        <div class="card reading-section" id="reading-section-${index + 1}" data-start="${section.start_ms}" data-end="${section.end_ms}">
-          <div class="row"><strong>${esc(hms(section.start_ms))} – ${esc(hms(section.end_ms))}</strong>${timeLink(section.start_ms, '跳到本节')}</div>
+        <div class="card reading-section" id="reading-section-${index + 1}" data-start="${section.start_ms}" data-end="${section.end_ms}" data-section-idx="${index}">
+          <div class="row"><strong>${esc(hms(section.start_ms))} – ${esc(hms(section.end_ms))}</strong><div class="tools">${(section.primary || section.additional.length) ? `<button class="action section-hd-btn" data-section-idx="${index}" type="button">识别本节画面</button>` : ''}${timeLink(section.start_ms, '跳到本节')}</div></div>
           ${section.primary ? figure(section.primary) : ''}
           ${section.paragraphs.map((paragraph) => `<p>${paragraph.segments.map(member).join(' ')}</p>`).join('')}
           ${section.additional.length ? `<details><summary>同期画面（${section.additional.length}）</summary>${section.additional.map(figure).join('')}</details>` : ''}
@@ -710,14 +714,20 @@ function renderReadingView() {
         `${hms(seg.start_ms)} 转写`, seg.original_text ?? seg.text, 'reading-view');
     });
   });
+  const scopeSelect = $('hd-ocr-scope');
+  if (scopeSelect) {
+    scopeSelect.value = state.hdScope || 'primary';
+    scopeSelect.addEventListener('change', () => { state.hdScope = scopeSelect.value; });
+  }
   const hdAll = $('reading-hd-all');
   if (hdAll) {
     hdAll.addEventListener('click', async () => {
       try {
         const provider = ($('hd-ocr-provider') && $('hd-ocr-provider').value) || 'auto';
+        const scope = ($('hd-ocr-scope') && $('hd-ocr-scope').value) || 'primary';
         const payload = await api('/api/ocr/reading-hd', {
           method: 'POST',
-          body: JSON.stringify({ name: state.current, provider }),
+          body: JSON.stringify({ name: state.current, provider, scope }),
         });
         state.jobs.unshift(payload.job);
         setTab('jobs');
@@ -725,6 +735,87 @@ function renderReadingView() {
       } catch (error) { alert(error.message); }
     });
   }
+  document.querySelectorAll('#reading-view .section-hd-btn').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const idx = Number(button.dataset.sectionIdx);
+      const sec = payload?.reading?.sections?.[idx];
+      if (!sec) return;
+      const seen = new Set();
+      const targets = [];
+      for (const img of (sec.primary ? [sec.primary] : []).concat(sec.additional || [])) {
+        const key = `${img.slide_id}:${img.at_ms}`;
+        if (!seen.has(key)) { seen.add(key); targets.push(img); }
+      }
+      if (!targets.length) return;
+      const origLabel = button.textContent;
+      button.disabled = true;
+      const seq = state.selectSeq;
+      const name = state.current;
+      const provider = ($('hd-ocr-provider') && $('hd-ocr-provider').value) || 'auto';
+      let okCount = 0;
+      let rejectedCount = 0;
+      let lastRes = null;
+      let lastOkTarget = null;
+      try {
+        for (let i = 0; i < targets.length; i++) {
+          button.textContent = `识别中 ${i + 1}/${targets.length}…`;
+          const isLast = i === targets.length - 1;
+          try {
+            const res = await api('/api/ocr/frame', {
+              method: 'POST',
+              body: JSON.stringify({
+                name,
+                slide_id: targets[i].slide_id,
+                at_ms: targets[i].at_ms,
+                provider,
+                rebuild_reading: isLast,
+              }),
+            });
+            okCount += 1;
+            lastOkTarget = targets[i];
+            if (res.reading) lastRes = res;
+          } catch (error) {
+            if (error.code === 'hd_frame_mismatch') {
+              rejectedCount += 1;
+            } else {
+              throw error;
+            }
+          }
+        }
+        if (seq !== state.selectSeq || name !== state.current) return;
+        state.hdBust = Date.now();
+        if (!lastRes && lastOkTarget) {
+          lastRes = await api('/api/ocr/frame', {
+            method: 'POST',
+            body: JSON.stringify({
+              name,
+              slide_id: lastOkTarget.slide_id,
+              at_ms: lastOkTarget.at_ms,
+              provider,
+              rebuild_reading: true,
+            }),
+          });
+        }
+        if (lastRes && lastRes.reading) {
+          state.reading = { reading: lastRes.reading, stale_reason: null };
+          if (lastRes.suggestions !== null && lastRes.suggestions !== undefined) {
+            state.suggestions = { suggestions: lastRes.suggestions };
+          }
+        }
+        renderReadingView();
+        const notice = $('reading-notice');
+        if (notice) {
+          notice.className = rejectedCount ? 'notice warn' : 'notice ok';
+          notice.textContent = `本节高清识别完成：成功 ${okCount}/${targets.length} 张` +
+            (rejectedCount ? `，跳过画面不一致 ${rejectedCount} 张（保留原缩略图）` : '');
+        }
+      } catch (error) {
+        button.disabled = false;
+        button.textContent = origLabel;
+        alert(error.message);
+      }
+    });
+  });
   document.querySelectorAll('#reading-view .hd-ocr-btn').forEach((button) => {
     button.addEventListener('click', async () => {
       const origLabel = button.textContent;

@@ -407,7 +407,10 @@ def ocr(
         None, "--max-slides", help="Limit OCR to the most visible N slides (0 = all)"
     ),
     reading_hd: bool = typer.Option(
-        False, "--reading-hd", help="Extract HD frames and run OCR for all reading-view primaries"
+        False, "--reading-hd", help="Extract HD frames and run OCR for reading-view images"
+    ),
+    scope: Optional[str] = typer.Option(
+        None, "--scope", help="primary or shown (requires --reading-hd; default primary)"
     ),
     at_ms: Optional[int] = typer.Option(
         None, "--at-ms", help="Extract one HD frame at this measured sample timestamp (ms) and run OCR"
@@ -422,6 +425,9 @@ def ocr(
     if reading_hd and at_ms is not None:
         _handle(ocr_mod.OcrError("--reading-hd cannot be combined with --at-ms"))
         return
+    if scope is not None and not reading_hd:
+        _handle(ocr_mod.OcrError("--scope requires --reading-hd"))
+        return
     if slide_id is not None and at_ms is None:
         _handle(ocr_mod.OcrError("--slide-id requires --at-ms"))
         return
@@ -435,12 +441,14 @@ def ocr(
             result = ocr_mod.ocr_reading_hd(
                 project_dir,
                 cfg,
+                scope=scope or "primary",
                 force=force,
                 progress=lambda msg: console.print(f"[dim]{msg}[/dim]"),
             )
             console.print(
-                f"[green]✓[/green] HD OCR processed {result['processed']}/{result['total']} "
-                f"reading primaries ({result['cached']} cached, engine={result['engine']})"
+                f"[green]✓[/green] HD OCR ({result.get('scope', 'primary')}) processed "
+                f"{result['processed']}/{result['total']} "
+                f"reading images ({result['cached']} cached, engine={result['engine']})"
             )
             for item in result.get("rejected", []):
                 console.print(

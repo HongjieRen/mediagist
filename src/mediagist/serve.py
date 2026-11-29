@@ -255,12 +255,14 @@ class JobManager:
             hd_result = ocr_mod.ocr_reading_hd(
                 project_dir,
                 cfg,
+                scope=str(job.get("scope") or "primary"),
                 force=bool(job.get("force")),
                 progress=lambda message: self._update(job, stage=message),
                 cancelled=lambda: bool(job.get("cancel_requested")),
             )
             rejected_count = len(hd_result.get("rejected") or [])
             summary = (
+                f"[{hd_result.get('scope', 'primary')}] "
                 f"已处理 {hd_result['processed']}/{hd_result['total']}"
                 f"（缓存 {hd_result['cached']}，跳过不一致 {rejected_count}）"
             )
@@ -715,6 +717,7 @@ class Handler(BaseHTTPRequestHandler):
                 cfg = self.server.cfg.model_copy(deep=True)
                 if payload.get("provider"):
                     cfg.ocr.provider = str(payload["provider"])
+                rebuild_reading = bool(payload.get("rebuild_reading", True))
                 with self.server.project_lock(project_dir):
                     try:
                         frame = ocr_mod.ocr_frame(
@@ -730,21 +733,23 @@ class Handler(BaseHTTPRequestHandler):
                             status=HTTPStatus.CONFLICT,
                         )
                         return
-                    document = reading_mod.build(project_dir)
+                    document_payload: dict | None = None
                     suggestions_payload: list[dict] | None = None
-                    try:
-                        from . import suggest as suggest_mod
+                    if rebuild_reading:
+                        document_payload = reading_mod.build(project_dir).model_dump(mode="json")
+                        try:
+                            from . import suggest as suggest_mod
 
-                        items = suggest_mod.refresh(project_dir)
-                        suggestions_payload = [
-                            item.model_dump(mode="json") for item in items
-                        ]
-                    except Exception:
-                        suggestions_payload = None
+                            items = suggest_mod.refresh(project_dir)
+                            suggestions_payload = [
+                                item.model_dump(mode="json") for item in items
+                            ]
+                        except Exception:
+                            suggestions_payload = None
                 self._json(
                     {
                         "frame": frame,
-                        "reading": document.model_dump(mode="json"),
+                        "reading": document_payload,
                         "suggestions": suggestions_payload,
                     }
                 )
@@ -756,6 +761,7 @@ class Handler(BaseHTTPRequestHandler):
                         "kind": "reading_hd_ocr",
                         "project": str(project_dir),
                         "name": project_dir.name,
+                        "scope": str(payload.get("scope") or "primary"),
                         "ocr_provider": payload.get("provider") or None,
                         "force": bool(payload.get("force")),
                     }

@@ -394,6 +394,8 @@ def test_webapp_is_served(workspace) -> None:
     assert b"suggest-select-safe" in payload
     assert b"follow-play" in payload
     assert b"event.metaKey || event.ctrlKey || event.altKey" in payload
+    assert b"hd-ocr-scope" in payload
+    assert b"section-hd-btn" in payload
 
 
 def _wait_job(base_url: str, token: str, job_id: str) -> dict:
@@ -520,6 +522,21 @@ def test_serve_ocr_frame_and_reading_hd(
         assert "ocr" in caps
         assert "vision_available" in caps["ocr"]
 
+        status, frame_no_rebuild, _ = _call(
+            base_url,
+            "/api/ocr/frame",
+            method="POST",
+            token=server.token,
+            body={
+                "name": proj_dir.name,
+                "slide_id": "slide_0001",
+                "at_ms": 2000,
+                "rebuild_reading": False,
+            },
+        )
+        assert status == 200
+        assert frame_no_rebuild["reading"] is None
+
         status, frame_res, _ = _call(
             base_url,
             "/api/ocr/frame",
@@ -537,11 +554,12 @@ def test_serve_ocr_frame_and_reading_hd(
             "/api/ocr/reading-hd",
             method="POST",
             token=server.token,
-            body={"name": proj_dir.name},
+            body={"name": proj_dir.name, "scope": "shown"},
         )
         assert status == 200
         done = _wait_job(base_url, server.token, job_res["job"]["id"])
         assert done["status"] == "done", done
+        assert "[shown]" in (done.get("summary") or "")
         assert "已处理" in (done.get("summary") or "")
 
         # HdFrameMismatch returns 409 with structured code

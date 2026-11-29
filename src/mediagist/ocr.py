@@ -556,27 +556,47 @@ def ocr_reading_hd(
     project_root: Path,
     cfg: Config,
     *,
+    scope: str = "primary",
     provider: OcrProvider | None = None,
     force: bool = False,
     progress: Callable[[str], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
 ) -> dict:
-    """Run on-demand HD frame OCR for every primary image in the reading view."""
+    """Run on-demand HD frame OCR for reading-view images.
+
+    ``scope="primary"`` processes only each section's primary slide;
+    ``scope="shown"`` processes every shown image (primary + additional).
+    """
+    normalized_scope = scope.strip().lower()
+    if normalized_scope not in {"primary", "shown"}:
+        raise OcrError(
+            f"unsupported reading HD OCR scope {scope!r}; supported: primary, shown"
+        )
     from . import reading as reading_mod
 
     doc = reading_mod.build(project_root)
     targets: list[tuple[str, int]] = []
     seen: set[tuple[str, int]] = set()
     for section in doc.sections:
-        if section.primary is None:
-            continue
-        key = (section.primary.slide_id, section.primary.at_ms)
-        if key not in seen:
-            seen.add(key)
-            targets.append(key)
+        images = [section.primary] if section.primary is not None else []
+        if normalized_scope == "shown":
+            images.extend(section.additional)
+        for image in images:
+            key = (image.slide_id, image.at_ms)
+            if key not in seen:
+                seen.add(key)
+                targets.append(key)
 
     if not targets:
-        return {"total": 0, "processed": 0, "cached": 0, "cancelled": False, "engine": None}
+        return {
+            "total": 0,
+            "processed": 0,
+            "cached": 0,
+            "rejected": [],
+            "cancelled": False,
+            "engine": None,
+            "scope": normalized_scope,
+        }
 
     active = provider or resolve_provider(cfg)
     processed = 0
@@ -618,6 +638,7 @@ def ocr_reading_hd(
         "rejected": rejected,
         "cancelled": was_cancelled,
         "engine": active.name,
+        "scope": normalized_scope,
     }
 
 

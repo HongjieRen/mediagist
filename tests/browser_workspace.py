@@ -368,6 +368,8 @@ def main(browser_name="chrome"):
             page.wait_for_function('Math.abs(document.getElementById("player").currentTime - 358) < 1')
             page.locator('#player').evaluate('(video) => video.pause()')
             expect(page.locator('#reading-hd-all')).to_be_visible()
+            expect(page.locator('#hd-ocr-scope')).to_be_visible()
+            expect(page.locator('#reading-view .section-hd-btn').first).to_be_visible()
             page.locator('.rate-btn[data-rate="1.5"]').click()
             assert page.evaluate('document.getElementById("player").playbackRate') == 1.5
             page.fill('#search', '00:05:50')

@@ -326,7 +326,7 @@ def test_ocr_reading_hd_and_cli_flags(tmp_path: Path, synthetic_video: Path, mon
 
     res_hd = runner.invoke(app, ["ocr", str(root), "--reading-hd"])
     assert res_hd.exit_code == 0, res_hd.output
-    assert "HD OCR processed" in res_hd.output
+    assert "HD OCR (primary) processed" in res_hd.output
 
     res_one = runner.invoke(app, ["ocr", str(root), "--at-ms", "2000"])
     assert res_one.exit_code == 0, res_one.output
@@ -368,6 +368,63 @@ def test_ocr_frame_edge_cases_and_cancel(tmp_path: Path, synthetic_video: Path) 
     )
     assert res_cancel["cancelled"] is True
     assert res_cancel["processed"] == 0
+
+    # Invalid scope raises OcrError; CLI --scope without --reading-hd fails.
+    with pytest.raises(ocr_mod.OcrError, match="unsupported reading HD OCR scope"):
+        ocr_mod.ocr_reading_hd(root, cfg, scope="invalid", provider=provider)
+    runner = CliRunner()
+    bad_cli = runner.invoke(app, ["ocr", str(root), "--scope", "shown"])
+    assert bad_cli.exit_code != 0
+
+
+def test_ocr_reading_hd_scope_shown_includes_additional(
+    tmp_path: Path, synthetic_video: Path
+) -> None:
+    root = _make_hd_project(tmp_path, synthetic_video)
+    # Give 2000ms thumbnail a distinct color so reading.build puts it in additional.
+    Image.new("RGB", (320, 180), color=(220, 220, 220)).save(
+        root / "slides/thumbs/000000002000.jpg"
+    )
+    cfg = Config()
+    provider = _FakeProvider()
+
+    res_primary = ocr_mod.ocr_reading_hd(root, cfg, scope="primary", provider=provider)
+    assert res_primary["scope"] == "primary"
+    count_primary = res_primary["total"]
+
+    res_shown = ocr_mod.ocr_reading_hd(root, cfg, scope="shown", provider=provider)
+    assert res_shown["scope"] == "shown"
+    assert res_shown["total"] >= count_primary
+
+
+def test_mlx_whisper_decode_options_and_fingerprint(monkeypatch) -> None:
+    import types
+    from mediagist import transcribe
+
+    fake_mlx = types.ModuleType("mlx_whisper")
+    calls: list[dict] = []
+
+    def _fake_transcribe(audio_path: str, **kwargs):
+        calls.append({"audio": audio_path, **kwargs})
+        return {"segments": [{"start": 0.0, "end": 1.0, "text": "测试"}], "language": "zh"}
+
+    fake_mlx.transcribe = _fake_transcribe  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "mlx_whisper", fake_mlx)
+
+    with pytest.raises(transcribe.TranscriptError, match="word_timestamps=True"):
+        transcribe.MlxWhisperProvider(
+            "demo-model", options={"hallucination_silence_threshold": 2.0}
+        )
+
+    opts = {"condition_on_previous_text": False, "compression_ratio_threshold": 2.2}
+    prov = transcribe.MlxWhisperProvider("demo-model", options=opts)
+    segs, lang = prov.transcribe(Path("/tmp/a.wav"), "zh")
+    assert lang == "zh" and len(segs) == 1
+    assert calls[0]["condition_on_previous_text"] is False
+    assert calls[0]["compression_ratio_threshold"] == 2.2
+    assert prov.fingerprint_meta() == {"decode_options": opts}
+    assert transcribe._stage_config_for_fingerprint(Config(), prov)["decode_options"] == opts
+    assert "decode_options" not in transcribe._stage_config_for_fingerprint(Config(), None)
 
 
 def test_hd_frame_rejected_when_it_differs_from_measured_sample(
