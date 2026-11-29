@@ -452,3 +452,16 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
   - 门禁前后工作区没有变化。
 - 构件：`dist/mediagist-0.4.3-py3-none-any.whl`（140989 字节），SHA-256 `0dacfe1e5b7a06cb6da2c94383022f021c2c733ea5aec4e16afc059608565135`。
 - 观察到但不影响结果：Chrome 测试的服务端日志里有一次 `BrokenPipeError`。浏览器中途断开视频流后，`serve._serve_video` 还会尝试在已关闭的连接上回写 400 错误。
+
+## 0.5.0 正式版门禁
+
+**可交付范围：** 在 `0.4.3` 基础上补齐视频流断连处理（`acecffb`）、完成三套动态素材高清帧同一画面误拒率普查，并全面升级工作台精读与导出体验（三 Tab 搜索计数、播放实时高亮与跟随、倍速条与看课快捷键、阅读版就地修订转写、高清 OCR 引擎切换与不匹配温和提示、术语建议顶部直达与低风险一键勾选、导出结果卡片、`reading.md` Obsidian YAML frontmatter 与交互式离线 `reading.html`）。
+
+- **动态分屏/人物移动素材高清帧同一画面核对实测**（`.work/hd-check/check_dynamic_materials.py`，全量展示帧重抽比对，不改核对逻辑与阈值）：
+  - `full-roadshow`（5.18h 舞台路演）：`shown=1429`（`rep=1219`、`accepted=210`、`rejected=0`、`errors=0`、`max_ratio=0.0`、`wall=18.76s`）。
+  - `pitch-second-pass`（5m 混合路演）：`shown=18`（`rep=16`、`accepted=2`、`rejected=0`、`errors=0`、`max_ratio=0.0`、`wall=0.14s`）。
+  - `mit-skeleton`（黑板移动讲师）：`shown=144`（`rep=125`、`accepted=19`、`rejected=0`、`errors=0`、`max_ratio=0.000139`、`wall=0.99s`）。
+  - 合计 1,591 帧（含 231 帧非代表重抽）**0 误拒、0 出错**。
+- **真实长视频导出与校验**：在 `.work/hd-check/zh-course` 执行 `mediagist export --reading-only` 与 `mediagist verify`，产出 106 节带标准 YAML frontmatter 的 `reading.md` 与交互式 `reading.html`，`verify` 零错误通过。
+- 构件：`dist/mediagist-0.5.0-py3-none-any.whl`，SHA-256 `3efe3674a0de43ceb2bf8b3d3abd7bae2ef1fffcf7dccfb6211b3f60ac2c9912`。
+- 门禁：`pytest` **422 项通过**，总覆盖率 **87.98%**（门槛 80%）；`ruff check src tests`、`mypy src/mediagist --ignore-missing-imports` 通过（30 个源文件）；`python3 tests/browser_workspace.py --browser chrome`（覆盖阅读版搜索、内联修订、倍速、高清 OCR、导出卡片、离线 `reading.html` 搜索/倍速与 375px 适配）通过。

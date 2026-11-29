@@ -1,4 +1,4 @@
-# mediagist 0.4
+# mediagist 0.5
 
 把长视频变成**简洁、可核对、可纠错**的图文学习手册。
 
@@ -20,7 +20,7 @@
 
 ## 快速开始
 
-macOS arm64 / Chrome 本地证据整理版：当前正式版门禁与构件信息见 [0.4.3 正式版门禁](docs/ACCEPTANCE.md#043-正式版门禁)（历史版本说明保留在同文档）。以下 editable 安装面向源码开发。
+macOS arm64 / Chrome 本地证据整理版：当前正式版门禁与构件信息见 [0.5.0 正式版门禁](docs/ACCEPTANCE.md#050-正式版门禁)（历史版本说明保留在同文档）。以下 editable 安装面向源码开发。
 
 在项目根目录运行。需要 Python 3.10+，并确保 `ffmpeg` 和 `ffprobe` 在 `PATH` 上。
 
@@ -48,10 +48,10 @@ mediagist serve --root "/path/to/learning-projects" --course2md-root "/path/to/c
 1. 导入本地视频（可选 `auto` / `sensevoice` / `mlx-whisper` 转写与语言，或直接导入本地 `.vtt`/`.srt` 字幕与 `--rolling-vtt` 滚动去重），或切换到「course2md 笔记」标签浏览并一键导入已处理的 `course2md` 笔记目录。默认 `talk`（OCR 上限 120 张）；`slides` 不限张数。要保留配置文件中的上限，选择「按配置文件」。
 2. 勾选转写、OCR、模型整理。
 3. 查看阶段进度、请求取消；失败后可用同一路径重新导入，CLI 会复用有效阶段。
-4. 阅读总览、章节、单元和图示。
-5. 点击时间跳转原片，展开原文证据。
+4. 阅读总览、章节、单元、图示与「阅读版」（支持全局三 Tab 搜索命中计数、播放实时高亮与跟随、快捷倍速 `1x`–`2x`、`Space`/`←`/`→`/`[`/`]`/`/` 快捷键、阅读版内直接修订转写）。
+5. 点击时间跳转原片，展开原文证据，或按需触发单张/批量高清 OCR（支持切换 `auto` / `Apple Vision` / `PaddleOCR` 引擎与同画面防错核对），并在顶部直达待审术语建议（支持一键勾选低风险候选）。
 6. 修订标题、摘要或转写；重新整理后修订仍在。
-7. 导出 Markdown 和离线 HTML。
+7. 导出带 Obsidian YAML frontmatter 的 Markdown 与支持页内搜索/倍速/高亮的离线 HTML（结果卡片展示全部 4 个文件并支持一键复制路径）。
 
 服务只监听本机，写操作需要本次启动生成的令牌。令牌不要发给别人。
 重新整理默认保留当前项目的模式，切换模式需确认。取消不会强杀正在执行的 ASR/OCR 或 HTTP 请求，但会在当前步骤/请求返回后停止后续调用与导出。
@@ -241,7 +241,7 @@ python3 tests/browser_workspace.py --browser firefox
 python3 tests/browser_workspace.py --browser webkit
 ```
 
-当前 `0.4.3` 正式版 macOS 回归（测试数、覆盖率、`ruff`、`mypy`、系统 Chrome 合成回归与冻结阅读回放）的结果见 [0.4.3 正式版门禁](docs/ACCEPTANCE.md#043-正式版门禁)。测试覆盖：
+当前 `0.5.0` 正式版 macOS 回归：**422 项测试通过，总覆盖率 87.98%**（门槛 80%）；`ruff`、`mypy` 与系统 Chrome 合成回归通过，详见 [0.5.0 正式版门禁](docs/ACCEPTANCE.md#050-正式版门禁)。测试覆盖：
 
 - 时间线、重复/跨章节画面、延迟音轨；
 - 缓存内容变更、损坏产物、旧源隔离；
