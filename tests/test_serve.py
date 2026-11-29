@@ -388,6 +388,11 @@ def test_webapp_is_served(workspace) -> None:
     assert b"subtitle-path" in payload
     assert b"reading-hd-all" in payload
     assert b"hd-ocr-btn" in payload
+    assert b"search-meta" in payload
+    assert b"export-panel" in payload
+    assert b"hd-ocr-provider" in payload
+    assert b"suggest-select-safe" in payload
+    assert b"follow-play" in payload
 
 
 def _wait_job(base_url: str, token: str, job_id: str) -> dict:
@@ -536,6 +541,68 @@ def test_serve_ocr_frame_and_reading_hd(
         assert status == 200
         done = _wait_job(base_url, server.token, job_res["job"]["id"])
         assert done["status"] == "done", done
+        assert "已处理" in (done.get("summary") or "")
+
+        # HdFrameMismatch returns 409 with structured code
+        def _raise_mismatch(*args, **kwargs):
+            raise ocr_mod.HdFrameMismatch("changed ratio 0.25")
+
+        monkeypatch.setattr(ocr_mod, "ocr_frame", _raise_mismatch)
+        status, err_payload, _ = _call(
+            base_url,
+            "/api/ocr/frame",
+            method="POST",
+            token=server.token,
+            body={"name": proj_dir.name, "slide_id": "slide_0001", "at_ms": 2000, "provider": "vision"},
+        )
+        assert status == 409
+        assert err_payload["code"] == "hd_frame_mismatch"
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_revision_endpoints_rebuild_existing_reading_json(workspace) -> None:
+    from mediagist import reading as reading_mod
+
+    root = workspace["root"] / "demo"
+    _write_subtitle_transcript(root)
+    reading_mod.build(root)
+    token = workspace["token"]
+    _, tr, _ = _call(workspace["base"], "/api/transcript?name=demo", token=token)
+    seg = tr["segments"][0]
+    seg_key = tr["keys"][seg["id"]]
+
+    status, rev_res, _ = _call(
+        workspace["base"],
+        "/api/revision",
+        method="POST",
+        token=token,
+        body={
+            "name": "demo",
+            "kind": "transcript",
+            "key": seg_key,
+            "field": "text",
+            "value": "阅读版同步修订",
+            "rebuild_reading": True,
+        },
+    )
+    assert status == 200
+    assert rev_res["reading"] is not None
+    assert any(
+        member.text == "阅读版同步修订"
+        for section in reading_mod.load_current(root).sections
+        for para in section.paragraphs
+        for member in para.segments
+    )
+
+    status, del_res, _ = _call(
+        workspace["base"],
+        "/api/revision/delete",
+        method="POST",
+        token=token,
+        body={"name": "demo", "id": rev_res["revision"]["id"], "rebuild_reading": True},
+    )
+    assert status == 200
+    assert del_res["deleted"] is True
+    assert del_res["reading"] is not None

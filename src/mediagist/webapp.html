@@ -31,7 +31,7 @@ video { width:100%; max-height:40vh; background:#000; border-radius:10px; }
 .tab.active { color:var(--ink); border-bottom-color:var(--accent); }
 .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-bottom:14px; }
 .card h3 { margin:0 0 4px; font-size:17px; }
-.reading-section { scroll-margin-top:calc(40vh + 30px); }
+.reading-section { scroll-margin-top:calc(40vh + 72px); }
 .toc { margin:0 0 14px; }
 .toc ol { margin:8px 0 0; padding-left:22px; columns:2; }
 .toc li { margin:2px 0; font-size:13px; }
@@ -78,6 +78,18 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
 .empty { color:var(--muted); padding:20px 0; }
 .check { display:flex; gap:6px; align-items:center; font-size:12px; margin:4px 0 8px; }
 .check input { width:auto; margin:0; }
+.member.active-playing, .seg.active-playing { background:#dff3eb; border-radius:4px; }
+.reading-section.active-playing { border-color:var(--accent); }
+.player-bar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:6px; font-size:12px; color:var(--muted); }
+.rate-btn { border:1px solid var(--line); background:#fff; border-radius:999px; padding:2px 8px; cursor:pointer; font:inherit; font-size:11px; }
+.rate-btn.active { background:var(--accent); color:#fff; border-color:var(--accent); }
+.edit-reading-seg { border:0; background:none; color:var(--muted); cursor:pointer; font:inherit; font-size:11px; padding:0 3px; text-decoration:underline; }
+.edit-reading-seg:hover { color:var(--accent); }
+.notice { border-radius:8px; padding:8px 12px; font-size:13px; margin:8px 0; }
+.notice.warn { background:#fff4d8; border:1px solid #edd9a3; color:#7a4f00; }
+.notice.ok { background:#e4efe9; border:1px solid #b9d9cb; color:#0b6b5d; }
+.export-row { display:flex; gap:8px; align-items:center; justify-content:space-between; padding:6px 0; border-bottom:1px solid var(--line); font-size:13px; }
+.export-row code { word-break:break-all; font-size:12px; }
 .hidden { display:none !important; }
 @media (max-width:860px) {
   .layout { grid-template-columns:1fr; }
@@ -92,7 +104,8 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
   <aside>
     <h1>mediagist</h1>
     <div class="sub">长视频 → 可核对的图文学习手册</div>
-    <input id="search" type="text" placeholder="搜索当前材料…">
+    <input id="search" type="text" placeholder="搜索当前材料… (/ 聚焦)">
+    <div id="search-meta" class="sub" style="margin:-4px 0 8px"></div>
     <div id="projects"></div>
     <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
     <div class="row" style="margin-bottom:8px">
@@ -161,13 +174,25 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
       <button class="action" id="export-btn" disabled>导出</button>
       <span id="quality"></span>
     </div>
-    <div class="video-wrap"><video id="player" controls preload="metadata"></video></div>
+    <div class="video-wrap">
+      <video id="player" controls preload="metadata"></video>
+      <div class="player-bar">
+        <span>倍速</span>
+        <button class="rate-btn active" data-rate="1" type="button">1x</button>
+        <button class="rate-btn" data-rate="1.25" type="button">1.25x</button>
+        <button class="rate-btn" data-rate="1.5" type="button">1.5x</button>
+        <button class="rate-btn" data-rate="2" type="button">2x</button>
+        <label class="check" style="margin:0 0 0 6px"><input type="checkbox" id="follow-play"> 跟随播放</label>
+        <span style="margin-left:auto">Space 播放 · ←/→ ±5s · [/] 倍速 · / 搜索</span>
+      </div>
+    </div>
     <div class="tabs">
       <button class="tab active" data-tab="reader">阅读</button>
       <button class="tab" data-tab="reading-view">阅读版</button>
       <button class="tab" data-tab="transcript">转写</button>
       <button class="tab" data-tab="jobs">处理</button>
     </div>
+    <div id="export-panel" class="card hidden"></div>
     <div id="reader"><div class="empty">选择左侧项目，或导入一个视频。</div></div>
     <div id="reading-view" class="hidden"></div>
     <div id="transcript" class="hidden"></div>
@@ -193,7 +218,7 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
 
 <script>
 const token = new URLSearchParams(location.search).get('token') || '';
-const state = { projects: [], current: null, detail: null, knowledge: null, transcript: null, reading: null, suggestions: null, jobs: [], poll: null, selectSeq: 0 };
+const state = { projects: [], current: null, detail: null, knowledge: null, transcript: null, reading: null, suggestions: null, jobs: [], poll: null, selectSeq: 0, capabilities: null, hdProvider: 'auto' };
 const $ = (id) => document.getElementById(id);
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const hms = (ms) => {
@@ -210,8 +235,44 @@ async function api(path, options = {}) {
     headers: { 'Content-Type': 'application/json', 'X-Mediagist-Token': token, ...(options.headers || {}) },
   });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.error || `request failed: ${response.status}`);
+  if (!response.ok) {
+    const err = new Error(payload.error || `request failed: ${response.status}`);
+    err.code = payload.code || null;
+    err.status = response.status;
+    throw err;
+  }
   return payload;
+}
+
+function activeTabName() {
+  const tab = document.querySelector('.tab.active');
+  return tab ? tab.dataset.tab : 'reader';
+}
+
+function applySearch() {
+  const input = $('search');
+  const meta = $('search-meta');
+  if (!input) return;
+  const query = input.value.trim().toLowerCase();
+  const tab = activeTabName();
+  let selector = null;
+  if (tab === 'reader') selector = '#reader .unit';
+  else if (tab === 'reading-view') selector = '#reading-view .reading-section';
+  else if (tab === 'transcript') selector = '#transcript .seg';
+  if (!selector) {
+    if (meta) meta.textContent = '';
+    return;
+  }
+  const items = Array.from(document.querySelectorAll(selector));
+  let hits = 0;
+  items.forEach((el) => {
+    const ok = !query || el.textContent.toLowerCase().includes(query);
+    el.style.display = ok ? '' : 'none';
+    if (ok) hits += 1;
+  });
+  if (meta) {
+    meta.textContent = query ? `当前页命中 ${hits}/${items.length}` : '';
+  }
 }
 
 function setTab(name) {
@@ -222,6 +283,7 @@ function setTab(name) {
   $('jobs').classList.toggle('hidden', name !== 'jobs');
   if (name === 'reading-view') renderReadingView();
   if (name === 'jobs') renderJobs();
+  applySearch();
 }
 
 function timeLink(ms, label) {
@@ -462,7 +524,7 @@ function renderTranscript() {
   const payload = state.transcript;
   if (!payload) return;
   const rows = (payload.segments || []).map((segment) => `
-    <div class="seg ${segment.original_text !== null && segment.original_text !== undefined ? 'edited' : ''}">
+    <div class="seg ${segment.original_text !== null && segment.original_text !== undefined ? 'edited' : ''}" data-start="${segment.start_ms}" data-end="${segment.end_ms}">
       <div class="time">${hms(segment.start_ms)}</div>
       <div class="text">${esc(segment.text)}
         ${segment.original_text !== null && segment.original_text !== undefined ? `<details><summary>原文与修订说明</summary><pre>${esc(segmentDetail(segment))}</pre></details>` : ''}
@@ -501,7 +563,7 @@ function renderSuggestions() {
       const afterCtx = text.slice(item.end_char, item.end_char + 8);
       return `
         <div class="suggest-item">
-          <input type="checkbox" class="suggest-check" value="${esc(item.id)}" aria-label="选择候选">
+          <input type="checkbox" class="suggest-check" value="${esc(item.id)}" data-risk="${esc(item.risk)}" aria-label="选择候选">
           <span class="suggest-text">${esc(beforeCtx)}<b>${esc(item.before)}</b> → <b>${esc(item.after)}</b>${esc(afterCtx)}</span>
           <span class="badge ${item.risk === 'high' ? 'warn' : 'user'}">${esc(item.risk)}</span>
           ${timeLink(item.at_ms, item.slide_id)}
@@ -512,7 +574,10 @@ function renderSuggestions() {
     return `
       <div class="suggest-group" data-segment="${esc(segmentId)}">
         ${rows}
-        <div class="row"><button class="action primary suggest-accept" data-segment="${esc(segmentId)}" type="button">采纳本片段的所选</button></div>
+        <div class="row" style="justify-content:flex-start;gap:8px">
+          <button class="action suggest-select-safe" type="button">全选本段低风险</button>
+          <button class="action primary suggest-accept" data-segment="${esc(segmentId)}" type="button">采纳本片段的所选</button>
+        </div>
       </div>`;
   }).join('');
   const empty = error
@@ -539,6 +604,12 @@ function wireSuggestions() {
       } catch (error) { alert(error.message); }
     });
   }
+  document.querySelectorAll('#reading-view .suggest-select-safe').forEach((button) => {
+    button.addEventListener('click', () => {
+      const group = button.closest('.suggest-group');
+      group.querySelectorAll('.suggest-check[data-risk="review"]').forEach((box) => { box.checked = true; });
+    });
+  });
   document.querySelectorAll('#reading-view .suggest-accept').forEach((button) => {
     button.addEventListener('click', async () => {
       const group = button.closest('.suggest-group');
@@ -584,7 +655,7 @@ function renderReadingView() {
         ${image.ocr_text ? `<details${image.hd ? ' open' : ''}><summary>画面文字（OCR）</summary><pre>${esc(image.ocr_text)}</pre></details>` : ''}
       </figure>`;
     const member = (item) => `
-      <span class="member">${timeLink(item.start_ms)} ${esc(item.text)}${item.original_text != null ? `
+      <span class="member" data-start="${item.start_ms}" data-end="${item.end_ms}">${timeLink(item.start_ms)} ${esc(item.text)} <button class="edit-reading-seg" data-id="${esc(item.id)}" type="button">修订</button>${item.original_text != null ? `
         <details class="original"><summary>原文与修订</summary><pre>${esc(item.original_text)}${item.revision_note ? `\n修订说明：${esc(item.revision_note)}` : ''}</pre></details>` : ''}
       </span>`;
     const toc = doc.sections.length >= 2 ? `
@@ -593,14 +664,27 @@ function renderReadingView() {
           <li><a href="#reading-section-${index + 1}">${esc(hms(section.start_ms))} – ${esc(hms(section.end_ms))}</a></li>`).join('')}
         </ol>
       </details>` : '';
+    const sugCount = ((state.suggestions && state.suggestions.suggestions) || []).length;
+    const ocrCaps = (state.capabilities && state.capabilities.ocr) || {};
+    const visionNote = ocrCaps.vision_available === false ? ' (不可用)' : '';
+    const paddleNote = ocrCaps.paddleocr_available === false ? ' (未装)' : '';
     content = `
-      <div class="row" style="margin-bottom:10px">
+      <div class="row" style="margin-bottom:10px;gap:8px;flex-wrap:wrap">
         <p class="muted" style="margin:0">来源：${esc(doc.transcript_label)} · ${esc(hms(doc.duration_ms))}${doc.origin_url ? ` · <a href="${esc(doc.origin_url)}" target="_blank" rel="noopener">查看来源</a>` : ''}</p>
-        <button class="action" id="reading-hd-all" type="button">阅读主图批量高清 OCR</button>
+        <div class="tools" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          ${sugCount ? `<a class="action" href="#suggestion-card" id="jump-suggestions" style="text-decoration:none;color:var(--accent)">待审建议 ${sugCount} 条</a>` : ''}
+          <select id="hd-ocr-provider" aria-label="高清 OCR 引擎" style="padding:4px 8px;border:1px solid var(--line);border-radius:999px;font:inherit;font-size:12px;background:#fff">
+            <option value="auto">自动 OCR</option>
+            <option value="vision">Apple Vision 极速${visionNote}</option>
+            <option value="paddleocr">PaddleOCR 高精${paddleNote}</option>
+          </select>
+          <button class="action" id="reading-hd-all" type="button">阅读主图批量高清 OCR</button>
+        </div>
       </div>
+      <div id="reading-notice" class="hidden"></div>
       ${toc}
       ${doc.sections.length ? doc.sections.map((section, index) => `
-        <div class="card reading-section" id="reading-section-${index + 1}">
+        <div class="card reading-section" id="reading-section-${index + 1}" data-start="${section.start_ms}" data-end="${section.end_ms}">
           <div class="row"><strong>${esc(hms(section.start_ms))} – ${esc(hms(section.end_ms))}</strong>${timeLink(section.start_ms, '跳到本节')}</div>
           ${section.primary ? figure(section.primary) : ''}
           ${section.paragraphs.map((paragraph) => `<p>${paragraph.segments.map(member).join(' ')}</p>`).join('')}
@@ -608,14 +692,33 @@ function renderReadingView() {
         </div>`).join('') : '<div class="empty">阅读版还没有内容。</div>'}`;
   }
   target.innerHTML = content + renderSuggestions();
+  const providerSelect = $('hd-ocr-provider');
+  if (providerSelect) {
+    providerSelect.value = state.hdProvider || 'auto';
+    providerSelect.addEventListener('change', () => { state.hdProvider = providerSelect.value; });
+  }
   document.querySelectorAll('#reading-view .seek').forEach((button) => {
     button.addEventListener('click', () => playAt(Number(button.dataset.ms || 0)));
+  });
+  document.querySelectorAll('#reading-view .edit-reading-seg').forEach((button) => {
+    button.addEventListener('click', () => {
+      const segs = (state.transcript && state.transcript.segments) || [];
+      const keys = (state.transcript && state.transcript.keys) || {};
+      const seg = segs.find((item) => item.id === button.dataset.id);
+      if (!seg || !keys[seg.id]) return;
+      openEdit('transcript', keys[seg.id], 'text', seg.text,
+        `${hms(seg.start_ms)} 转写`, seg.original_text ?? seg.text, 'reading-view');
+    });
   });
   const hdAll = $('reading-hd-all');
   if (hdAll) {
     hdAll.addEventListener('click', async () => {
       try {
-        const payload = await api('/api/ocr/reading-hd', { method: 'POST', body: JSON.stringify({ name: state.current }) });
+        const provider = ($('hd-ocr-provider') && $('hd-ocr-provider').value) || 'auto';
+        const payload = await api('/api/ocr/reading-hd', {
+          method: 'POST',
+          body: JSON.stringify({ name: state.current, provider }),
+        });
         state.jobs.unshift(payload.job);
         setTab('jobs');
         await pollJobs();
@@ -630,12 +733,14 @@ function renderReadingView() {
       try {
         const seq = state.selectSeq;
         const name = state.current;
+        const provider = ($('hd-ocr-provider') && $('hd-ocr-provider').value) || 'auto';
         const res = await api('/api/ocr/frame', {
           method: 'POST',
           body: JSON.stringify({
             name,
             slide_id: button.dataset.slide,
             at_ms: Number(button.dataset.ms || 0),
+            provider,
           }),
         });
         if (seq !== state.selectSeq || name !== state.current) return;
@@ -648,11 +753,18 @@ function renderReadingView() {
       } catch (error) {
         button.disabled = false;
         button.textContent = origLabel;
-        alert(error.message);
+        const notice = $('reading-notice');
+        if (error.code === 'hd_frame_mismatch' && notice) {
+          notice.className = 'notice warn';
+          notice.textContent = `高清帧未通过同一画面核对，已保留原缩略图：${error.message}`;
+        } else {
+          alert(error.message);
+        }
       }
     });
   });
   wireSuggestions();
+  applySearch();
 }
 
 function renderRevisions() {
@@ -702,6 +814,7 @@ function renderJobs() {
   target.innerHTML = jobs.length ? jobs.map((job) => `
     <div class="job ${esc(job.status)}">
       <div class="row"><strong>${esc(job.name || job.id)}</strong><span class="muted">${job.cancel_requested && ['queued','running'].includes(job.status) ? '正在取消，当前步骤结束后停止' : esc(job.status)} · ${esc(job.stage || '')}</span></div>
+      ${job.summary ? `<div class="muted">${esc(job.summary)}</div>` : ''}
       ${job.error ? `<div class="badge err">${esc(job.error)}</div>` : ''}
       ${['queued','running'].includes(job.status) ? `<button class="action cancel-job" data-id="${esc(job.id)}">取消</button>` : ''}
     </div>`).join('') : '<div class="muted">没有处理任务。</div>';
@@ -732,8 +845,8 @@ async function pollJobs() {
 }
 
 let editing = null;
-function openEdit(kind, key, field, value, label, expectedBase) {
-  editing = { kind, key, field, expectedBase: expectedBase ?? null };
+function openEdit(kind, key, field, value, label, expectedBase, returnTab) {
+  editing = { kind, key, field, expectedBase: expectedBase ?? null, returnTab: returnTab || 'jobs' };
   $('modal-title').textContent = kind === 'transcript' ? '修订转写' : kind === 'chapter' ? '修订章节标题' : '修订知识单元';
   $('modal-sub').textContent = label || '';
   $('modal-value').value = value || '';
@@ -751,13 +864,14 @@ async function saveEdit() {
     value, note: $('modal-note').value.trim() || null,
   };
   if (editing.expectedBase != null) body.expected_base = editing.expectedBase;
+  if (editing.returnTab === 'reading-view') body.rebuild_reading = true;
   const seq = state.selectSeq;
   const submitted = editing;
   await api('/api/revision', { method: 'POST', body: JSON.stringify(body) });
   if (editing !== submitted) return;
   $('modal').classList.remove('open');
   editing = null;
-  if (seq === state.selectSeq && await selectProject(body.name)) setTab('jobs');
+  if (seq === state.selectSeq && await selectProject(body.name)) setTab(submitted.returnTab || 'jobs');
 }
 
 async function rebuild() {
@@ -876,19 +990,108 @@ $('refresh-btn').addEventListener('click', () => loadProjects().catch((error) =>
 $('export-btn').addEventListener('click', async () => {
   try {
     const payload = await api('/api/export', { method: 'POST', body: JSON.stringify({ name: state.current }) });
-    alert(`已导出：\n${payload.paths.html}\n${payload.paths.markdown}`);
+    const paths = payload.paths || {};
+    const labels = [
+      ['html', '知识离线 HTML'],
+      ['markdown', '知识 Markdown'],
+      ['reading_html', '阅读版离线 HTML'],
+      ['reading_markdown', '阅读版 Markdown (Obsidian)'],
+    ];
+    const panel = $('export-panel');
+    panel.innerHTML = `
+      <div class="row"><h3 style="margin:0">导出已完成</h3><button class="action" id="close-export-panel" type="button">关闭</button></div>
+      ${labels.filter(([k]) => paths[k]).map(([k, label]) => `
+        <div class="export-row">
+          <div><div class="muted">${esc(label)}</div><code>${esc(paths[k])}</code></div>
+          <button class="action copy-path" data-path="${esc(paths[k])}" type="button">复制路径</button>
+        </div>`).join('')}`;
+    panel.classList.remove('hidden');
+    $('close-export-panel').addEventListener('click', () => panel.classList.add('hidden'));
+    panel.querySelectorAll('.copy-path').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          if (navigator.clipboard) await navigator.clipboard.writeText(btn.dataset.path);
+          btn.textContent = '已复制';
+        } catch (_) { btn.textContent = '请手动复制'; }
+      });
+    });
   } catch (error) { alert(error.message); }
 });
-$('search').addEventListener('input', () => {
-  const query = $('search').value.trim().toLowerCase();
-  document.querySelectorAll('#reader .unit').forEach((unit) => {
-    unit.style.display = !query || unit.textContent.toLowerCase().includes(query) ? '' : 'none';
-  });
-});
+$('search').addEventListener('input', applySearch);
 document.querySelectorAll('.tab').forEach((tab) => tab.addEventListener('click', () => setTab(tab.dataset.tab)));
+
+const PLAYBACK_RATES = [1, 1.25, 1.5, 2];
+function setPlaybackRate(rate) {
+  player().playbackRate = rate;
+  document.querySelectorAll('.rate-btn').forEach((btn) =>
+    btn.classList.toggle('active', Number(btn.dataset.rate) === rate));
+}
+document.querySelectorAll('.rate-btn').forEach((btn) =>
+  btn.addEventListener('click', () => setPlaybackRate(Number(btn.dataset.rate || 1))));
+
+let lastFollowedEl = null;
+player().addEventListener('timeupdate', () => {
+  const startMs = state.manifest?.source?.format_start_ms || 0;
+  const ms = Math.max(0, Math.round(player().currentTime * 1000 - startMs));
+  let activeEl = null;
+  document.querySelectorAll('#reading-view .member[data-start], #transcript .seg[data-start]').forEach((el) => {
+    const start = Number(el.dataset.start);
+    const end = Number(el.dataset.end);
+    const hit = ms >= start && ms <= end;
+    el.classList.toggle('active-playing', hit);
+    if (hit && !activeEl && el.offsetParent !== null) activeEl = el;
+  });
+  document.querySelectorAll('#reading-view .reading-section[data-start]').forEach((sec) => {
+    const start = Number(sec.dataset.start);
+    const end = Number(sec.dataset.end);
+    sec.classList.toggle('active-playing', ms >= start && ms <= end);
+  });
+  const follow = $('follow-play');
+  if (follow && follow.checked && activeEl && activeEl !== lastFollowedEl) {
+    lastFollowedEl = activeEl;
+    activeEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+});
+
+document.addEventListener('keydown', (event) => {
+  const tag = (event.target && event.target.tagName) || '';
+  if ($('modal').classList.contains('open')) {
+    if (event.key === 'Escape') { $('modal').classList.remove('open'); editing = null; }
+    return;
+  }
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+    if (event.key === 'Escape' && event.target === $('search')) {
+      $('search').value = '';
+      applySearch();
+      $('search').blur();
+    }
+    return;
+  }
+  const video = player();
+  if (event.key === ' ') {
+    event.preventDefault();
+    if (video.paused) video.play().catch(() => {});
+    else video.pause();
+  } else if (event.key === 'ArrowLeft') {
+    event.preventDefault();
+    video.currentTime = Math.max(0, video.currentTime - 5);
+  } else if (event.key === 'ArrowRight') {
+    event.preventDefault();
+    video.currentTime = Math.max(0, video.currentTime + 5);
+  } else if (event.key === '[' || event.key === ']') {
+    const idx = PLAYBACK_RATES.indexOf(video.playbackRate);
+    const cur = idx === -1 ? 0 : idx;
+    const next = event.key === '[' ? Math.max(0, cur - 1) : Math.min(PLAYBACK_RATES.length - 1, cur + 1);
+    setPlaybackRate(PLAYBACK_RATES[next]);
+  } else if (event.key === '/') {
+    event.preventDefault();
+    $('search').focus();
+  }
+});
 
 (async function init() {
   try {
+    state.capabilities = await api('/api/capabilities').catch(() => null);
     await loadProjects();
     if (state.projects.length) await selectProject(state.projects[0].name);
     await pollJobs();

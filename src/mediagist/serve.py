@@ -252,13 +252,19 @@ class JobManager:
             if job.get("ocr_provider"):
                 cfg.ocr.provider = str(job["ocr_provider"])
             self._update(job, stage="reading HD frames")
-            ocr_mod.ocr_reading_hd(
+            hd_result = ocr_mod.ocr_reading_hd(
                 project_dir,
                 cfg,
                 force=bool(job.get("force")),
                 progress=lambda message: self._update(job, stage=message),
                 cancelled=lambda: bool(job.get("cancel_requested")),
             )
+            rejected_count = len(hd_result.get("rejected") or [])
+            summary = (
+                f"已处理 {hd_result['processed']}/{hd_result['total']}"
+                f"（缓存 {hd_result['cached']}，跳过不一致 {rejected_count}）"
+            )
+            self._update(job, summary=summary)
             check_cancelled(lambda: bool(job.get("cancel_requested")))
             self._update(job, stage="refreshing suggestions")
             try:
@@ -690,13 +696,20 @@ class Handler(BaseHTTPRequestHandler):
                 if payload.get("provider"):
                     cfg.ocr.provider = str(payload["provider"])
                 with self.server.project_lock(project_dir):
-                    frame = ocr_mod.ocr_frame(
-                        project_dir,
-                        cfg,
-                        at_ms=at_ms,
-                        slide_id=slide_id,
-                        force=bool(payload.get("force")),
-                    )
+                    try:
+                        frame = ocr_mod.ocr_frame(
+                            project_dir,
+                            cfg,
+                            at_ms=at_ms,
+                            slide_id=slide_id,
+                            force=bool(payload.get("force")),
+                        )
+                    except ocr_mod.HdFrameMismatch as exc:
+                        self._json(
+                            {"error": str(exc), "code": "hd_frame_mismatch"},
+                            status=HTTPStatus.CONFLICT,
+                        )
+                        return
                     document = reading_mod.build(project_dir)
                     suggestions_payload: list[dict] | None = None
                     try:
@@ -763,13 +776,25 @@ class Handler(BaseHTTPRequestHandler):
                         note=payload.get("note") or None,
                         expected_base=payload.get("expected_base") or None,
                     )
-                self._json({"revision": revision.model_dump()})
+                    reading_doc = (
+                        reading_mod.build(project_dir).model_dump(mode="json")
+                        if payload.get("rebuild_reading")
+                        and (project_dir / reading_mod.READING_FILE).is_file()
+                        else None
+                    )
+                self._json({"revision": revision.model_dump(), "reading": reading_doc})
                 return
             if path == "/api/revision/delete":
                 project_dir = self._project(payload.get("name", ""))
                 with self.server.project_lock(project_dir):
                     ok = revisions.delete_edit(project_dir, str(payload.get("id", "")))
-                self._json({"deleted": ok})
+                    reading_doc = (
+                        reading_mod.build(project_dir).model_dump(mode="json")
+                        if payload.get("rebuild_reading")
+                        and (project_dir / reading_mod.READING_FILE).is_file()
+                        else None
+                    )
+                self._json({"deleted": ok, "reading": reading_doc})
                 return
             if path == "/api/suggestions/refresh":
                 from . import suggest as suggest_mod

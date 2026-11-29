@@ -281,7 +281,13 @@ def main(browser_name="chrome"):
             with page.expect_response(lambda r: "/api/export" in r.url) as response:
                 page.click("#export-btn")
             assert response.value.ok
-            html_path = response.value.json()["paths"]["html"]
+            export_paths = response.value.json()["paths"]
+            expect(page.locator("#export-panel")).to_be_visible()
+            assert "reading.md" in page.locator("#export-panel").inner_text()
+            assert "reading.html" in page.locator("#export-panel").inner_text()
+            page.click("#close-export-panel")
+            expect(page.locator("#export-panel")).to_be_hidden()
+            html_path = export_paths["html"]
             doc = browser.new_page(viewport={"width": 1280, "height": 900})
             doc.goto(Path(html_path).as_uri())
             doc.wait_for_function('document.getElementById("player").readyState >= 1')
@@ -362,6 +368,19 @@ def main(browser_name="chrome"):
             page.wait_for_function('Math.abs(document.getElementById("player").currentTime - 358) < 1')
             page.locator('#player').evaluate('(video) => video.pause()')
             expect(page.locator('#reading-hd-all')).to_be_visible()
+            page.locator('.rate-btn[data-rate="1.5"]').click()
+            assert page.evaluate('document.getElementById("player").playbackRate') == 1.5
+            page.fill('#search', '00:05:50')
+            expect(page.locator('#search-meta')).to_contain_text('命中')
+            page.fill('#search', '')
+            # Inline transcript revision inside reading-view stays on reading-view.
+            page.locator('#reading-view .edit-reading-seg').first.click()
+            expect(page.locator('#modal')).to_be_visible()
+            page.fill('#modal-value', '阅读版内联修订文本')
+            page.click('#modal-save')
+            page.wait_for_function('document.querySelector(".tab.active")?.dataset?.tab === "reading-view"')
+            expect(page.locator('#reading-view')).to_contain_text('阅读版内联修订文本')
+            page.locator('#reading-section-2 details').first.locator('summary').click()
             first_hd_btn = page.locator('#reading-view .hd-ocr-btn').first
             expect(first_hd_btn).to_be_visible()
             with page.expect_response(lambda r: "/api/ocr/frame" in r.url and r.request.method == "POST") as hd_resp:
@@ -403,6 +422,11 @@ def main(browser_name="chrome"):
             doc.locator('#reading-section-3 .seek[data-ms="358000"]').first.click()
             doc.wait_for_function('Math.abs(document.getElementById("player").currentTime - 358) < 1')
             doc.locator('#player').evaluate('(video) => video.pause()')
+            doc.locator('.rate-btn[data-rate="1.25"]').click()
+            assert doc.evaluate('document.getElementById("player").playbackRate') == 1.25
+            doc.fill('#reading-search', '00:05:50')
+            expect(doc.locator('#reading-search-count')).to_contain_text('命中')
+            doc.fill('#reading-search', '')
             assert not doc_errors, doc_errors
             doc.close()
         except Exception:
