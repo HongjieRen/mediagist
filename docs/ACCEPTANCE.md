@@ -2,6 +2,16 @@
 
 本轮采用真实素材和真实本地模型，不上传转写、OCR 或媒体。云端验收按用户选择暂缓。
 
+## 发布规则
+
+每个正式版本标签都必须在**待打标签的干净提交**上直接运行仓库脚本：
+
+```bash
+sh scripts/release_gate.sh vX.Y.Z
+```
+
+脚本会检查工作区干净状态、执行 `ruff`、`mypy`、`pytest`（覆盖率门槛 80%）、`chrome` 回归、`replay_reading_cases.py` 与离线 wheel 构建，并将汇总写入 `.work/release-gate/<tag>/summary.txt`。全部步骤退出码为 0 且 `tree unchanged` 后，方可创建本地附注标签 `vX.Y.Z`；门禁汇总与 wheel SHA-256 在打标签后的文档提交里补录。
+
 ## 基线
 
 - 修复提交：`2f58450`（未推送）。
