@@ -20,7 +20,7 @@
 
 ## 快速开始
 
-macOS arm64 / Chrome 本地证据整理版：当前正式版门禁与构件信息见 [0.4.2 正式版门禁](docs/ACCEPTANCE.md#042-正式版门禁)（历史版本说明保留在同文档）。以下 editable 安装面向源码开发。
+macOS arm64 / Chrome 本地证据整理版：当前正式版门禁与构件信息见 [0.4.3 正式版门禁](docs/ACCEPTANCE.md#043-正式版门禁)（历史版本说明保留在同文档）。以下 editable 安装面向源码开发。
 
 在项目根目录运行。需要 Python 3.10+，并确保 `ffmpeg` 和 `ffprobe` 在 `PATH` 上。
 
@@ -241,7 +241,7 @@ python3 tests/browser_workspace.py --browser firefox
 python3 tests/browser_workspace.py --browser webkit
 ```
 
-当前 `0.4.2` 正式版 macOS 回归：**410 项测试通过，总覆盖率 87.73%**（门槛 80%）；`ruff`、`mypy` 与系统 Chrome 合成回归通过。测试覆盖：
+当前 `0.4.3` 正式版 macOS 回归（测试数、覆盖率、`ruff`、`mypy`、系统 Chrome 合成回归与冻结阅读回放）的结果见 [0.4.3 正式版门禁](docs/ACCEPTANCE.md#043-正式版门禁)。测试覆盖：
 
 - 时间线、重复/跨章节画面、延迟音轨；
 - 缓存内容变更、损坏产物、旧源隔离；
