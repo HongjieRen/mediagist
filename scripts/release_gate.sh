@@ -49,7 +49,19 @@ step ruff    "$PY" -m ruff check src tests
 step mypy    "$PY" -m mypy src/mediagist --ignore-missing-imports
 step pytest  "$PY" -m pytest -q --cov=mediagist --cov-report=term
 step chrome  "$CHROME_PY" tests/browser_workspace.py --browser chrome
-step replay  "$PY" -B tests/replay_reading_cases.py --archive-root .work/evidence-reading.zi7dDe/acceptance
+step replay  "$PY" -c "
+import json, subprocess, sys
+p = subprocess.run([sys.executable, '-B', 'tests/replay_reading_cases.py', '--archive-root', '.work/evidence-reading.zi7dDe/acceptance'], capture_output=True, text=True)
+if p.returncode == 2:
+    print(p.stdout); print(p.stderr, file=sys.stderr); sys.exit(2)
+data = json.loads(p.stdout)
+unexpected = sum(len(w.get('unexpected', [])) for proj in data.get('projects', {}).values() for w in proj)
+missing = sum(len(w.get('missing', [])) for proj in data.get('projects', {}).values() for w in proj)
+errs = data.get('structural_errors', [])
+print(f'windows={data.get(\"summary\", {}).get(\"windows\")} unexpected={unexpected} missing={missing} structural_errors={len(errs)}')
+if errs or unexpected > 0:
+    print(p.stdout); sys.exit(1)
+"
 
 WHEEL="dist/mediagist-${VERSION}-py3-none-any.whl"
 rm -f "$WHEEL"
