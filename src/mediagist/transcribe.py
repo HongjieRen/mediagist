@@ -53,10 +53,15 @@ class AsrProvider(Protocol):
         """Return ``([{start_ms,end_ms,text}], detected_language)`` for one chunk."""
 
 
+# Optional extra decoding keyword arguments for ``mlx_whisper.transcribe(...)``.
+# Empty keeps MLX Whisper's defaults and legacy stage fingerprints unchanged.
+MLX_WHISPER_OPTIONS: dict[str, object] = {}
+
+
 class MlxWhisperProvider:
     name = "mlx-whisper"
 
-    def __init__(self, model: str) -> None:
+    def __init__(self, model: str, options: dict[str, object] | None = None) -> None:
         try:
             import mlx_whisper  # noqa: F401
         except ImportError as exc:  # pragma: no cover - depends on host
@@ -65,14 +70,27 @@ class MlxWhisperProvider:
                 "with: python -m pip install mlx-whisper"
             ) from exc
         self.model = model
+        self.options = dict(MLX_WHISPER_OPTIONS if options is None else options)
+        if (
+            self.options.get("hallucination_silence_threshold") is not None
+            and not self.options.get("word_timestamps")
+        ):
+            raise TranscriptError(
+                "hallucination_silence_threshold requires word_timestamps=True in mlx_whisper"
+            )
+
+    def fingerprint_meta(self) -> dict[str, object]:
+        return {"decode_options": self.options} if self.options else {}
 
     def transcribe(self, path: Path, language: str | None) -> tuple[list[dict], str | None]:
         import mlx_whisper
 
-        kwargs = {
+        kwargs: dict[str, object] = {
             "path_or_hf_repo": self.model,
             "word_timestamps": False,
         }
+        if self.options:
+            kwargs.update(self.options)
         if language:
             kwargs["language"] = language
         result = mlx_whisper.transcribe(str(path), **kwargs)
@@ -157,6 +175,8 @@ def _stage_config_for_fingerprint(cfg: Config, provider: AsrProvider | None) -> 
             extra["model_sha256"] = file_hash(files[0])
             extra["vad_sha256"] = file_hash(files[2])
         return {**base, **extra}
+    if MLX_WHISPER_OPTIONS:
+        return {**base, "decode_options": dict(MLX_WHISPER_OPTIONS)}
     return base
 
 
