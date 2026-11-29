@@ -475,3 +475,15 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 - **真实长视频导出与校验**：在 `.work/hd-check/zh-course` 执行 `mediagist export --reading-only` 与 `mediagist verify`，产出 106 节带标准 YAML frontmatter 的 `reading.md` 与交互式 `reading.html`，`verify` 零错误通过。
 - 构件：`dist/mediagist-0.5.0-py3-none-any.whl`，SHA-256 `3efe3674a0de43ceb2bf8b3d3abd7bae2ef1fffcf7dccfb6211b3f60ac2c9912`。
 - 门禁：`pytest` **422 项通过**，总覆盖率 **87.98%**（门槛 80%）；`ruff check src tests`、`mypy src/mediagist --ignore-missing-imports` 通过（30 个源文件）；`python3 tests/browser_workspace.py --browser chrome`（覆盖阅读版搜索、内联修订、倍速、高清 OCR、导出卡片、离线 `reading.html` 搜索/倍速与 375px 适配）通过。
+
+## 0.5.1 正式版门禁
+
+**可交付范围：** 在 `0.5.0` 基础上纳入两处稳定性修复（`ec9f9c4`：修订保存/删除后阅读版重建失败隔离、`Cmd`/`Ctrl`/`Alt` 与 `contentEditable` 快捷键保护），并正式入库 [`scripts/release_gate.sh`](../scripts/release_gate.sh) 与本文件顶部的「发布规则」。
+
+- **门禁结果（2026-11-30，Mac，在 `3858532` 上运行，标签 `v0.5.1` 指向该提交，汇总见 `.work/release-gate/v0.5.1/summary.txt`）：**
+  - `ruff exit=0`（0s）；`mypy exit=0`（0s）。
+  - `pytest exit=0`（58s）：**423 passed**，总覆盖率 **87.98%**（门槛 80%）。
+  - `chrome exit=0`（372s）：系统 Chrome 工作台与离线导出回归通过。
+  - `replay exit=0`（3s）：`windows=15, unexpected=0, missing=34, structural_errors=0`。
+  - `wheel exit=0`（0s）：`tree unchanged`。
+- 构件：`dist/mediagist-0.5.1-py3-none-any.whl`，SHA-256 `33ed3c0f90fa30cbfb5a78ed6a4803dd59c27c44f55328f4e14ec843e55b4426`。
