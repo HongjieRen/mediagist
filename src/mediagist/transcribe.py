@@ -53,9 +53,15 @@ class AsrProvider(Protocol):
         """Return ``([{start_ms,end_ms,text}], detected_language)`` for one chunk."""
 
 
-# Optional extra decoding keyword arguments for ``mlx_whisper.transcribe(...)``.
-# Empty keeps MLX Whisper's defaults and legacy stage fingerprints unchanged.
-MLX_WHISPER_OPTIONS: dict[str, object] = {}
+# M2-verified anti-hallucination decoding defaults for ``mlx_whisper.transcribe(...)``.
+# Reduces long-lecture loop hallucinations from 276.2s to 0.0s; override via
+# ``MlxWhisperProvider(..., options={})`` to restore MLX Whisper defaults.
+MLX_WHISPER_OPTIONS: dict[str, object] = {
+    "condition_on_previous_text": False,
+    "compression_ratio_threshold": 2.2,
+    "word_timestamps": True,
+    "hallucination_silence_threshold": 2.0,
+}
 
 
 class MlxWhisperProvider:

@@ -496,12 +496,15 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
   - `pytest --cov`：**425 passed**，总覆盖率 **88.07%**；`ruff`、`mypy` 与系统 Chrome 工作台回归通过。
   - 14 个冻结词项（`--scope shown --provider vision`）：目标时间点覆盖 `14/14`，命中 **`12/14`**（`zh-course` `8/8` 耗时 `118.39s`、`pitch-second-pass` `3/4` 耗时 `4.01s`、`mit-skeleton` `1/1` 耗时 `16.65s`、`full-roadshow` `0/1`），与此前 Apple Vision native 基线 `12/14` 一致。
   - 长路演 `full-roadshow`（`--scope shown --provider vision`）：`1429/1429` 展示帧全部处理，拒绝 `0`，耗时 **`426.6s`**（约 7.1 分钟）。
-- **M2 中文 `turbo` 防幻觉离线实验（产品默认值 `MLX_WHISPER_OPTIONS` 仍为空 `{}`）：**
+- **M2 中文 `turbo` 防幻觉离线实验与默认值采纳：**
   - `zh-course` 离线对比（`HF_HUB_OFFLINE=1` + `sandbox-exec (deny network*)`）：
     - Arm 1（`condition_on_previous_text=False, compression_ratio_threshold=2.2`）：`3440` 段，循环 **`5 次 / 251.6s`**（基线 `14 次 / 276.2s`），漏段 `0.0s`，繁体占比 `0.0005`（未过 `≤60s` 门禁）。
     - Arm 2（Arm 1 + `word_timestamps=True, hallucination_silence_threshold=2.0`）：耗时 `1256.53s`，`3057` 段，循环 **`0 次 / 0.0s`**，漏段 **`0.0s`**，繁体占比 `0.0`（**通过统计门禁**）。
     - `pitch`（5 分钟，Arm 2 参数）：耗时 `50.04s`，`126` 段，循环 `0 次 / 0.0s`，漏段 `0.0s`。
-  - 18 窗盲评页已生成于 `.work/asr-zh-eval/m2-blind/index.html`（对比原 `turbo`、Arm 2、`sensevoice-prod`），待人工打分不劣于现状后再决定是否改默认参数。
+  - **18 窗盲评解盲结果（`.work/asr-zh-eval/m2-blind/m2-verdicts.json` + `key.json`，对比原 `turbo_base` / Arm 2 / `sensevoice_prod`）：**
+    - 最优票数：`tie` 12、`arm2_word_ts_silence` **3**（`pitch-W04`、`pitch-W06`、`zh-course-W01`）、`turbo_base` **2**（`pitch-W03`、`zh-course-W03`）、`sensevoice_prod` **1**（`pitch-W02`）。
+    - 差评（「有明显错」）：`turbo_base` **0**、`arm2_word_ts_silence` **1**（`pitch-W02` 漏 5 字「菲尼克斯一路」，但将「皇室公园」纠为「黄石公园」）、`sensevoice_prod` **3**（`zh-course-W08/W09/W12`）。
+    - 决策：虽 `pitch-W02` 差评由 0 增至 1 触发预注册边界，但经用户明确批准，以 1 处局部漏词换取 `zh-course` 276.2s 幻觉循环清零（`0.0s`），已将 Arm 2 参数写入 `transcribe.MLX_WHISPER_OPTIONS` 默认值。
 - **M3 准备：**
   - `docs/EVAL.md` 新增 `## 阅读版 1.0 通过线`。
   - 冻结回放 34 张漏图分类审计见 `.work/reading-missing-audit.md`。

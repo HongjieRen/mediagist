@@ -424,7 +424,27 @@ def test_mlx_whisper_decode_options_and_fingerprint(monkeypatch) -> None:
     assert calls[0]["compression_ratio_threshold"] == 2.2
     assert prov.fingerprint_meta() == {"decode_options": opts}
     assert transcribe._stage_config_for_fingerprint(Config(), prov)["decode_options"] == opts
-    assert "decode_options" not in transcribe._stage_config_for_fingerprint(Config(), None)
+    assert (
+        transcribe._stage_config_for_fingerprint(Config(), None)["decode_options"]
+        == transcribe.MLX_WHISPER_OPTIONS
+    )
+
+    assert transcribe.MLX_WHISPER_OPTIONS == {
+        "condition_on_previous_text": False,
+        "compression_ratio_threshold": 2.2,
+        "word_timestamps": True,
+        "hallucination_silence_threshold": 2.0,
+    }
+    default_prov = transcribe.MlxWhisperProvider("demo-model")
+    assert default_prov.fingerprint_meta() == {"decode_options": transcribe.MLX_WHISPER_OPTIONS}
+    default_prov.transcribe(Path("/tmp/a.wav"), "zh")
+    assert calls[-1]["word_timestamps"] is True
+    assert calls[-1]["hallucination_silence_threshold"] == 2.0
+
+    legacy_prov = transcribe.MlxWhisperProvider("demo-model", options={})
+    assert legacy_prov.fingerprint_meta() == {}
+    legacy_prov.transcribe(Path("/tmp/a.wav"), "zh")
+    assert calls[-1]["word_timestamps"] is False
 
 
 def test_hd_frame_rejected_when_it_differs_from_measured_sample(
