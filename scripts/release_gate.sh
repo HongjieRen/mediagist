@@ -32,6 +32,13 @@ HEAD="$(git rev-parse HEAD)"
   date
 } > "$SUM"
 
+# Frozen reading replay limits (reading-4, recorded in docs/ACCEPTANCE.md).
+# The 34 known missing primaries are a documented limitation; any increase,
+# any unexpected primary, or a changed window count fails the gate.  Lower
+# these only in a commit that records the new measurement.
+REPLAY_WINDOWS=15
+REPLAY_MISSING_MAX=34
+
 FAILED=0
 step() {
   name="$1"
@@ -51,6 +58,8 @@ step pytest  "$PY" -m pytest -q --cov=mediagist --cov-report=term
 step chrome  "$CHROME_PY" tests/browser_workspace.py --browser chrome
 step replay  "$PY" -c "
 import json, subprocess, sys
+REPLAY_WINDOWS = ${REPLAY_WINDOWS}
+REPLAY_MISSING_MAX = ${REPLAY_MISSING_MAX}
 p = subprocess.run([sys.executable, '-B', 'tests/replay_reading_cases.py', '--archive-root', '.work/evidence-reading.zi7dDe/acceptance'], capture_output=True, text=True)
 if p.returncode == 2:
     print(p.stdout); print(p.stderr, file=sys.stderr); sys.exit(2)
@@ -58,8 +67,10 @@ data = json.loads(p.stdout)
 unexpected = sum(len(w.get('unexpected', [])) for proj in data.get('projects', {}).values() for w in proj)
 missing = sum(len(w.get('missing', [])) for proj in data.get('projects', {}).values() for w in proj)
 errs = data.get('structural_errors', [])
-print(f'windows={data.get(\"summary\", {}).get(\"windows\")} unexpected={unexpected} missing={missing} structural_errors={len(errs)}')
-if errs or unexpected > 0:
+windows = data.get('summary', {}).get('windows')
+print(f'windows={windows} unexpected={unexpected} missing={missing} structural_errors={len(errs)}')
+print(f'limits: windows={REPLAY_WINDOWS} missing<={REPLAY_MISSING_MAX}')
+if errs or unexpected > 0 or missing > REPLAY_MISSING_MAX or windows != REPLAY_WINDOWS:
     print(p.stdout); sys.exit(1)
 "
 

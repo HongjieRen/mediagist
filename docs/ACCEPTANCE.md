@@ -12,6 +12,8 @@ sh scripts/release_gate.sh vX.Y.Z
 
 脚本会检查工作区干净状态、执行 `ruff`、`mypy`、`pytest`（覆盖率门槛 80%）、`chrome` 回归、`replay_reading_cases.py` 与离线 wheel 构建，并将汇总写入 `.work/release-gate/<tag>/summary.txt`。全部步骤退出码为 0 且 `tree unchanged` 后，方可创建本地附注标签 `vX.Y.Z`；门禁汇总与 wheel SHA-256 在打标签后的文档提交里补录。
 
+冻结阅读回放的限制写死在脚本里：窗口数必须为 15，`unexpected` 必须为 0，`missing` 不得超过 34（`reading-4` 的已知限制）。漏图数增加、出现 unexpected 或窗口数变化，门禁都判为失败。调整这些限值必须单独提交，并在提交里附上新的实测结果。
+
 ## 基线
 
 - 修复提交：`2f58450`（未推送）。
@@ -512,6 +514,12 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 
 
 ## M3 独立样片流水线与副线 Qwen2.5-32B 评估（阶段二 A）
+
+> **更正（2026-11-30）：本节 M3 部分作废，不计入 1.0 验收。**
+> - `m3-talk`、`m3-roadshow` 截自开发中一直使用的 `full-roadshow` 原片（《赢在AI》路演区第六场），不是独立素材；`m3-talk` 是评委问答，不是纯讲解，所以三类中实际缺少纯讲解。
+> - `reference-draft.md` 是根据流水线自己的输出起草的（引用了展示帧数、ASR 和 OCR 错字），用它衡量关键画面覆盖率是循环论证。`m3-ppt` 的输出也已经看过，同样不能再用。
+> - 旧评审页的"关键画面命中""术语正确"默认就是勾选状态，而且按节计分：参考答案里的关键画面如果根本没出现在任何一节，就不会被统计到。
+> - 重做方式见 `docs/EVAL.md`「阅读版 1.0 通过线」中的执行规则和 `.work/reading-eval/m3v2/m3v2.py`。旧产物保留在 `.work/reading-eval/m3/` 作为记录，不再使用。
 
 - **M3 独立样片切分与阅读版流水线（`.work/reading-eval/m3/`，`verify` 均 0 错误通过）：**
   - `m3-ppt`（`功能医学健康管理师的职业发展—王树岩.mp4` `00:21:49–00:27:00`，5m11s，`--profile slides`）：`97` 幻灯片、`129` 转写段、`104` 展示帧 HD OCR、`3` 节；评审页 `.work/reading-eval/m3/reviews/m3-ppt-review.html`。
