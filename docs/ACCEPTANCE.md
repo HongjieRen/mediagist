@@ -550,3 +550,19 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 - **`slides-xiyan` 隔离副本术语修订闭环实测（`.work/reading-eval/m3v2/cases/slides-xiyan/term-closure-copy`）**：
   - `mediagist terms suggest` 产出 `15` 条同音术语候选（含 `虑 → 滤`、`那 → 哪` 等）。
   - 通过 `revisions add` 修订 3 处原始识别错误（`滑东地区 → 华东地区`、`text to circle → Text-to-SQL`、`过虑 → 过滤`），执行 `export --reading-only` 与 `verify` 零错误通过；`reading.json` 与 `reading.md` 命中率由 `0/3` 升至 **`3/3 = 100%`**，原始 `transcript.json` SHA-256 逐字节不变。
+
+
+## 1.0.0 正式版门禁
+
+**可交付范围：** macOS arm64、Python 3.10+（实测 Python 3.12.11）、系统 Chrome，**阅读版（无需大模型）** 作为 1.0 主线交付，包含高清 OCR `primary|shown` 范围、工作台单节高清 OCR、中文 `turbo` 防幻觉默认参数（仅 `--language zh` 生效）、术语修订闭环及毫秒回跳；**语义整理版（`--enrich`）标为实验功能**，不纳入 1.0 已验收主线。
+
+- **门禁结果（2026-11-30，Mac，在 `6180cb2` 上运行，标签 `v1.0.0` 指向该提交，汇总见 `.work/release-gate/v1.0.0/summary.txt`）：**
+  - `ruff exit=0`（2s）；`mypy exit=0`（2s）。
+  - `pytest exit=0`（136s）：**425 passed**，总覆盖率 **88.14%**（门槛 80%）。
+  - `chrome exit=0`（55s）：系统 Chrome 工作台与离线导出回归通过。
+  - `replay exit=0`（2s）：`windows=15, unexpected=0, missing=34, structural_errors=0`（`limits: windows=15 missing<=34`）。
+  - `wheel exit=0`（1s）：`tree unchanged`。
+- **构件：** `dist/mediagist-1.0.0-py3-none-any.whl`，SHA-256 `5aacbcb110ce30f4a5a7ab6d09b1ab6b87515335db22a5c23c12511ebad150d3`。
+- **无缓存新 venv 从 wheel 首装全流程验证（`.work/release-gate/v1.0.0/fresh-install/`）：**
+  - 在仓库源码树外（`/tmp`）以全新 `python3.12 -m venv` + `pip install --no-cache-dir dist/mediagist-1.0.0-py3-none-any.whl` 安装，`pip check` 无冲突，`mediagist.__version__ == "1.0.0"`（来自 `site-packages`）。
+  - `HF_HOME`、`XDG_CACHE_HOME`、`PADDLE_PDX_CACHE_HOME`、`MEDIAGIST_SENSEVOICE_DIR` 均指向空目录，`mediagist doctor` 通过，并跑通 `process → transcribe --from-subtitles → ocr --provider vision → export --reading-only → ocr --reading-hd --scope shown --provider vision → export --reading-only → verify` 全流程（`verify` 零错误通过，产出 `reading.md` 与 `reading.html`）。
