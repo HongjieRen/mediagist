@@ -1,13 +1,14 @@
-# mediagist 0.5
+# mediagist 1.0
 
 把长视频变成**简洁、可核对、可纠错**的图文学习手册。
 
-不是把识别文字塞进页面，也不是另一个全能笔记平台。每条重要归纳都能展开原文和画面，点击时间回到原片。
+不是把识别文字塞进页面，也不是另一个全能笔记平台。每条重要归纳或段落都能展开原文和画面，点击时间回到原片。
 
-当前提供两种整理模式：
+当前提供三种整理形态（**1.0 主线聚焦阅读版**）：
 
-- **证据整理版（skeleton）**：只按时间和画面切分，不生成语义摘要。
-- **语义整理版（enriched）**：模型只做一件事——为证据块提取带逐字引文的具体知识点；引文必须在所引块原文中定位，定位不到候选直接丢弃并记录。章节复用骨架时间结构，总览由通过核验的知识点自动汇总，不生成模型图示或关系。
+- **阅读版（`reading` / `export --reading-only`，1.0 主交付）**：不依赖大模型，按画面变化与语段切分，支持 `primary` / `shown` 按需高清 OCR、工作台内直接修订转写与 `terms suggest` 拼音同音术语纠错，导出交互式离线 `reading.html` 与带 YAML frontmatter 的 `reading.md`。
+- **证据整理版（skeleton）**：按时间和画面切分并生成结构化证据包，不生成语义摘要。
+- **语义整理版（enriched，`--enrich`，实验功能）**：模型只做一件事——为证据块提取带逐字引文的具体知识点；引文必须在所引块原文中定位，定位不到候选直接丢弃并记录。**当前仍为实验功能（本地 7B/14B/32B 均未过内容质量闸门），不作为 1.0 已验收主线。**
 
 ## 与 course2md 的分工与定位
 
@@ -20,7 +21,7 @@
 
 ## 快速开始
 
-macOS arm64 / Chrome 本地证据整理版：当前正式版门禁与构件信息见 [0.5.1 正式版门禁](docs/ACCEPTANCE.md#051-正式版门禁)（历史版本说明保留在同文档）。以下 editable 安装面向源码开发。
+macOS arm64 / Chrome 本地证据整理与阅读版：当前正式版门禁与构件信息见 [1.0.0 正式版门禁](docs/ACCEPTANCE.md#100-正式版门禁)（历史版本说明保留在同文档）。以下 editable 安装面向源码开发。
 
 在项目根目录运行。需要 Python 3.10+，并确保 `ffmpeg` 和 `ffprobe` 在 `PATH` 上。
 
@@ -69,7 +70,8 @@ mediagist transcribe out/ --from-subtitles captions.vtt --rolling-vtt
 # 已导入的项目可用原文件加 --rolling-vtt 重跑，指纹变化会触发重新导入
 mediagist import course2md NOTE_DIR --media video.mp4 -o out --receipt run.json
 mediagist ocr out/ --max-slides 20
-mediagist ocr out/ --reading-hd            # 仅对阅读版主图提取原分辨率帧并 OCR
+mediagist ocr out/ --reading-hd            # 对阅读版主图提取原分辨率帧并 OCR（--scope primary|shown）
+mediagist ocr out/ --reading-hd --scope shown --provider vision  # 覆盖全部展示帧（主图+同期图）
 mediagist ocr out/ --at-ms 840533          # 单张按需高清帧提取 + OCR
 mediagist ocr out/ --provider vision       # macOS 内置 Apple Vision OCR（零下载、快 25-31 倍）
 mediagist knowledge out/                    # 证据整理版
@@ -241,7 +243,7 @@ python3 tests/browser_workspace.py --browser firefox
 python3 tests/browser_workspace.py --browser webkit
 ```
 
-当前 `0.5.1` 正式版 macOS 回归：见 [0.5.1 正式版门禁](docs/ACCEPTANCE.md#051-正式版门禁)。测试覆盖：
+当前 `1.0.0` 正式版 macOS 回归：见 [1.0.0 正式版门禁](docs/ACCEPTANCE.md#100-正式版门禁)。测试覆盖：
 
 - 时间线、重复/跨章节画面、延迟音轨；
 - 缓存内容变更、损坏产物、旧源隔离；
@@ -264,10 +266,14 @@ python3 tests/browser_workspace.py --browser webkit
 
 ## 当前限制
 
-1. **本地语义质量尚未达标**：Qwen2.5-7B 4bit 搭配 Whisper small 在历史验收和新版路演原始转写复验中均未达到内容通过线；识别错字仍可能进入正文，部分重要内容依然遗漏。Qwen2.5-14B 固定 revision 的 enrich-v5 诊断同样未过闸门（路演原始宽松最多 3/9、开场原始最多 3/6）。Qwen2.5-32B 固定候选收尾时下载技术阻塞，未运行、未评，不判通过或失败。本地证据整理可用，但这些组合都不是已验收的自动手册后端。其他模型及云端仍未验收，详见 `docs/ACCEPTANCE.md`。
-2. **长视频与离线中文 ASR 限制**：5.18 小时素材约 27 分 19 秒完成提取、ASR、12 张 OCR 和骨架导出，音轨阶段恢复通过，全片语义生成未运行。`0.4.1` 已内置 `sherpa-onnx` `SenseVoiceSmall INT8`（2 小时中文讲座约 2 分 46 秒、RTF 0.0228）；`whisper-small-mlx` 仍存在明显繁体混入（8.12%）与死循环（346.9s），配置默认 `whisper-large-v3-turbo` 仍未验收；本地最高精度中文上限可经 `course2md` `Qwen3-ASR-1.7B` 导入，详见 `docs/ACCEPTANCE.md`。
-3. **不做模型部署管理**：本地服务需自行启动。
-4. **不做说话人分离、外部事实核查、跨材料知识库、账号协作**。
+1. **语义整理版（`--enrich`）仍为实验功能**：Qwen2.5-7B 4bit、Qwen2.5-14B-Instruct-4bit（宽松最多 3/9 与 3/6）以及 Qwen2.5-32B-Instruct-4bit（`pitch-raw` 仍未过 8/9 门禁，且 32B 单次推理在 300s 预算下触发超时）均未通过内容质量闸门；云端未验收。1.0 主线交付聚焦无需大模型的阅读版与证据整理版，详见 `docs/ACCEPTANCE.md`。
+2. **中文 ASR 与防幻觉边界**：默认 `whisper-large-v3-turbo` 仅在显式 `--language zh` 时启用 M2 防幻觉解码参数（长讲座幻觉循环由 `276.2s` 降至 `0.0s`，耗时增加约 23%，18 窗盲评出现 1 处局部漏词）；非中文与 `auto` 保持原默认参数与指纹不变。极速离线可选内置 `SenseVoiceSmall`（RTF 0.0228）；最高精度中文可经 `course2md` 导入 `Qwen3-ASR-1.7B`。
+3. **阅读版已知限制（M1–M3 实测）**：
+   - 冻结回放存在 34 张已知漏图（由 `scripts/release_gate.sh` 硬限值 `<=34` 守护）；
+   - `--profile slides` 均匀采样步长为 3 秒，讲者快于 3 秒的瞬时连翻页可能导致回跳落点落在相邻采样帧（偏差 `>1s`）；
+   - 光标微动或细微动画可能在同一节内附带多张同页同期图；
+   - `--profile talk` 采用保守策略不伪造主图，混合路演单节内可能聚合较多同期图。
+4. **平台与功能边界**：当前验收基线为 macOS arm64 + 系统 Chrome + Python 3.10+（实测 Python 3.12.11）；不做模型部署管理、说话人分离、外部事实核查、跨材料知识库或多人协作。
 5. **修订不自动合并**：切分变化导致身份不匹配时报告冲突，不按顺序猜测。
 6. **离线 HTML 是导出物**：修订和重新整理在工作台完成，不在导出页完成。
 

@@ -547,3 +547,6 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 - **`slides-xiyan` 回跳偏差 `bad_seek=6` 根因诊断**：
   - 并非容器偏移或播放器回跳 bug：`--profile slides` 采样步长为 `3.033s`，而讲者在 `232.8s–237.4s`（4.6 秒内）连续快翻 6 页、并在 `337.6s` / `348.4s` 出现短暂停留切页，导致均匀采样落在相邻过渡帧上（偏差 `>1s`）。
   - 附带观察：第 3 节（`239.6s–336.7s`）因讲者鼠标微动产生 30 张同页高清同期图（`slide_0004`）。
+- **`slides-xiyan` 隔离副本术语修订闭环实测（`.work/reading-eval/m3v2/cases/slides-xiyan/term-closure-copy`）**：
+  - `mediagist terms suggest` 产出 `15` 条同音术语候选（含 `虑 → 滤`、`那 → 哪` 等）。
+  - 通过 `revisions add` 修订 3 处原始识别错误（`滑东地区 → 华东地区`、`text to circle → Text-to-SQL`、`过虑 → 过滤`），执行 `export --reading-only` 与 `verify` 零错误通过；`reading.json` 与 `reading.md` 命中率由 `0/3` 升至 **`3/3 = 100%`**，原始 `transcript.json` SHA-256 逐字节不变。
