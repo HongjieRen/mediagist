@@ -53,15 +53,26 @@ class AsrProvider(Protocol):
         """Return ``([{start_ms,end_ms,text}], detected_language)`` for one chunk."""
 
 
-# M2-verified anti-hallucination decoding defaults for ``mlx_whisper.transcribe(...)``.
-# Reduces long-lecture loop hallucinations from 276.2s to 0.0s; override via
-# ``MlxWhisperProvider(..., options={})`` to restore MLX Whisper defaults.
-MLX_WHISPER_OPTIONS: dict[str, object] = {
+# Optional global extra decoding keyword arguments for ``mlx_whisper.transcribe(...)``.
+# Empty keeps non-Chinese / auto MLX Whisper defaults and legacy fingerprints unchanged.
+MLX_WHISPER_OPTIONS: dict[str, object] = {}
+
+# M2-verified anti-hallucination decoding defaults scoped to Chinese (``zh``)
+# where long-lecture loop hallucinations were observed (276.2s -> 0.0s).
+MLX_WHISPER_ZH_OPTIONS: dict[str, object] = {
     "condition_on_previous_text": False,
     "compression_ratio_threshold": 2.2,
     "word_timestamps": True,
     "hallucination_silence_threshold": 2.0,
 }
+
+
+def default_mlx_whisper_options(language: str | None) -> dict[str, object]:
+    """Return default MLX Whisper decode options for ``language``."""
+    lang = (language or "").strip().lower()
+    if lang == "zh" or lang.startswith("zh-"):
+        return {**MLX_WHISPER_ZH_OPTIONS, **MLX_WHISPER_OPTIONS}
+    return dict(MLX_WHISPER_OPTIONS)
 
 
 class MlxWhisperProvider:
@@ -143,11 +154,15 @@ def resolve_provider(cfg: Config) -> AsrProvider:
     if provider in {"sensevoice", "sherpa-onnx", "sherpa_onnx"}:
         return asr_sensevoice.SherpaSenseVoiceProvider(cfg)
     if provider in {"mlx-whisper", "mlx_whisper"}:
-        return MlxWhisperProvider(cfg.transcribe.model)
+        return MlxWhisperProvider(
+            cfg.transcribe.model, options=default_mlx_whisper_options(_language(cfg))
+        )
     if provider == "auto":
         if _will_use_sensevoice(cfg):
             return asr_sensevoice.SherpaSenseVoiceProvider(cfg)
-        return MlxWhisperProvider(cfg.transcribe.model)
+        return MlxWhisperProvider(
+            cfg.transcribe.model, options=default_mlx_whisper_options(_language(cfg))
+        )
     raise TranscriptError(
         f"unsupported ASR provider {cfg.transcribe.provider!r}; "
         "supported: auto, mlx-whisper, sensevoice"
@@ -181,8 +196,9 @@ def _stage_config_for_fingerprint(cfg: Config, provider: AsrProvider | None) -> 
             extra["model_sha256"] = file_hash(files[0])
             extra["vad_sha256"] = file_hash(files[2])
         return {**base, **extra}
-    if MLX_WHISPER_OPTIONS:
-        return {**base, "decode_options": dict(MLX_WHISPER_OPTIONS)}
+    default_opts = default_mlx_whisper_options(_language(cfg))
+    if default_opts:
+        return {**base, "decode_options": default_opts}
     return base
 
 

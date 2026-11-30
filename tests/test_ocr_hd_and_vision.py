@@ -424,22 +424,33 @@ def test_mlx_whisper_decode_options_and_fingerprint(monkeypatch) -> None:
     assert calls[0]["compression_ratio_threshold"] == 2.2
     assert prov.fingerprint_meta() == {"decode_options": opts}
     assert transcribe._stage_config_for_fingerprint(Config(), prov)["decode_options"] == opts
-    assert (
-        transcribe._stage_config_for_fingerprint(Config(), None)["decode_options"]
-        == transcribe.MLX_WHISPER_OPTIONS
-    )
+    assert "decode_options" not in transcribe._stage_config_for_fingerprint(Config(), None)
 
-    assert transcribe.MLX_WHISPER_OPTIONS == {
-        "condition_on_previous_text": False,
-        "compression_ratio_threshold": 2.2,
-        "word_timestamps": True,
-        "hallucination_silence_threshold": 2.0,
-    }
-    default_prov = transcribe.MlxWhisperProvider("demo-model")
-    assert default_prov.fingerprint_meta() == {"decode_options": transcribe.MLX_WHISPER_OPTIONS}
-    default_prov.transcribe(Path("/tmp/a.wav"), "zh")
+    assert transcribe.MLX_WHISPER_OPTIONS == {}
+    assert transcribe.default_mlx_whisper_options("zh") == transcribe.MLX_WHISPER_ZH_OPTIONS
+    assert transcribe.default_mlx_whisper_options("en") == {}
+    assert transcribe.default_mlx_whisper_options(None) == {}
+
+    cfg_zh = Config()
+    cfg_zh.transcribe.provider = "mlx-whisper"
+    cfg_zh.transcribe.language = "zh"
+    zh_prov = transcribe.resolve_provider(cfg_zh)
+    assert zh_prov.fingerprint_meta() == {"decode_options": transcribe.MLX_WHISPER_ZH_OPTIONS}
+    assert (
+        transcribe._stage_config_for_fingerprint(cfg_zh, None)["decode_options"]
+        == transcribe.MLX_WHISPER_ZH_OPTIONS
+    )
+    zh_prov.transcribe(Path("/tmp/a.wav"), "zh")
     assert calls[-1]["word_timestamps"] is True
     assert calls[-1]["hallucination_silence_threshold"] == 2.0
+
+    cfg_en = Config()
+    cfg_en.transcribe.provider = "mlx-whisper"
+    cfg_en.transcribe.language = "en"
+    en_prov = transcribe.resolve_provider(cfg_en)
+    assert en_prov.fingerprint_meta() == {}
+    en_prov.transcribe(Path("/tmp/a.wav"), "en")
+    assert calls[-1]["word_timestamps"] is False
 
     legacy_prov = transcribe.MlxWhisperProvider("demo-model", options={})
     assert legacy_prov.fingerprint_meta() == {}

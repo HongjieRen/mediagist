@@ -506,7 +506,7 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
   - **18 窗盲评解盲结果（`.work/asr-zh-eval/m2-blind/m2-verdicts.json` + `key.json`，对比原 `turbo_base` / Arm 2 / `sensevoice_prod`）：**
     - 最优票数：`tie` 12、`arm2_word_ts_silence` **3**（`pitch-W04`、`pitch-W06`、`zh-course-W01`）、`turbo_base` **2**（`pitch-W03`、`zh-course-W03`）、`sensevoice_prod` **1**（`pitch-W02`）。
     - 差评（「有明显错」）：`turbo_base` **0**、`arm2_word_ts_silence` **1**（`pitch-W02` 漏 5 字「菲尼克斯一路」，但将「皇室公园」纠为「黄石公园」）、`sensevoice_prod` **3**（`zh-course-W08/W09/W12`）。
-    - 决策：虽 `pitch-W02` 差评由 0 增至 1 触发预注册边界，但经用户明确批准，以 1 处局部漏词换取 `zh-course` 276.2s 幻觉循环清零（`0.0s`），已将 Arm 2 参数写入 `transcribe.MLX_WHISPER_OPTIONS` 默认值。
+    - 决策：虽 `pitch-W02` 差评由 0 增至 1 触发预注册边界，但经用户明确批准，以 1 处局部漏词换取 `zh-course` 276.2s 幻觉循环清零（`0.0s`），已将 Arm 2 参数作为 `transcribe.MLX_WHISPER_ZH_OPTIONS` 仅限定在中文（`--language zh`）时默认启用；非中文与 `auto` 仍保持 `MLX_WHISPER_OPTIONS = {}`，不改变其耗时与已有指纹。
 - **M3 准备：**
   - `docs/EVAL.md` 新增 `## 阅读版 1.0 通过线`。
   - 冻结回放 34 张漏图分类审计见 `.work/reading-missing-audit.md`。

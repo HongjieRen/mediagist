@@ -124,14 +124,14 @@ def test_mlx_whisper_fingerprint_unchanged(monkeypatch, tmp_path: Path) -> None:
         "model": cfg.transcribe.model,
         "language": "auto",
         "chunk_minutes": cfg.audio.chunk_minutes,
-        "decode_options": transcribe.MLX_WHISPER_OPTIONS,
     }
-    monkeypatch.setattr(transcribe, "MLX_WHISPER_OPTIONS", {})
+    cfg.transcribe.language = "zh"
     assert transcribe._stage_config_for_fingerprint(cfg, None) == {
         "provider": "auto",
         "model": cfg.transcribe.model,
-        "language": "auto",
+        "language": "zh",
         "chunk_minutes": cfg.audio.chunk_minutes,
+        "decode_options": transcribe.MLX_WHISPER_ZH_OPTIONS,
     }
 
 
