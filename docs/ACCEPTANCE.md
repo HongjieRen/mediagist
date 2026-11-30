@@ -530,3 +530,20 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
   - `pitch-raw`：耗时 `1211.2s`，`13` 单元（`supported 11 / uncertain 2 / unsupported 0`），`verify_ok=true`；对照 `reference.json` 9 项必现重点仍未过 `8/9` 门禁（遗漏「有用和有趣」「情绪价值 + 实际建议」「图像分析提供养护建议」，且照搬 `职务`/`木虚草`/`机力世界模型` 等 ASR 错字）。
   - `pitch-corrected`：耗时 `991.34s` 后第 4 次请求触发冻结 `300.0s` 单次超时；`intro-raw` 未启动。
   - 结论：32B 仍未过门禁且本机推理过慢/易超时，**不进入产品主线**（详见 `.work/acceptance-20261116/v5-reeval/qwen25-32b-eval-report.md`）。
+
+
+## M3 阅读版 1.0 盲态验收结果（m3v2）
+
+按 [`docs/EVAL.md`](EVAL.md#阅读版-10-通过线) 极简盲态流程（`.work/reading-eval/m3v2/m3v2.py`：`prepare → freeze → run → sheet → score`，提交 `65419d5`）完成三段样片实测，结果如下：
+
+| 用例 | 来源独立性 | 参考指纹 (SHA-256) | 关键画面覆盖率 | 主图命中 | 错页 | 回跳偏差 >1s | 噪声主图 | 术语 (`terms=[]`) | 结论 |
+|---|---|---|---:|---:|---:|---:|---:|---|---|
+| `slides-xiyan`（PPT/课程） | `held_out` | `f8f2240dfecb` | **100%** (9/9) | 1/9 | **0** | **6** (`K02–K05, K08–K09`) | **0.0%** (0/3) | 未填（`null`） | **seek 未过** (`passed=false`) |
+| `lecture-seal`（连续讲解） | `held_out` | `a0634fcb85de` | **100%** (4/4) | 4/4 | **0** | **0** | **0.0%** (0/4) | 未填（`null`） | **通过** (`passed=true`) |
+| `mixed-roadshow2`（混合路演） | `same_source_unseen` | `c567b567fea6` | **100%** (7/7) | 7/7* | **0** | **0** | **0.0%** (0/0) | 未填（`null`） | **通过** (`passed=true`) |
+
+> \* 注：`mixed-roadshow2` 为《赢在AI》第六场非重叠选手切片（`same_source_unseen`），`--profile talk` 下阅读版输出 1 节且主图为空（7 帧均以同期图展示，人工勾选 `primary`；总展示率 `7/7 = 100%`）。三份参考答案均未填写易错专有名词，故工作台术语修订闭环尚待在代表样片上补跑验证。`zh-course`（`meeting_01.mp4`）仅作长片成本与断点恢复验收，不计入独立覆盖率。
+
+- **`slides-xiyan` 回跳偏差 `bad_seek=6` 根因诊断**：
+  - 并非容器偏移或播放器回跳 bug：`--profile slides` 采样步长为 `3.033s`，而讲者在 `232.8s–237.4s`（4.6 秒内）连续快翻 6 页、并在 `337.6s` / `348.4s` 出现短暂停留切页，导致均匀采样落在相邻过渡帧上（偏差 `>1s`）。
+  - 附带观察：第 3 节（`239.6s–336.7s`）因讲者鼠标微动产生 30 张同页高清同期图（`slide_0004`）。
