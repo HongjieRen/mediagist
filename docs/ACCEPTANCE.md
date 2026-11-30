@@ -509,3 +509,16 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
   - `docs/EVAL.md` 新增 `## 阅读版 1.0 通过线`。
   - 冻结回放 34 张漏图分类审计见 `.work/reading-missing-audit.md`。
   - 零打字逐节评审页生成器 `.work/reading-eval/build_review_sheet.py` 已在 `zh-course`（106 节）完成 Chrome 无报错验证。
+
+
+## M3 独立样片流水线与副线 Qwen2.5-32B 评估（阶段二 A）
+
+- **M3 独立样片切分与阅读版流水线（`.work/reading-eval/m3/`，`verify` 均 0 错误通过）：**
+  - `m3-ppt`（`功能医学健康管理师的职业发展—王树岩.mp4` `00:21:49–00:27:00`，5m11s，`--profile slides`）：`97` 幻灯片、`129` 转写段、`104` 展示帧 HD OCR、`3` 节；评审页 `.work/reading-eval/m3/reviews/m3-ppt-review.html`。
+  - `m3-talk`（`《赢在AI 》第二季—走进杭州路演区第六场.mp4` `03:59:00–04:04:00`，5m00s，`--profile talk`）：`27` 帧、`156` 转写段、`34` 展示帧 HD OCR、`1` 节；评审页 `.work/reading-eval/m3/reviews/m3-talk-review.html`。
+  - `m3-roadshow`（`《赢在AI 》第二季—走进杭州路演区第六场.mp4` `02:58:00–03:03:30`，5m30s，`--profile talk`）：`30` 帧、`146` 转写段、`34` 展示帧 HD OCR、`1` 节；评审页 `.work/reading-eval/m3/reviews/m3-roadshow-review.html`。
+  - 参考答案初稿见 `.work/reading-eval/m3/reference-draft.md`，待用户修订冻结后逐节打分。
+- **副线 `Qwen2.5-32B-Instruct-4bit` 隔离评估（revision `2938092373e5f97b95538884112085364c2da315`，14 文件 `18,443,113,407` 字节完整性通过）：**
+  - `pitch-raw`：耗时 `1211.2s`，`13` 单元（`supported 11 / uncertain 2 / unsupported 0`），`verify_ok=true`；对照 `reference.json` 9 项必现重点仍未过 `8/9` 门禁（遗漏「有用和有趣」「情绪价值 + 实际建议」「图像分析提供养护建议」，且照搬 `职务`/`木虚草`/`机力世界模型` 等 ASR 错字）。
+  - `pitch-corrected`：耗时 `991.34s` 后第 4 次请求触发冻结 `300.0s` 单次超时；`intro-raw` 未启动。
+  - 结论：32B 仍未过门禁且本机推理过慢/易超时，**不进入产品主线**（详见 `.work/acceptance-20261116/v5-reeval/qwen25-32b-eval-report.md`）。
