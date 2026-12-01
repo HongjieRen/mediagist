@@ -1,4 +1,4 @@
-# mediagist 1.0
+# mediagist 1.1
 
 把长视频变成**简洁、可核对、可纠错**的图文学习手册。
 
@@ -21,7 +21,7 @@
 
 ## 快速开始
 
-macOS arm64 / Chrome 本地证据整理与阅读版：当前正式版门禁与构件信息见 [1.0.0 正式版门禁](docs/ACCEPTANCE.md#100-正式版门禁)（历史版本说明保留在同文档）。以下 editable 安装面向源码开发。
+macOS arm64 / Chrome 本地证据整理与阅读版：当前正式版门禁与构件信息见 [1.1.0 正式版门禁](docs/ACCEPTANCE.md#110-正式版门禁)（历史版本说明保留在同文档）。以下 editable 安装面向源码开发。
 
 在项目根目录运行。需要 Python 3.10+，并确保 `ffmpeg` 和 `ffprobe` 在 `PATH` 上。
 
@@ -207,7 +207,7 @@ profile = "slides"        # slides | talk
 
 [scenes]
 periodic_sec = 3          # talk 预设为 20
-threshold = 0.3
+threshold = 0.12          # talk 预设为 0.45
 
 [dedup]
 changed_pixel_ratio = 0.005
@@ -243,7 +243,7 @@ python3 tests/browser_workspace.py --browser firefox
 python3 tests/browser_workspace.py --browser webkit
 ```
 
-当前 `1.0.0` 正式版 macOS 回归：见 [1.0.0 正式版门禁](docs/ACCEPTANCE.md#100-正式版门禁)。测试覆盖：
+当前 `1.1.0` 正式版 macOS 回归：见 [1.1.0 正式版门禁](docs/ACCEPTANCE.md#110-正式版门禁)。测试覆盖：
 
 - 时间线、重复/跨章节画面、延迟音轨；
 - 缓存内容变更、损坏产物、旧源隔离；
@@ -268,11 +268,10 @@ python3 tests/browser_workspace.py --browser webkit
 
 1. **语义整理版（`--enrich`）仍为实验功能**：Qwen2.5-7B 4bit、Qwen2.5-14B-Instruct-4bit（宽松最多 3/9 与 3/6）以及 Qwen2.5-32B-Instruct-4bit（`pitch-raw` 仍未过 8/9 门禁，且 32B 单次推理在 300s 预算下触发超时）均未通过内容质量闸门；云端未验收。1.0 主线交付聚焦无需大模型的阅读版与证据整理版，详见 `docs/ACCEPTANCE.md`。
 2. **中文 ASR 与防幻觉边界**：默认 `whisper-large-v3-turbo` 仅在显式 `--language zh` 时启用 M2 防幻觉解码参数（长讲座幻觉循环由 `276.2s` 降至 `0.0s`，耗时增加约 23%，18 窗盲评出现 1 处局部漏词）；非中文与 `auto` 保持原默认参数与指纹不变。极速离线可选内置 `SenseVoiceSmall`（RTF 0.0228）；最高精度中文可经 `course2md` 导入 `Qwen3-ASR-1.7B`。
-3. **阅读版已知限制（M1–M3 实测）**：
+3. **阅读版已知限制（M1–M3 与 1.1.0 优化后）**：
    - 冻结回放存在 34 张已知漏图（由 `scripts/release_gate.sh` 硬限值 `<=34` 守护）；
-   - `--profile slides` 均匀采样步长为 3 秒，讲者快于 3 秒的瞬时连翻页可能导致回跳落点落在相邻采样帧（偏差 `>1s`）；
-   - 光标微动或细微动画可能在同一节内附带多张同页同期图；
-   - `--profile talk` 采用保守策略不伪造主图，混合路演单节内可能聚合较多同期图。
+   - `1.1.0`（`reading-5`）已新增：① 连续静态同期图去重（抑制鼠标微动重复图）；② 超过 6 张同期图的无主图长段按 2 分钟切窗导航；③ `slides` 预设场景阈值调敏至 `0.12`（`min_gap_ms=500`）以捕获快翻页；
+   - `--profile talk` 仍采用保守策略不伪造主图，混合路演在 2 分钟窗口内仍以同期图形式聚合展示。
 4. **平台与功能边界**：当前验收基线为 macOS arm64 + 系统 Chrome + Python 3.10+（实测 Python 3.12.11）；不做模型部署管理、说话人分离、外部事实核查、跨材料知识库或多人协作。
 5. **修订不自动合并**：切分变化导致身份不匹配时报告冲突，不按顺序猜测。
 6. **离线 HTML 是导出物**：修订和重新整理在工作台完成，不在导出页完成。
