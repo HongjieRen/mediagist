@@ -98,6 +98,11 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
   main { padding:16px 12px 60px; }
   .row { flex-wrap:wrap; }
 }
+.semantic-overview { background:#f5f8f6; border:1px solid var(--line); border-radius:12px; padding:12px 16px; margin-bottom:14px; }
+.section-insights { background:#f8faf9; border-left:3px solid var(--accent); padding:8px 12px; border-radius:6px; margin:8px 0 10px; font-size:13px; }
+.section-insights ul { margin:6px 0 0; padding-left:18px; }
+.tag-chip { display:inline-block; background:#e8f0ec; color:#1c5d4a; border-radius:999px; padding:1px 7px; font-size:11px; margin-right:4px; }
+/*MATH_CSS*/
 </style>
 </head>
 <body>
@@ -107,6 +112,11 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
     <div class="sub">长视频 → 可核对的图文学习手册</div>
     <input id="search" type="text" placeholder="搜索当前材料… (/ 聚焦)">
     <div id="search-meta" class="sub" style="margin:-4px 0 8px"></div>
+    <div class="row" style="gap:4px;margin-bottom:6px">
+      <input id="library-search" type="text" placeholder="跨项目搜索笔记/书签…" style="margin:0;flex:1;padding:6px 8px;font-size:12px">
+      <select id="library-tag-filter" aria-label="按标签筛选" style="margin:0;width:auto;max-width:96px;padding:6px 6px;font-size:12px"><option value="">全部标签</option></select>
+    </div>
+    <div id="library-hits" class="sub hidden" style="max-height:180px;overflow:auto;margin-bottom:8px"></div>
     <div id="projects"></div>
     <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
     <div class="row" style="margin-bottom:8px">
@@ -177,6 +187,8 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
   <main>
     <div class="top">
       <h2 id="title">选择一个项目</h2>
+      <button class="action" id="pin-project-btn" type="button" disabled title="置顶/取消置顶">置顶</button>
+      <button class="action" id="tag-project-btn" type="button" disabled title="设置标签">标签</button>
       <button class="action" id="refresh-btn">刷新</button>
       <select id="rebuild-mode" aria-label="整理模式" disabled><option value="skeleton">证据整理版</option><option value="enriched">语义整理版</option></select>
       <select id="enrich-input-mode" aria-label="模型输入模式" class="hidden" disabled><option value="text">纯文本</option><option value="multimodal">图文多模态</option></select>
@@ -331,11 +343,21 @@ function playAt(ms) {
 async function loadProjects() {
   const payload = await api('/api/projects');
   state.projects = payload.projects;
-  $('projects').innerHTML = payload.projects.length
-    ? payload.projects.map((project) => `
+  state.allTags = payload.all_tags || [];
+  const tagSel = $('library-tag-filter');
+  if (tagSel) {
+    const prev = tagSel.value;
+    tagSel.innerHTML = '<option value="">全部标签</option>' + state.allTags.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+    if (state.allTags.includes(prev)) tagSel.value = prev;
+  }
+  const activeTag = tagSel ? tagSel.value : '';
+  const visible = activeTag ? payload.projects.filter((p) => (p.tags || []).includes(activeTag)) : payload.projects;
+  $('projects').innerHTML = visible.length
+    ? visible.map((project) => `
       <button class="project ${project.name === state.current ? 'active' : ''}" data-name="${esc(project.name)}">
-        <div>${esc(project.name)}</div>
+        <div>${project.pinned ? '📌 ' : ''}${esc(project.name)}</div>
         <div class="meta">${esc(project.duration)} · ${project.units} 单元 · ${esc(project.mode || '未整理')}</div>
+        ${(project.tags || []).length ? `<div style="margin-top:3px">${project.tags.map((t) => `<span class="tag-chip">${esc(t)}</span>`).join('')}</div>` : ''}
       </button>`).join('')
     : '<div class="muted">还没有项目。</div>';
   document.querySelectorAll('.project').forEach((button) => {
@@ -359,6 +381,9 @@ async function selectProject(name) {
   document.querySelectorAll('.project').forEach((button) =>
     button.classList.toggle('active', button.dataset.name === name));
   $('title').textContent = name;
+  $('pin-project-btn').disabled = false;
+  $('tag-project-btn').disabled = false;
+  $('pin-project-btn').textContent = detail.pinned ? '已置顶' : '置顶';
   $('rebuild-btn').disabled = false;
   $('export-btn').disabled = false;
   const quality = [];
@@ -490,6 +515,7 @@ function renderReader() {
       ${chapterVisuals}${cards}</section>`);
   }
   $('reader').innerHTML = parts.join('') || '<div class="empty">还没有知识内容。运行“重新整理”。</div>';
+  if (typeof renderMath === 'function') renderMath($('reader'));
   document.querySelectorAll('#reader .seek').forEach((button) => {
     button.addEventListener('click', () => playAt(Number(button.dataset.ms || 0)));
   });
@@ -685,6 +711,39 @@ function renderReadingView() {
     const ocrCaps = (state.capabilities && state.capabilities.ocr) || {};
     const visionNote = ocrCaps.vision_available === false ? ' (不可用)' : '';
     const paddleNote = ocrCaps.paddleocr_available === false ? ' (未装)' : '';
+    const pkg = state.knowledge && state.knowledge.mode === 'enriched' ? state.knowledge : null;
+    const semOverviewHtml = (pkg && pkg.overview) ? `
+      <div class="card semantic-overview" id="semantic-overview">
+        <h3 style="margin:0 0 6px">语义总览</h3>
+        ${pkg.overview.thesis ? `<p class="thesis" style="margin:0 0 6px">${esc(pkg.overview.thesis)}</p>` : ''}
+        ${(pkg.overview.takeaways || []).length ? `<ul style="margin:0;padding-left:18px">${pkg.overview.takeaways.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      </div>` : '';
+    const unitsBySec = new Map();
+    if (pkg && doc.sections.length) {
+      for (const unit of pkg.units || []) {
+        const starts = (unit.evidence || []).map((r) => r.start_ms).filter((x) => x !== null && x !== undefined);
+        const pt = starts.length ? Math.min(...starts) : 0;
+        let idx = doc.sections.findIndex((s) => s.start_ms <= pt && pt < s.end_ms);
+        if (idx < 0) {
+          idx = doc.sections.reduce((best, s, i) => {
+            const d = Math.min(Math.abs(pt - s.start_ms), Math.abs(pt - s.end_ms));
+            const bd = Math.min(Math.abs(pt - doc.sections[best].start_ms), Math.abs(pt - doc.sections[best].end_ms));
+            return d < bd ? i : best;
+          }, 0);
+        }
+        if (!unitsBySec.has(idx)) unitsBySec.set(idx, []);
+        unitsBySec.get(idx).push(unit);
+      }
+    }
+    const sectionInsights = (idx) => {
+      const list = unitsBySec.get(idx) || [];
+      if (!list.length) return '';
+      return `<div class="section-insights"><strong>本节要点</strong><ul>${list.map((u) => {
+        const vis = (u.evidence || []).some((r) => r.note === 'visual') ? ' <span class="badge visual">画面读图</span>' : '';
+        const unc = u.status !== 'supported' ? ' <span class="badge warn">待核对</span>' : '';
+        return `<li><b>${esc(u.title)}</b>${vis}${unc}：${esc(u.summary)}</li>`;
+      }).join('')}</ul></div>`;
+    };
     content = `
       <div class="row" style="margin-bottom:10px;gap:8px;flex-wrap:wrap">
         <p class="muted" style="margin:0">来源：${esc(doc.transcript_label)} · ${esc(hms(doc.duration_ms))}${doc.origin_url ? ` · <a href="${esc(doc.origin_url)}" target="_blank" rel="noopener">查看来源</a>` : ''}</p>
@@ -712,16 +771,19 @@ function renderReadingView() {
         <span id="batch-status" class="muted" style="font-size:12px"></span>
       </div>
       <div id="reading-notice" class="hidden"></div>
+      ${semOverviewHtml}
       ${toc}
       ${doc.sections.length ? doc.sections.map((section, index) => `
         <div class="card reading-section" id="reading-section-${index + 1}" data-start="${section.start_ms}" data-end="${section.end_ms}" data-section-idx="${index}">
           <div class="row"><strong>${esc(hms(section.start_ms))} – ${esc(hms(section.end_ms))}</strong><div class="tools">${(section.primary || section.additional.length) ? `<button class="action section-hd-btn" data-section-idx="${index}" type="button">识别本节画面</button>` : ''}${timeLink(section.start_ms, '跳到本节')}</div></div>
+          ${sectionInsights(index)}
           ${section.primary ? figure(section.primary) : ''}
           ${section.paragraphs.map((paragraph) => `<p>${paragraph.segments.map(member).join(' ')}</p>`).join('')}
           ${section.additional.length ? `<details><summary>同期画面（${section.additional.length}）</summary>${section.additional.map(figure).join('')}</details>` : ''}
         </div>`).join('') : '<div class="empty">阅读版还没有内容。</div>'}`;
   }
   target.innerHTML = content + renderSuggestions();
+  if (typeof renderMath === 'function') renderMath(target);
   const providerSelect = $('hd-ocr-provider');
   if (providerSelect) {
     providerSelect.value = state.hdProvider || 'auto';
@@ -1189,6 +1251,60 @@ async function importCourse2md() {
 }
 
 $('modal-cancel').addEventListener('click', () => { $('modal').classList.remove('open'); editing = null; });
+$('pin-project-btn').addEventListener('click', async () => {
+  if (!state.current || !state.detail) return;
+  try {
+    const res = await api('/api/project/meta', {
+      method: 'POST',
+      body: JSON.stringify({ name: state.current, pinned: !state.detail.pinned }),
+    });
+    state.detail.pinned = res.meta.pinned;
+    $('pin-project-btn').textContent = res.meta.pinned ? '已置顶' : '置顶';
+    await loadProjects();
+  } catch (error) { alert(error.message); }
+});
+$('tag-project-btn').addEventListener('click', async () => {
+  if (!state.current || !state.detail) return;
+  const cur = (state.detail.tags || []).join(', ');
+  const raw = window.prompt('输入项目标签（用逗号分隔）', cur);
+  if (raw === null) return;
+  try {
+    const tags = raw.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+    const res = await api('/api/project/meta', {
+      method: 'POST',
+      body: JSON.stringify({ name: state.current, tags }),
+    });
+    state.detail.tags = res.meta.tags;
+    await loadProjects();
+  } catch (error) { alert(error.message); }
+});
+async function runLibrarySearch() {
+  const box = $('library-hits');
+  const q = ($('library-search')?.value || '').trim();
+  const tag = $('library-tag-filter')?.value || '';
+  if (!q) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  try {
+    const res = await api(`/api/library/search?q=${encodeURIComponent(q)}&tag=${encodeURIComponent(tag)}`);
+    const hits = res.hits || [];
+    box.classList.remove('hidden');
+    box.innerHTML = hits.length ? hits.slice(0, 20).map((h) => `
+      <div style="padding:4px 0;border-bottom:1px solid var(--line)">
+        <button class="action lib-hit-btn" data-proj="${esc(h.project)}" data-ms="${h.ms}" type="button" style="padding:1px 6px;font-size:11px">${esc(h.project)} · ${esc(h.time)}</button>
+        <div>${esc(h.snippet)}</div>
+      </div>`).join('') : '<div class="muted">跨项目无命中</div>';
+    box.querySelectorAll('.lib-hit-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const proj = btn.dataset.proj;
+        const ms = Number(btn.dataset.ms || 0);
+        if (proj && proj !== state.current) await selectProject(proj);
+        if (ms > 0) playAt(ms);
+      });
+    });
+  } catch (error) { box.classList.remove('hidden'); box.textContent = error.message; }
+}
+$('library-search').addEventListener('input', runLibrarySearch);
+$('library-tag-filter').addEventListener('change', () => { loadProjects(); runLibrarySearch(); });
+/*MATH_JS*/
 $('rebuild-mode').addEventListener('change', syncRebuildInputMode);
 $('do-enrich').addEventListener('change', () => $('do-enrich-mode').classList.toggle('hidden', !$('do-enrich').checked));
 $('c2m-enrich').addEventListener('change', () => $('c2m-enrich-mode').classList.toggle('hidden', !$('c2m-enrich').checked));

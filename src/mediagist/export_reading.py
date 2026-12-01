@@ -6,10 +6,55 @@ import html
 import json
 from pathlib import Path
 
-from . import manifest
+from . import knowledge as knowledge_mod
+from . import manifest, math_render
 from . import reading as reading_mod
-from .models import EvidenceManifest
+from .models import EvidenceManifest, KnowledgePackage, KnowledgeUnit
 from .timeutil import ms_to_hms
+
+
+def _load_enriched_overlay(
+    project_root: Path, source_hash: str
+) -> KnowledgePackage | None:
+    path = project_root / "knowledge" / "knowledge.json"
+    if not path.is_file():
+        return None
+    try:
+        pkg = knowledge_mod.load(project_root)
+    except Exception:
+        return None
+    if pkg.mode != "enriched" or pkg.source_hash != source_hash:
+        return None
+    return pkg
+
+
+def _unit_time_ms(unit: KnowledgeUnit) -> int:
+    starts = [ref.start_ms for ref in unit.evidence if ref.start_ms is not None]
+    return min(starts) if starts else 0
+
+
+def _map_units_to_sections(
+    sections: list[reading_mod.ReadingSection],
+    units: list[KnowledgeUnit],
+) -> dict[int, list[KnowledgeUnit]]:
+    if not sections or not units:
+        return {}
+    mapped: dict[int, list[KnowledgeUnit]] = {}
+    for unit in units:
+        pt = _unit_time_ms(unit)
+        target_idx = next(
+            (i for i, sec in enumerate(sections) if sec.start_ms <= pt < sec.end_ms),
+            None,
+        )
+        if target_idx is None:
+            target_idx = min(
+                range(len(sections)),
+                key=lambda i: min(
+                    abs(pt - sections[i].start_ms), abs(pt - sections[i].end_ms)
+                ),
+            )
+        mapped.setdefault(target_idx, []).append(unit)
+    return mapped
 
 
 def _yaml_str(value: str) -> str:
@@ -21,6 +66,7 @@ def _reading_markdown(
     document: reading_mod.ReadingDocument,
     evidence: EvidenceManifest,
     export_dir: Path,
+    package: KnowledgePackage | None = None,
 ) -> str:
     from .export import _slide_relative, _video_relative
 
@@ -48,6 +94,20 @@ def _reading_markdown(
     if document.origin_url:
         lines.append(f"> [查看来源]({document.origin_url})")
     lines.append("")
+    if package is not None and package.overview is not None:
+        ov = package.overview
+        lines.extend(["## 语义总览", ""])
+        if ov.thesis:
+            lines.extend([ov.thesis, ""])
+        if ov.takeaways:
+            lines.extend(["### 主要结论", ""])
+            lines.extend(f"- {item}" for item in ov.takeaways)
+            lines.append("")
+    section_units = (
+        _map_units_to_sections(document.sections, package.units)
+        if package is not None
+        else {}
+    )
     starred_members = [
         member
         for section in document.sections
@@ -61,12 +121,24 @@ def _reading_markdown(
             note_part = f"（笔记：{member.bookmark_note}）" if member.bookmark_note else ""
             lines.append(f"- ★ {seek(member.start_ms)} {member.text}{note_part}")
         lines.append("")
-    for section in document.sections:
+    for idx, section in enumerate(document.sections):
         lines.append(
             f"## {ms_to_hms(section.start_ms, with_ms=True)} – "
             f"{ms_to_hms(section.end_ms, with_ms=True)}"
         )
         lines.append("")
+        sec_units = section_units.get(idx, [])
+        if sec_units:
+            lines.extend(["### 本节要点", ""])
+            for unit in sec_units:
+                badges: list[str] = []
+                if any(ref.note == "visual" for ref in unit.evidence):
+                    badges.append("画面读图")
+                if unit.status != "supported":
+                    badges.append("待核对")
+                badge_txt = f"（{' · '.join(badges)}）" if badges else ""
+                lines.append(f"- **{unit.title}**{badge_txt}：{unit.summary}")
+            lines.append("")
         if section.primary is not None:
             image = section.primary
             lines.append(f"![{image.slide_id}]({_slide_relative(image.file)})")
@@ -103,6 +175,7 @@ def _reading_html(
     document: reading_mod.ReadingDocument,
     evidence: EvidenceManifest,
     export_dir: Path,
+    package: KnowledgePackage | None = None,
 ) -> str:
     from .export import _slide_relative, _video_relative
 
@@ -126,6 +199,29 @@ def _reading_html(
             f"alt='{html.escape(image.slide_id)}'>"
             f"<figcaption>{seek(image.at_ms)} {html.escape(image.slide_id)}</figcaption>"
             f"{ocr}</figure>"
+        )
+
+    section_units = (
+        _map_units_to_sections(document.sections, package.units)
+        if package is not None
+        else {}
+    )
+    overview_html = ""
+    if package is not None and package.overview is not None:
+        ov = package.overview
+        takeaways_html = (
+            "<h3>主要结论</h3><ul>"
+            + "".join(f"<li>{html.escape(item)}</li>" for item in ov.takeaways)
+            + "</ul>"
+            if ov.takeaways
+            else ""
+        )
+        overview_html = (
+            "<section class='chapter semantic-overview' id='semantic-overview'>"
+            "<h2>语义总览</h2>"
+            + (f"<p class='thesis'>{html.escape(ov.thesis)}</p>" if ov.thesis else "")
+            + takeaways_html
+            + "</section>"
         )
 
     sections_html: list[str] = []
@@ -168,13 +264,31 @@ def _reading_html(
                 f"{figures}</details>"
             )
         primary = figure(section.primary) if section.primary is not None else ""
+        sec_units = section_units.get(index - 1, [])
+        insights_html = ""
+        if sec_units:
+            items = []
+            for unit in sec_units:
+                u_badges = ""
+                if any(ref.note == "visual" for ref in unit.evidence):
+                    u_badges += "<span class='bm-tag'>画面读图</span>"
+                if unit.status != "supported":
+                    u_badges += "<span class='bm-tag'>待核对</span>"
+                items.append(
+                    f"<li><b>{html.escape(unit.title)}</b> {u_badges}：{html.escape(unit.summary)}</li>"
+                )
+            insights_html = (
+                "<div class='section-insights'><strong>本节要点</strong><ul>"
+                + "".join(items)
+                + "</ul></div>"
+            )
         sections_html.append(
             f"<section class='chapter' id='reading-section-{index}' "
             f"data-start='{section.start_ms}' data-end='{section.end_ms}'>"
             f"<header class='chapter-head'><h2>{html.escape(ms_to_hms(section.start_ms))} – "
             f"{html.escape(ms_to_hms(section.end_ms))}</h2>"
             f"<div class='meta'>{seek(section.start_ms, '跳到本节')}</div></header>"
-            f"{primary}{''.join(paragraphs)}{additional}</section>"
+            f"{insights_html}{primary}{''.join(paragraphs)}{additional}</section>"
         )
 
     toc = ""
@@ -227,6 +341,10 @@ figcaption {{ color:var(--muted); font-size:12px; }}
 .member.active-playing {{ background:#dff3eb; box-shadow:0 0 0 2px #dff3eb; }}
 .member.starred {{ background:#fff6db; border-radius:4px; padding:1px 3px; }}
 .bm-tag {{ color:#9a6700; font-size:12px; font-weight:600; }}
+.semantic-overview {{ background:#f5f8f6; border:1px solid var(--line); border-radius:12px; padding:14px 18px; margin-bottom:20px; }}
+.section-insights {{ background:#f8faf9; border-left:3px solid var(--accent); padding:8px 12px; border-radius:6px; margin:10px 0; font-size:14px; }}
+.section-insights ul {{ margin:6px 0 0; padding-left:18px; }}
+{math_render.MATH_CSS}
 .chapter.active-playing > .chapter-head {{ border-bottom-color:var(--accent); }}
 p {{ margin:10px 0; }}
 details summary {{ cursor:pointer; color:var(--accent); font-size:13px; }}
@@ -263,6 +381,7 @@ a {{ color:var(--accent); }}
     </div>
   </div>
   <div class="hint">这是阅读版离线页面：按画面分节，点击时间按钮跳到原片核对；若移动了视频或目录，原片链接会失效。</div>
+  {overview_html}
   {toc}
   {body}
 </main>
@@ -390,6 +509,8 @@ document.addEventListener('keydown', (event) => {{
     searchInput.focus();
   }}
 }});
+{math_render.MATH_JS}
+renderMath(document.body);
 </script>
 </body>
 </html>
@@ -400,14 +521,15 @@ def export_reading(project_root: Path) -> dict[str, str]:
     """Rebuild the reading view and write its offline Markdown/HTML snapshots."""
     document = reading_mod.build(project_root)
     evidence = manifest.load(project_root)
+    package = _load_enriched_overlay(project_root, evidence.source.content_hash)
     export_dir = project_root / "knowledge"
     export_dir.mkdir(parents=True, exist_ok=True)
     markdown_path = export_dir / "reading.md"
     html_path = export_dir / "reading.html"
     markdown_path.write_text(
-        _reading_markdown(document, evidence, export_dir), encoding="utf-8"
+        _reading_markdown(document, evidence, export_dir, package=package), encoding="utf-8"
     )
     html_path.write_text(
-        _reading_html(document, evidence, export_dir), encoding="utf-8"
+        _reading_html(document, evidence, export_dir, package=package), encoding="utf-8"
     )
     return {"reading_markdown": str(markdown_path), "reading_html": str(html_path)}

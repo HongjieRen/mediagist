@@ -1,4 +1,4 @@
-# mediagist 2.1
+# mediagist 2.2
 
 把长视频变成**简洁、可核对、可纠错**的图文学习手册。
 
@@ -6,7 +6,7 @@
 
 当前提供三种整理形态（`1.0` 阅读版主线 + `2.0` 云端纯文本语义整理）：
 
-- **阅读版（`reading` / `export --reading-only`）**：不依赖大模型，按画面变化与语段切分，支持 `primary` / `shown` 按需高清 OCR、工作台内直接修订转写与 `terms suggest` 拼音同音术语纠错，导出交互式离线 `reading.html` 与带 YAML frontmatter 的 `reading.md`。
+- **阅读版（`reading` / `export --reading-only`）**：不依赖大模型，按画面变化与语段切分，支持 `primary` / `shown` 按需高清 OCR、工作台内直接修订转写与 `terms suggest` 拼音同音术语纠错，导出交互式离线 `reading.html` 与带 YAML frontmatter 的 `reading.md`。当项目已跑 `--enrich` 时，**阅读版自动融合内嵌「语义总览」与分节「本节要点」**，成为统一精读主手册。
 - **证据整理版（skeleton）**：按时间和画面切分并生成结构化证据包，不生成语义摘要。
 - **语义整理版（enriched，`--enrich`）**：模型只做一件事——为证据块提取带逐字引文的具体知识点；引文必须在所引块原文中定位，定位不到候选直接丢弃并记录。**支持配置两种输入模式**：默认 `text`（**仅发送转写与本地 OCR 纯文本，不上传图片**），以及可选 `multimodal`（附带去重缩放后的关键帧截图，用于图表/公式/架构图，支持「画面读图」分级核验；若端点不支持图片会自动降级为纯文本并提示）。推荐使用兼容 OpenAI 协议的云端大模型，本地 7B/14B/32B 小中型模型仍不推荐用于正式语义归纳。
 
@@ -21,7 +21,7 @@
 
 ## 快速开始
 
-macOS arm64 / Chrome 本地证据整理与云端语义整理版：当前正式版门禁与构件信息见 [2.1.0 正式版门禁](docs/ACCEPTANCE.md#210-正式版门禁)（历史版本说明保留在同文档）。以下 editable 安装面向源码开发。
+macOS arm64 / Chrome 本地证据整理与云端语义整理版：当前正式版门禁与构件信息见 [2.2.0 正式版门禁](docs/ACCEPTANCE.md#220-正式版门禁)（历史版本说明保留在同文档）。以下 editable 安装面向源码开发。
 
 在项目根目录运行。需要 Python 3.10+，并确保 `ffmpeg` 和 `ffprobe` 在 `PATH` 上。
 
@@ -51,7 +51,7 @@ mediagist serve --root "/path/to/learning-projects" --course2md-root "/path/to/c
 3. 查看阶段进度、请求取消；失败后可用同一路径重新导入，CLI 会复用有效阶段。
 4. 阅读总览、章节、单元、图示与「阅读版」（支持全局三 Tab 搜索命中计数、播放实时高亮与跟随、快捷倍速 `1x`–`2x`、`Space`/`←`/`→`/`[`/`]`/`/` 快捷键、阅读版内直接修订转写）。
 5. 点击时间跳转原片，展开原文证据，或按需触发单张/批量高清 OCR（支持切换 `auto` / `Apple Vision` / `PaddleOCR` 引擎与同画面防错核对），并在顶部直达待审术语建议（支持一键勾选低风险候选）。
-6. 修订标题、摘要或转写；重新整理后修订仍在。
+6. 修订标题、摘要或转写；重新整理后修订仍在。支持项目置顶、标签筛选、跨项目全局搜索（含单元/转写/书签笔记），以及离线轻量 LaTeX 数学公式渲染（点击复制源码）。
 7. 导出带 Obsidian YAML frontmatter 的 Markdown 与支持页内搜索/倍速/高亮的离线 HTML（结果卡片展示全部 4 个文件并支持一键复制路径）。
 
 服务只监听本机，写操作需要本次启动生成的令牌。令牌不要发给别人。
@@ -253,7 +253,7 @@ python3 tests/browser_workspace.py --browser firefox
 python3 tests/browser_workspace.py --browser webkit
 ```
 
-当前 `2.1.0` 正式版 macOS 回归：见 [2.1.0 正式版门禁](docs/ACCEPTANCE.md#210-正式版门禁)。测试覆盖：
+当前 `2.2.0` 正式版 macOS 回归：见 [2.2.0 正式版门禁](docs/ACCEPTANCE.md#220-正式版门禁)。测试覆盖：
 
 - 时间线、重复/跨章节画面、延迟音轨；
 - 缓存内容变更、损坏产物、旧源隔离；

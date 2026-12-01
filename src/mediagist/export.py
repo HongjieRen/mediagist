@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from . import knowledge as knowledge_mod
-from . import manifest, revisions
+from . import manifest, math_render, revisions
 from . import reading as reading_mod
 from .export_reading import (
     _reading_html as _reading_html,
@@ -672,6 +672,7 @@ details summary {{ cursor:pointer; color:var(--accent); font-size:13px; }}
 .video-wrap {{ position:sticky; top:0; z-index:5; background:var(--bg); padding:8px 0 14px; }}
 video {{ width:100%; max-height:42vh; background:#000; border-radius:10px; }}
 .empty {{ display:none; color:var(--muted); padding:20px 0; }}
+{math_render.MATH_CSS}
 @media (max-width:820px) {{
   .layout {{ grid-template-columns:1fr; }}
   aside {{ position:static; height:auto; border-right:0; border-bottom:1px solid var(--line); }}
@@ -752,6 +753,8 @@ search.addEventListener('input', () => {{
   }});
   empty.style.display = visible === 0 ? 'block' : 'none';
 }});
+{math_render.MATH_JS}
+renderMath(document.body);
 </script>
 </body>
 </html>

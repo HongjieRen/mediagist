@@ -23,7 +23,7 @@ from pathlib import Path
 from queue import Queue
 from typing import Any, BinaryIO
 
-from . import __version__, asr_sensevoice, export, knowledge, manifest, ocr as ocr_mod, project
+from . import __version__, asr_sensevoice, export, knowledge, library, manifest, math_render, ocr as ocr_mod, project
 from . import reading as reading_mod
 from . import revisions, subtitles as subtitles_mod, transcribe as transcribe_mod, verify as verify_mod
 from .config import Config
@@ -358,7 +358,13 @@ class Server(ThreadingHTTPServer):
         self.course2md_root = configured.resolve() if configured else None
         self.token = secrets.token_urlsafe(18)
         self.jobs = JobManager(root, cfg)
-        self.webapp = (Path(__file__).parent / "webapp.html").read_bytes()
+        webapp_text = (
+            (Path(__file__).parent / "webapp.html")
+            .read_text(encoding="utf-8")
+            .replace("/*MATH_CSS*/", math_render.MATH_CSS)
+            .replace("/*MATH_JS*/", math_render.MATH_JS)
+        )
+        self.webapp = webapp_text.encode("utf-8")
         self._locks_guard = threading.Lock()
         self._project_locks: dict[str, threading.Lock] = {}
 
@@ -451,8 +457,11 @@ class Handler(BaseHTTPRequestHandler):
         store = revisions.load(root, evidence.source.content_hash)
         transcript = knowledge.load_transcript(root)
         items = revisions.statuses(store, transcript, package)
+        meta_entry = library.load_meta(self.server.root).get(name) or {}
         return {
             "name": name,
+            "pinned": bool(meta_entry.get("pinned", False)),
+            "tags": list(meta_entry.get("tags") or []),
             "duration_ms": evidence.duration_ms,
             "duration": ms_to_hms(evidence.duration_ms),
             "slides": len(evidence.slides),
@@ -528,12 +537,22 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 return
             if path == "/api/projects":
-                names = sorted(
+                names = [
                     item.name
                     for item in self.server.root.iterdir()
                     if item.is_dir() and (item / "run.json").is_file()
+                ]
+                meta = library.load_meta(self.server.root)
+                rows = library.sort_projects(
+                    [self._project_summary(name) for name in names], meta
                 )
-                self._json({"projects": [self._project_summary(name) for name in names]})
+                self._json({"projects": rows, "all_tags": library.all_tags(meta)})
+                return
+            if path == "/api/library/search":
+                q = query.get("q", [""])[0]
+                tag = query.get("tag", [""])[0] or None
+                hits = library.search_library(self.server.root, q, tag=tag)
+                self._json({"hits": hits})
                 return
             if path == "/api/project":
                 self._json(self._project_summary(query.get("name", [""])[0]))
@@ -801,6 +820,24 @@ class Handler(BaseHTTPRequestHandler):
             if path in {"/api/jobs/cancel"}:
                 ok = self.server.jobs.cancel(str(payload.get("id", "")))
                 self._json({"cancelled": ok})
+                return
+            if path == "/api/project/meta":
+                project_dir = self._project(payload.get("name", ""))
+                pinned = payload.get("pinned")
+                tags = payload.get("tags")
+                if tags is not None and not isinstance(tags, list):
+                    raise ValueError("tags must be a list")
+                updated = library.update_project_meta(
+                    self.server.root,
+                    project_dir.name,
+                    pinned=bool(pinned) if pinned is not None else None,
+                    tags=[str(t) for t in tags] if tags is not None else None,
+                )
+                self._json({
+                    "name": project_dir.name,
+                    "meta": updated[project_dir.name],
+                    "all_tags": library.all_tags(updated),
+                })
                 return
             if path == "/api/revision":
                 project_dir = self._project(payload.get("name", ""))
