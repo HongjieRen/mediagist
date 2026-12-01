@@ -237,3 +237,36 @@ def test_cli_knowledge_surfaces_edit_conflict(tmp_path: Path, monkeypatch) -> No
     result = runner.invoke(cli.app, ["knowledge", str(tmp_path)])
     assert result.exit_code == 1
     assert "user edits" in result.output
+
+
+def test_cli_prints_extras_and_config_tables_literally(monkeypatch) -> None:
+    from mediagist import asr_course2md, doctor
+
+    monkeypatch.setattr(doctor.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(transcribe, "whisper_backend", lambda: None)
+    monkeypatch.setattr(asr_course2md, "status", lambda cfg: {
+        "ready": False, "binary": None, "version": None,
+        "error": "course2md not found (set [course2md].binary or add it to PATH)"})
+    result = runner.invoke(cli.app, ["doctor"], env={"COLUMNS": "300"})
+    assert result.exit_code == 0, result.output
+    assert "mediagist[asr]" in result.output and "[course2md].binary" in result.output
+    result = runner.invoke(cli.app, ["transcribe", "/no/such/project"], env={"COLUMNS": "300"})
+    assert result.exit_code == 1
+
+
+def test_cli_correction_rebuilds_evidence_notes(evidence_project: Path) -> None:
+    root = evidence_project
+    assert runner.invoke(cli.app, ["knowledge", str(root)]).exit_code == 0
+    assert runner.invoke(cli.app, ["export", str(root)]).exit_code == 0
+    word = Transcript.model_validate_json(
+        (root / "transcript/transcript.json").read_text(encoding="utf-8")
+    ).segments[0].text[:2]
+    result = runner.invoke(cli.app, ["revisions", "replace", str(root), "--find", word, "--replace", "[改]"])
+    assert result.exit_code == 0, result.output
+    assert "notes and exports rebuilt" in result.output
+    # Notes and exports are current again: export and verify need no extra step.
+    assert runner.invoke(cli.app, ["export", str(root)]).exit_code == 0
+    assert runner.invoke(cli.app, ["verify", str(root)]).exit_code == 0
+    assert "[改]" in (root / "knowledge/reading.md").read_text(encoding="utf-8")
+    listed = runner.invoke(cli.app, ["revisions", "list", str(root)], env={"COLUMNS": "300"})
+    assert "[改]" in listed.output  # user text is printed literally, not as markup

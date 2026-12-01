@@ -190,6 +190,9 @@ def main(browser_name="chrome"):
             page = browser.new_page(locale="zh-CN", viewport={"width": 1280, "height": 900})
             errors = []
             page.on("pageerror", lambda error: errors.append({"message": str(error), "stack": error.stack}))
+            page.on("console", lambda message: errors.append({
+                "console": message.text, "url": message.location.get("url", "").split("?")[0],
+            }) if message.type == "error" else None)
             page.goto(url)
             loaded(page)
             # A slow project must not pair the previous transcript with its title.
@@ -363,6 +366,9 @@ def main(browser_name="chrome"):
             # English interface: follows the browser language, content stays as recorded.
             page = browser.new_page(locale="en-US", viewport={"width": 1280, "height": 900})
             page.on("pageerror", lambda error: errors.append({"message": str(error), "stack": error.stack}))
+            page.on("console", lambda message: errors.append({
+                "console": message.text, "url": message.location.get("url", "").split("?")[0],
+            }) if message.type == "error" else None)
             page.goto(url)
             loaded(page)
             assert page.evaluate("document.documentElement.lang") == "en"
@@ -404,6 +410,9 @@ def main(browser_name="chrome"):
             page = browser.new_page(locale="zh-CN", viewport={"width": 1280, "height": 900})
             errors = []
             page.on("pageerror", lambda error: errors.append({"message": str(error), "stack": error.stack}))
+            page.on("console", lambda message: errors.append({
+                "console": message.text, "url": message.location.get("url", "").split("?")[0],
+            }) if message.type == "error" else None)
             page.goto(url)
             page.wait_for_function("state.current === 'reading' && state.reading && state.reading.reading")
             page.wait_for_function('document.getElementById("player").readyState >= 1')

@@ -1248,7 +1248,7 @@ def run(
     )
     url = f"http://{host}:{port}/?token={server.token}"
     print(f"mediagist workspace: {url}")
-    print("keep this token private; the server stops when this process exits")
+    print("keep this token private; the server stops when this process exits", flush=True)
     if open_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
     try:

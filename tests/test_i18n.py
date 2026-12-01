@@ -51,6 +51,7 @@ def test_english_lecture_exports_with_english_labels(evidence_project: Path) -> 
     notes = Path(paths["markdown"]).read_text(encoding="utf-8")
     assert "Study handbook" in notes and "学习手册" not in notes
     assert "Gradient descent, step one" in notes  # content untouched
+    assert "画面 0" not in notes  # generated fallback titles follow the material too
     reading_md = Path(paths["reading_markdown"]).read_text(encoding="utf-8")
     assert "> Source: Transcript (fixture) · Duration" in reading_md
     for page in (paths["html"], paths["reading_html"]):
@@ -71,3 +72,12 @@ def test_chinese_lecture_keeps_chinese_labels(evidence_project: Path) -> None:
     assert '<html lang="zh-CN">' in page
     table = page.split("const UI_EN = ", 1)[1].split(";\n", 1)[0]
     assert json.loads(table)["跳到本节"] == "Jump to section"
+
+
+def test_fallback_frame_titles_follow_the_material() -> None:
+    assert knowledge._frame_title("en", 8000) == "Frame 00:00:08"
+    assert knowledge._frame_title("zh", 8000) == "画面 00:00:08"
+    english = Transcript(source_hash="h", language="en", provider="subtitle", model="m")
+    assert knowledge.material_language_of(english, {}) == "en"
+    assert knowledge.material_language_of(None, {"s1": {"text": "Gradient descent basics"}}) == "en"
+    assert knowledge.material_language_of(None, {}) == "zh"

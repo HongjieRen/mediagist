@@ -9,7 +9,7 @@ from pathlib import Path
 from . import knowledge as knowledge_mod
 from . import manifest, math_render
 from . import reading as reading_mod
-from .i18n import Labels, material_language, runtime_js
+from .i18n import Labels, runtime_js
 from .models import EvidenceManifest, KnowledgePackage, KnowledgeUnit
 from .timeutil import ms_to_hms
 
@@ -531,11 +531,9 @@ renderMath(document.body);
 def export_labels(project_root: Path) -> tuple[Labels, str, dict[str, object]]:
     """Labels in the material's language, plus the transcript source label key."""
     transcript = knowledge_mod.load_transcript(project_root)
-    if transcript is not None:
-        lang = material_language(transcript.language, transcript.text)
-    else:  # no speech: judge by the slide text; nothing at all reads as Chinese
-        pages, _ = knowledge_mod._load_ocr(project_root, manifest.load(project_root))
-        lang = material_language(None, "\n".join(str(page.get("text", "")) for page in pages.values()))
+    # No speech: judge by the slide text; nothing at all reads as Chinese.
+    pages = {} if transcript is not None else knowledge_mod._load_ocr(project_root, manifest.load(project_root))[0]
+    lang = knowledge_mod.material_language_of(transcript, pages)
     key, values = reading_mod.source_label_parts(transcript)
     return Labels(lang), key, values
 

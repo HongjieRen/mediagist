@@ -269,7 +269,8 @@ def _whisper(cfg: Config, language: str | None, backend: str | None = None) -> A
         return FasterWhisperProvider(cfg.transcribe.model, options=options)
     raise TranscriptError(
         "no local Whisper backend is installed. Install the ASR extra with: "
-        "python -m pip install 'mediagist[asr]' (MLX on Apple Silicon, faster-whisper elsewhere)"
+        "python -m pip install 'mediagist[asr]' (MLX on Apple Silicon, faster-whisper elsewhere); "
+        "or use a subtitle file, or no transcript (CLI: --subtitles FILE or --asr none)"
     )
 
 

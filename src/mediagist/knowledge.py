@@ -33,6 +33,7 @@ from .models import (
     TranscriptSegment,
     Visual,
 )
+from .i18n import material_language
 from .timeutil import ms_to_hms
 
 MAX_CHAPTER_MS = 6 * 60 * 1000
@@ -188,6 +189,18 @@ def _transcript_refs(segments: list[TranscriptSegment]) -> list[EvidenceRef]:
     ]
 
 
+def material_language_of(transcript: Transcript | None, ocr: dict[str, dict]) -> str:
+    """"zh" or "en" for generated labels: the speech, else the slide text."""
+    if transcript is not None:
+        return material_language(transcript.language, transcript.text)
+    return material_language(None, "\n".join(str(page.get("text", "")) for page in ocr.values()))
+
+
+def _frame_title(lang: str, ms: int) -> str:
+    """Fallback title for a slide without a usable OCR title."""
+    return f"{'Frame' if lang == 'en' else '画面'} {ms_to_hms(ms)}"
+
+
 def _build_with_transcript(
     evidence: EvidenceManifest,
     transcript: Transcript,
@@ -195,6 +208,7 @@ def _build_with_transcript(
     *,
     use_ocr_titles: bool,
     ignore: frozenset[str] = _NON_TITLE,
+    lang: str = "zh",
 ) -> tuple[list[Chapter], list[KnowledgeUnit], list[Relation], list[QualityIssue]]:
     chapters: list[Chapter] = []
     units: list[KnowledgeUnit] = []
@@ -237,7 +251,7 @@ def _build_with_transcript(
                 slide_ocr = ocr.get(slide.slide_id, {})
                 ocr_text = str(slide_ocr.get("text", "")).strip()
                 ocr_title = _title_candidate(ocr_text, ignore=ignore) if use_ocr_titles else ""
-                title = ocr_title or f"画面 {ms_to_hms(block_start)}"
+                title = ocr_title or _frame_title(lang, block_start)
                 if title_origin == "time_range" and ocr_title:
                     chapter_title = ocr_title
                     title_origin = "slide_ocr"
@@ -448,6 +462,7 @@ def _build_without_transcript(
     *,
     use_ocr_titles: bool,
     ignore: frozenset[str] = _NON_TITLE,
+    lang: str = "zh",
 ) -> tuple[list[Chapter], list[KnowledgeUnit], list[Relation], list[QualityIssue]]:
     quality = [
         QualityIssue(
@@ -495,7 +510,7 @@ def _build_without_transcript(
             ocr_text = str(ocr_payload.get("text", "")).strip()
             title = (
                 _title_candidate(ocr_text, ignore=ignore) if use_ocr_titles else ""
-            ) or f"画面 {ms_to_hms(slide.ts_ms)}"
+            ) or _frame_title(lang, slide.ts_ms)
             unit = KnowledgeUnit(
                 id=unit_id,
                 chapter_id=chapter_id,
@@ -629,6 +644,9 @@ def build(
         "prompt": enrich_mod.PROMPT_VERSION if provider is not None else "skeleton-v4",
     }
     ignore = cfg.ocr.ignored_lines()
+    lang = material_language_of(transcript, ocr)
+    if lang == "en":  # English fallback titles; Chinese projects keep their fingerprint
+        generator["labels"] = "en"
     if cfg.ocr.ignore_lines:  # only custom lists change the fingerprint
         generator["ocr_ignore_lines"] = ", ".join(sorted(ignore - _NON_TITLE))
     if provider is not None:
@@ -745,19 +763,19 @@ def build(
             # Chapters come from the deterministic evidence skeleton; the model
             # only supplies quote-verified knowledge points, attached by time.
             skeleton_chapters, _sk_units, _sk_relations, _sk_quality = _build_with_transcript(
-                evidence, transcript, ocr, use_ocr_titles=use_ocr_titles, ignore=ignore
+                evidence, transcript, ocr, use_ocr_titles=use_ocr_titles, ignore=ignore, lang=lang
             )
             chapters, relations = _attach_units_to_chapters(
                 skeleton_chapters, units, quality
             )
         elif transcript and transcript.segments:
             chapters, units, relations, structural = _build_with_transcript(
-                evidence, transcript, ocr, use_ocr_titles=use_ocr_titles, ignore=ignore
+                evidence, transcript, ocr, use_ocr_titles=use_ocr_titles, ignore=ignore, lang=lang
             )
             quality.extend(structural)
         else:
             chapters, units, relations, structural = _build_without_transcript(
-                evidence, ocr, use_ocr_titles=use_ocr_titles, ignore=ignore
+                evidence, ocr, use_ocr_titles=use_ocr_titles, ignore=ignore, lang=lang
             )
             quality.extend(structural)
         quality = [*ocr_quality, *quality]

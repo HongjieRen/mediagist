@@ -46,6 +46,9 @@ published.
   finished stages: process, transcript (speech, subtitles or none), OCR, notes,
   exports and verify. The workspace import runs the same pipeline.
 - `knowledge` inherits the project's saved settings.
+- `mediagist revisions add|delete|replace|undo-batch` rebuild evidence notes and
+  exports afterwards, as the workspace does. Semantic notes are only reported as
+  out of date.
 - `transcribe` and `ocr` refresh the reading view.
 
 ### Workspace
@@ -75,7 +78,9 @@ published.
 - The workspace and the offline pages are in Chinese or English. They follow the
   browser language, and an EN/中文 button switches between them.
 - Exported notes (`notes.md`, `reading.md`, `index.html`, `reading.html`) are
-  labelled in the language of the material. Content is never translated.
+  labelled in the language of the material. Fallback titles for slides without an
+  OCR title follow it too (`Frame 00:00:08` for an English lecture). Content is
+  never translated.
 
 ### Platforms and project
 

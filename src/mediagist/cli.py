@@ -10,11 +10,12 @@ from typing import Callable, Optional, TypeVar, cast
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from . import __version__, export, knowledge, ocr as ocr_mod, revisions, transcribe as transcribe_mod
 from . import enrich as enrich_mod
-from . import pipeline, project, verify as verify_mod
+from . import manifest, pipeline, project, verify as verify_mod
 from .config import Config
 from .models import Transcript
 from .timeutil import ms_to_hms
@@ -69,7 +70,8 @@ def _with_download_consent(action: Callable[[], T], cfg: Config, yes: bool) -> T
 
 
 def _handle(exc: Exception) -> None:
-    console.print(f"[red]Error:[/red] {exc}")
+    # escape(): messages name extras and config tables such as [asr] or [course2md].
+    console.print(f"[red]Error:[/red] {escape(str(exc))}")
     raise typer.Exit(1)
 
 
@@ -102,7 +104,7 @@ def _refresh_reading(project_dir: Path) -> None:
     try:
         paths = pipeline.refresh_reading(project_dir)
     except Exception as exc:  # the stage itself succeeded; say so and move on
-        console.print(f"[yellow]warning:[/yellow] reading view not refreshed: {exc}")
+        console.print(f"[yellow]warning:[/yellow] reading view not refreshed: {escape(str(exc))}")
         return
     if paths is not None:
         console.print(
@@ -142,7 +144,7 @@ def models_status(
         "course2md (Qwen3-ASR, Chinese)",
         f"[green]ready[/green] {c2m['version']} ({c2m['binary']}, model {cfg.course2md.asr_model})"
         if c2m["ready"]
-        else f"[yellow]unavailable[/yellow] ({c2m['error']})",
+        else f"[yellow]unavailable[/yellow] ({escape(str(c2m['error']))})",
     )
     if backend:
         from . import downloads
@@ -158,7 +160,7 @@ def models_status(
             f"from {downloads.hf_source()}, asked before first use)"
         )
     else:
-        whisper_status = "[yellow]not installed[/yellow] (python -m pip install 'mediagist[asr]')"
+        whisper_status = "[yellow]not installed[/yellow] " + escape("(python -m pip install 'mediagist[asr]')")
     table.add_row("Whisper turbo (other languages)", whisper_status)
     console.print(table)
     console.print(
@@ -268,7 +270,7 @@ def run(
         result = _with_download_consent(
             lambda: pipeline.run_pipeline(
                 video, out, cfg, options, enrich_provider=provider,
-                progress=lambda message: console.print(f"[cyan]▶[/cyan] {message}"),
+                progress=lambda message: console.print(f"[cyan]▶[/cyan] {escape(message)}"),
             ),
             cfg, yes,
         )
@@ -276,7 +278,7 @@ def run(
         _handle(exc)
         return
     for warning in result.warnings:
-        console.print(f"[yellow]warning:[/yellow] {warning}")
+        console.print(f"[yellow]warning:[/yellow] {escape(warning)}")
     console.print(f"[green]✓[/green] done · {ms_to_hms(result.evidence.duration_ms)} · {out}")
     reading_html = result.exports.get("reading_html")
     if reading_html:
@@ -353,7 +355,7 @@ def process(
             force=force,
             skip_audio=skip_audio,
             skip_slides=skip_slides,
-            progress=lambda message: console.print(f"[cyan]▶[/cyan] {message}"),
+            progress=lambda message: console.print(f"[cyan]▶[/cyan] {escape(message)}"),
         )
     except Exception as exc:
         _handle(exc)
@@ -374,7 +376,7 @@ def process(
     console.print(table)
     for issue in evidence.quality:
         style = "red" if issue.severity == "error" else "yellow"
-        console.print(f"[{style}]{issue.severity}:[/{style}] {issue.message}")
+        console.print(f"[{style}]{issue.severity}:[/{style}] {escape(issue.message)}")
 
 
 @app.command()
@@ -452,7 +454,7 @@ def transcribe(
         transcript = _with_download_consent(
             lambda: transcribe_mod.transcribe_project(
                 project_dir, cfg, force=force, resume=resume,
-                progress=lambda message: console.print(f"[dim]{message}[/dim]"),
+                progress=lambda message: console.print(f"[dim]{escape(message)}[/dim]"),
             ),
             cfg, yes,
         )
@@ -513,7 +515,7 @@ def ocr(
                 cfg,
                 scope=scope or "primary",
                 force=force,
-                progress=lambda msg: console.print(f"[dim]{msg}[/dim]"),
+                progress=lambda msg: console.print(f"[dim]{escape(msg)}[/dim]"),
             )
             console.print(
                 f"[green]✓[/green] HD OCR ({result.get('scope', 'primary')}) processed "
@@ -545,7 +547,7 @@ def ocr(
         return
     console.print(f"[green]✓[/green] OCR wrote {result['slides']} slide files")
     for warning in result["warnings"]:
-        console.print(f"[yellow]warning:[/yellow] {warning['message']}")
+        console.print(f"[yellow]warning:[/yellow] {escape(warning['message'])}")
     _refresh_reading(project_dir)
 
 
@@ -602,6 +604,40 @@ def knowledge_cmd(
     console.print(f"  {project_dir / 'knowledge' / 'knowledge.json'}")
 
 
+def _after_edit(project_dir: Path) -> None:
+    """Bring notes and exports up to date after a correction, like the workspace.
+
+    Evidence-only notes are rebuilt.  Semantic notes are only reported as out
+    of date: rebuilding them calls the model again, which needs --enrich.
+    """
+    try:
+        if not (project_dir / "knowledge" / "knowledge.json").is_file():
+            _refresh_reading(project_dir)
+            return
+        package = knowledge.load(project_dir)
+        try:
+            knowledge.validate_current(
+                project_dir, package, manifest.load(project_dir),
+                knowledge.load_transcript(project_dir),
+            )
+            stale = False
+        except knowledge.KnowledgeError:
+            stale = True
+        if stale and package.mode == "skeleton":
+            knowledge.build(project_dir, cfg=_project_config(project_dir, None))
+            paths = export.export_all(project_dir)
+            console.print(f"[dim]notes and exports rebuilt: {paths['reading_html']}[/dim]")
+            return
+        _refresh_reading(project_dir)
+        if stale:
+            console.print(
+                "[yellow]semantic notes are now out of date;[/yellow] rebuild them with "
+                "`mediagist knowledge --enrich` (calls the model again)"
+            )
+    except Exception as exc:  # the correction itself is saved
+        console.print(f"[yellow]warning:[/yellow] notes not rebuilt: {escape(str(exc))}")
+
+
 revisions_app = typer.Typer(help="List, add, delete or prune stable-identity corrections.")
 app.add_typer(revisions_app, name="revisions")
 
@@ -616,7 +652,7 @@ def revisions_list(project_dir: Path = typer.Argument(...)) -> None:
         console.print(
             f"[bold]{item.id}[/bold] {item.kind}/{item.field} "
             f"[{'green' if item.status == 'active' else 'yellow'}]{item.status}"
-            f"[/] → {item.value[:60]}"
+            f"[/] → {escape(item.value[:60])}"
         )
 
 
@@ -648,6 +684,7 @@ def revisions_add(
         _handle(exc)
         return
     console.print(f"[green]✓[/green] {revision.id} stored")
+    _after_edit(project_dir)
 
 
 @revisions_app.command("delete")
@@ -658,6 +695,7 @@ def revisions_delete(
     """Remove a stored correction."""
     if revisions.delete_edit(project_dir, revision_id):
         console.print(f"[green]✓[/green] removed {revision_id}")
+        _after_edit(project_dir)
     else:
         _handle(KeyError(f"revision not found: {revision_id}"))
 
@@ -678,7 +716,7 @@ def revisions_prune(
         return
     if not yes:
         for item in orphans:
-            console.print(f"orphaned: {item.id} → {item.value[:60]}")
+            console.print(f"orphaned: {item.id} → {escape(item.value[:60])}")
         console.print("rerun with --yes to remove them")
         return
     for item in orphans:
@@ -704,7 +742,7 @@ def revisions_replace(
             )
             console.print(f"{preview['count']} segments matched")
             for item in preview["matches"][:20]:
-                console.print(f"  {item['segment_id']}: {item['before']} -> {item['after']}")
+                console.print(f"  {item['segment_id']}: {escape(item['before'])} -> {escape(item['after'])}")
             return
         res = revisions.apply_transcript_replace(
             project_dir, find, replace, case_sensitive=not ignore_case, note=note
@@ -713,6 +751,8 @@ def revisions_replace(
         _handle(exc)
         return
     console.print(f"[green]✓[/green] {res['applied']} segments updated (batch={res['batch_id']})")
+    if res["applied"]:
+        _after_edit(project_dir)
 
 
 @revisions_app.command("undo-batch")
@@ -727,6 +767,8 @@ def revisions_undo_batch(
         _handle(exc)
         return
     console.print(f"[green]✓[/green] removed {removed} revisions from {batch_id}")
+    if removed:
+        _after_edit(project_dir)
 
 
 @app.command()
@@ -781,9 +823,9 @@ def verify(project_dir: Path = typer.Argument(..., help="Output directory to che
     for check in report.checks:
         console.print(f"[green]ok[/green] {check}")
     for warning in report.warnings:
-        console.print(f"[yellow]warning[/yellow] {warning}")
+        console.print(f"[yellow]warning[/yellow] {escape(warning)}")
     for error in report.errors:
-        console.print(f"[red]error[/red] {error}")
+        console.print(f"[red]error[/red] {escape(error)}")
     if not report.ok:
         raise typer.Exit(1)
     console.print("[green]verification passed[/green]")
@@ -828,11 +870,11 @@ def doctor(config_file: Optional[Path] = typer.Option(None, "--config", "-c")) -
     colors = {"required": "red", "recommended": "yellow", "optional": "dim"}
     for item in report["checks"]:
         if item["ok"]:
-            status = f"[green]ok[/green] {item['detail']}"
+            status = f"[green]ok[/green] {escape(item['detail'])}"
         else:
             color = colors[item["level"]]
-            status = f"[{color}]{item['level']}: {item['detail']}[/{color}]"
-        ready.add_row(item["label"], status, item["hint"])
+            status = f"[{color}]{item['level']}: {escape(item['detail'])}[/{color}]"
+        ready.add_row(escape(item["label"]), status, escape(item["hint"]))
     console.print(ready)
     if not report["ready"]:
         console.print("[red]Missing required tools: " + ", ".join(report["required_missing"]) + "[/red]")
