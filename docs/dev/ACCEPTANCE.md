@@ -1,5 +1,7 @@
 # 本机验收记录
 
+> 开发记录，不是用户文档。测试素材以类别标签称呼（如 `slides-a`、`lecture-a`、`mixed-a`）；`.work/` 下的路径是维护者本机的工作目录，不在仓库里。公开的验收状态摘要见 [README](../../README.md#limitations)。
+
 本轮采用真实素材和真实本地模型，不上传转写、OCR 或媒体。云端验收按用户选择暂缓。
 
 ## 发布规则
@@ -18,7 +20,7 @@ sh scripts/release_gate.sh vX.Y.Z
 
 以下几处在各节原文旁边已加更正，这里汇总。门禁（ruff、mypy、pytest、Chrome、冻结回放 0 unexpected / 34 missing、wheel）各版本都在打标签的提交上跑过，这部分有效；问题在内容验收和证据留存：
 
-1. **1.0 的 M3 验收比原文写的弱**：协议在运行前被放宽，参考答案只剩时间点、没有术语；`slides-xiyan` 回跳未通过就发布了 1.0；`mixed-roadshow2` 不是独立来源，评审数据还记错了主图。详见「M3 阅读版 1.0 盲态验收结果」。
+1. **1.0 的 M3 验收比原文写的弱**：协议在运行前被放宽，参考答案只剩时间点、没有术语；`slides-a` 回跳未通过就发布了 1.0；`mixed-a` 不是独立来源，评审数据还记错了主图。详见「M3 阅读版 1.0 盲态验收结果」。
 2. **2.x 云端语义整理的内容验收不成立**：holdout 的"预注册清单"在运行之后才写出，且由 agent 自评；EVAL 要求的人工抽查没有做。云端语义整理目前**未验收**。详见「2.0.0 正式版门禁」；第二次验收的进展见文末「云端语义整理第二次验收」。
 3. **向云端发送数据是方向性变化**，此前的约束是不使用云端 ASR 或大模型。**用户已于 2026-12-01 确认可以上传**（转写、OCR 文本，多模态下含截图），包括使用当前的 Kimi 端点。该功能保持默认关闭：需显式 `--enrich` 并配置 `base_url`。这次确认只针对上传，不等于内容质量已验收（见第 2 条）。
 4. **1.1.0 调高了默认档位的场景灵敏度**：`slides` 是默认档，不带 `--profile` 的项目都按它运行。新值只在一段样片上测过，冻结回放也覆盖不到场景检测。详见「1.1.0 正式版门禁」。
@@ -115,7 +117,7 @@ python3 tests/browser_workspace.py --browser webkit
 - 引文必须在所引用块的原文中逐字定位（可跨相邻 ASR 片段）；定位不到的候选直接丢弃并记录 `quote_not_found`/`unit_dropped`，原始响应留存 `enrich/` 审计，不再回退整块引用；全部候选被拒时本次整理明确失败。
 - 单元证据记录逐字引文（`EvidenceRef.quote`），工作台与导出新增“逐字引文”展示；模型可用 `uncertainty` 标注识别歧义（单元保持 `uncertain`）。
 
-阶段 A（原始转写 vs 人工确认纠错转写的受控对照）尚未执行：需要人工听看确认关键识别错误并写入修订层，不能代劳。完成阶段 A/B 后，须用同一固定模型与素材重新进行真实内容验收，通过线见 `docs/EVAL.md`；在此之前不宣称语义质量改善已验证。
+阶段 A（原始转写 vs 人工确认纠错转写的受控对照）尚未执行：需要人工听看确认关键识别错误并写入修订层，不能代劳。完成阶段 A/B 后，须用同一固定模型与素材重新进行真实内容验收，通过线见 `docs/dev/EVAL.md`；在此之前不宣称语义质量改善已验证。
 
 ### Review 修复（2026-11-17，enrich-v5）
 
@@ -302,20 +304,20 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 ### 外部转写导入
 
 - 合成 MP4：红 1 秒→蓝 2 秒，`-output_ts_offset 5`（ffprobe `format_start_ms=4977`）。导入 `00:00:01.200` 字幕，转写保持 `start_ms=1200`；Chrome 实测回跳落在蓝段（截图采样 blue 15792 / red 0）。播放器按播放毫秒 + 容器偏移定位，必要时等一次 `durationchange`；不把容器偏移从字幕时间减掉。
-- 在线 course2md 3.0.0（eda79caf4da2，SHA-256 `58b481ac…25941c`）用官方 `yt-dlp 2026.11.23` 拉取 MIT OCW 短课，98.4 秒完成。人工 CC 轨道被 YouTube 429 拒绝，上游回退自动字幕（`transcript_source=auto-caption`）；线上获取与字幕管线通过，人工字幕路径未验证。回执核验 `media_verified=true`，尾端 97.28s 事件钳到容器时长并记 `course2md_tail_clamp`。导入 33 段后 `verify` 通过，离线阅读版对 719ms 与 92159ms 字幕实测回跳误差 <0.6 秒。
+- 在线 course2md 3.0.0（eda79caf4da2，SHA-256 `58b481ac…25941c`）用官方 `yt-dlp 2026.11.23` 拉取 英文公开课短课，98.4 秒完成。人工 CC 轨道被 YouTube 429 拒绝，上游回退自动字幕（`transcript_source=auto-caption`）；线上获取与字幕管线通过，人工字幕路径未验证。回执核验 `media_verified=true`，尾端 97.28s 事件钳到容器时长并记 `course2md_tail_clamp`。导入 33 段后 `verify` 通过，离线阅读版对 719ms 与 92159ms 字幕实测回跳误差 <0.6 秒。
 - VTT/SRT 保留 `3.5%`、负号与英文词间空格；同输入重复导入保持转写字节与 mtime；媒体/回执不匹配、未知 schema、空时间线、起点越界的负例均被拒绝且不改原转写。
-- 真实 yt-dlp VTT（2026-11-25，`yt-dlp 2026.11.23` 只拉字幕不下视频，MIT OCW「Python vs. Math」96 秒，带 `Kind: captions`/`Language: en` 头部）：修复头部解析后 `--from-subtitles --rolling-vtt` 导入 27 段，`verify` 通过；与 course2md 同片 33 段对照，词袋重叠 203/212（ ours ）与 203/216（ ref ），无相邻重复段。该轨道为人工 CC 形态（无行内时间戳），滚动去重未触发；滚动形态由合成 yt-dlp 全形状 fixture（头部、空白占位、`<c>` 行内时间戳、10ms 过渡条）冻结回归。
+- 真实 yt-dlp VTT（2026-11-25，`yt-dlp 2026.11.23` 只拉字幕不下视频，英文公开课短片96 秒，带 `Kind: captions`/`Language: en` 头部）：修复头部解析后 `--from-subtitles --rolling-vtt` 导入 27 段，`verify` 通过；与 course2md 同片 33 段对照，词袋重叠 203/212（ ours ）与 203/216（ ref ），无相邻重复段。该轨道为人工 CC 形态（无行内时间戳），滚动去重未触发；滚动形态由合成 yt-dlp 全形状 fixture（头部、空白占位、`<c>` 行内时间戳、10ms 过渡条）冻结回归。
 
 ### 阅读版
 
-- 冻结 MIT OCW 短课（197 段字幕、183 次画面出现）：05:44 主内容、06:45 更新式、07:52–08:17 停止条件正文可见；公式成员按钮实测回跳 405.560 秒。06:34 与 06:58 手绘圈注均由采样捕获：06:34 的 384384–393393ms 帧作为 alternate 展示；06:58 的 409709/411411/414414/417417 四态进入“同期画面”折叠，该 run 因检测到变化而无稳定主图，与原型结论一致。
+- 冻结 英文公开课短课（197 段字幕、183 次画面出现）：05:44 主内容、06:45 更新式、07:52–08:17 停止条件正文可见；公式成员按钮实测回跳 405.560 秒。06:34 与 06:58 手绘圈注均由采样捕获：06:34 的 384384–393393ms 帧作为 alternate 展示；06:58 的 409709/411411/414414/417417 四态进入“同期画面”折叠，该 run 因检测到变化而无稳定主图，与原型结论一致。
 - 圈注在 160×90 签名上只覆盖单个 tile 的 1.3–1.9%，全图变化率 0.0008–0.0036；已验证未变化的帧对（停止条件三帧、06:58 两帧、开场重复帧）灰阶差 >32 的像素数为 0。规则版本 `reading-2` 将 tile 阈值定为 1%（原 3% 漏报），并加入同尺度回归测试；阈值只影响展示，不回写证据。
 - 五分钟路演隔离副本按 PPT / 讲者 / 交界三窗口人工核对：0–10s 讲者手持产品谈表情墨镜；19–62s 的 30%/50% 统计页与 “well intentioned but improper care” 英文页对应原句；290–300s 收尾从讲者切到舞台全景。均未发现图文错配。该素材为 talk 配置（20 秒采样），run 多为单样本，阅读版按保守规则输出文字主视图 + 同期画面折叠，不伪造主图，也不展示未经代表图校验的 OCR。
 - 全片 5.18 小时隔离副本：`reading.build` 1.68s、`load_current` 1.59s；`reading.json` 2,304,252 字节、`reading.html` 1,236,311 字节、`reading.md` 3,094,455 字节；11 节、4 个主图节。长样片只用于规模与耗时，不作质量泛化。
-- `reading-3` 分窗（2026-11-25，隔离副本 `export --reading-only` 重建，归档未动）：全片 11 → 55 节，主图节 5 个不变，最长无主图窗口 6,160.12s → 360.00s；`reading.build` 1.40s、`load_current` 0.97s，`reading.json` 2,312,742 字节。MIT 短课 24 → 24 节（最长纯文字 103.94s 不变），主图身份、时点与修订原文逐键一致；五分钟路演 1 → 1 节（300.08s 不变）。三份样片的转写成员与已展示附图按 `(id,start,end,text,original,note)` 与 `(slide_id,file,at_ms,ocr)` 全量一致。工作台与 `file://` 离线页的节目录、锚点不 seek、节/图按钮回跳（±1s）经 Chrome 实测。
-- `reading-4` 保守否决（2026-11-25，同一归档隔离副本）：`periodic ≥ 20s` 粗采样下，恰好两个可用样本、跨距 < 半个周期且规格 P 文字行得分 ≤ 2 的既有主图仅置空（不删 run/样本/备选，不挑替代帧，原首帧保留为折叠同期图一次）；3s 默认采样不受影响。MIT-W1 标注经用户复核原片修正（32.633s 回切内容页持续至至少 54.000s，为唯一应有主图）。15 个冻结窗重放（`tests/replay_reading_cases.py`，fixture 在 `tests/fixtures/reading_cases/`）：unexpected 2 → 0，漏图 34 项不变（召回缺口照实保留，不豁免已有正确主图的丢失）。长路演 55 → 51 节、主图 5 → 3（均为节目标题卡）、附图 1424 → 1426；两个讲者镜头（0632@9396880、0620@14575680）仅降级为折叠同期图各一次，点击回跳同一时点；展示图与转写成员多重集合两轮全等，保护证据零字节变化；溢出节 4/0/1 → 4/0/0，原溢出句完整保留在无主图节。系统 Chrome 独立 profile 逐张核对剩余 14 张主图均为真实幻灯/标题卡，圈注帧无丢失。该规则按三份真实素材的精度优先门禁验收，未做独立泛化验证。
-- rc2 验收复核：重放拒绝覆盖现有文件或写入归档（含解析后的符号链接路径）；缺少未标为主图的采样帧、坏配置也按结构错误处理，不生成基线。重新导出三份归档的两轮副本，最终清单均含原片和项目文件完整 SHA-256；保护内容无变化，三份候选 `reading.json` 与原 rc2 验收逐字节一致。系统 Chrome 在 15 个冻结窗内实测 24 次图像回跳、15 次语音回跳及另一次长路演原拒配句回跳；同时验证有目录的页内锚点，短路演目录不适用。重放仍为 4/38 个期望身份命中、34 漏、0 多；33 个漏项仍是同期图，MIT-W3 的 381381ms 在基线与候选均未展示。
-- 工作台：改修订后 `/api/reading` 返回 `reading:null` 与原因，阅读版 tab 提示重新整理；重建后 API 与离线 HTML 均显示新字，原始折叠保留。修订前后 `manifest.json`、`transcript.json`、画面、OCR 负载与视频 SHA-256 不变（MIT 与含 OCR 的路演各测一次）。顺带修复工作台切换项目时的旧响应竞态（序列号守卫），避免把上一项目的转写/阅读数据挂到当前项目名下。
+- `reading-3` 分窗（2026-11-25，隔离副本 `export --reading-only` 重建，归档未动）：全片 11 → 55 节，主图节 5 个不变，最长无主图窗口 6,160.12s → 360.00s；`reading.build` 1.40s、`load_current` 0.97s，`reading.json` 2,312,742 字节。英文短课 24 → 24 节（最长纯文字 103.94s 不变），主图身份、时点与修订原文逐键一致；五分钟路演 1 → 1 节（300.08s 不变）。三份样片的转写成员与已展示附图按 `(id,start,end,text,original,note)` 与 `(slide_id,file,at_ms,ocr)` 全量一致。工作台与 `file://` 离线页的节目录、锚点不 seek、节/图按钮回跳（±1s）经 Chrome 实测。
+- `reading-4` 保守否决（2026-11-25，同一归档隔离副本）：`periodic ≥ 20s` 粗采样下，恰好两个可用样本、跨距 < 半个周期且规格 P 文字行得分 ≤ 2 的既有主图仅置空（不删 run/样本/备选，不挑替代帧，原首帧保留为折叠同期图一次）；3s 默认采样不受影响。EN-W1 标注经用户复核原片修正（32.633s 回切内容页持续至至少 54.000s，为唯一应有主图）。15 个冻结窗重放（`tests/replay_reading_cases.py`，fixture 在 `tests/fixtures/reading_cases/`）：unexpected 2 → 0，漏图 34 项不变（召回缺口照实保留，不豁免已有正确主图的丢失）。长路演 55 → 51 节、主图 5 → 3（均为节目标题卡）、附图 1424 → 1426；两个讲者镜头（0632@9396880、0620@14575680）仅降级为折叠同期图各一次，点击回跳同一时点；展示图与转写成员多重集合两轮全等，保护证据零字节变化；溢出节 4/0/1 → 4/0/0，原溢出句完整保留在无主图节。系统 Chrome 独立 profile 逐张核对剩余 14 张主图均为真实幻灯/标题卡，圈注帧无丢失。该规则按三份真实素材的精度优先门禁验收，未做独立泛化验证。
+- rc2 验收复核：重放拒绝覆盖现有文件或写入归档（含解析后的符号链接路径）；缺少未标为主图的采样帧、坏配置也按结构错误处理，不生成基线。重新导出三份归档的两轮副本，最终清单均含原片和项目文件完整 SHA-256；保护内容无变化，三份候选 `reading.json` 与原 rc2 验收逐字节一致。系统 Chrome 在 15 个冻结窗内实测 24 次图像回跳、15 次语音回跳及另一次长路演原拒配句回跳；同时验证有目录的页内锚点，短路演目录不适用。重放仍为 4/38 个期望身份命中、34 漏、0 多；33 个漏项仍是同期图，EN-W3 的 381381ms 在基线与候选均未展示。
+- 工作台：改修订后 `/api/reading` 返回 `reading:null` 与原因，阅读版 tab 提示重新整理；重建后 API 与离线 HTML 均显示新字，原始折叠保留。修订前后 `manifest.json`、`transcript.json`、画面、OCR 负载与视频 SHA-256 不变（英文短课与含 OCR 的路演各测一次）。顺带修复工作台切换项目时的旧响应竞态（序列号守卫），避免把上一项目的转写/阅读数据挂到当前项目名下。
 - Chrome `file://` 打开实际 `reading.html`：144 张图片全部加载（懒加载需滚动与展开折叠），无脚本错误。
 
 ### OCR 术语建议
@@ -332,7 +334,7 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 - **原片探针晋升主图（R 线）：**
   - 做法：对单样本 run 从原片按 PTS 补抓 1–3 帧作稳定证据，主图仍取原采样帧，探针帧不展示。
   - 校准：只评 9 个 calibration 窗，T=1 和 T=2 两档都是 3/21 → 3/21，新增 0，无锁档，不进入正式 holdout。
-  - 安全性：历史诊断中新晋升的主图共 15 张（MIT 5、zh-course 10），用户逐张确认全部正确；全程 0 额外主图、0 丢失原有主图。
+  - 安全性：历史诊断中新晋升的主图共 15 张（英文短课 5、zh-course 10），用户逐张确认全部正确；全程 0 额外主图、0 丢失原有主图。
   - **已知限制：** 长路演 ROAD-W1/W4 的 23 个漏图都补抓到了探针帧，但分屏右侧讲者在动，变化检测始终判为"有变化"。这一类不是采样密度问题，需要自动识别分屏区域，本轮未立项。
 - **画中画 ROI（诊断性，非验收）：** 在五分钟路演上设 `reading.roi = "1.5%,25.3%-49.3%,73.9%"`（只框幻灯区域）：
   - W3 不需要探针即修复；加历史 T=2 探针后，W4 也命中；
@@ -346,7 +348,7 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 
 ### reading-ocr-budget 实验（2026-11-27，未产品化）
 
-证据、脚本与完整报告留在本机忽略目录 `.work/reading-ocr-budget/run-20261127-143356/`（`report.md`）。基线 git `7f96dbab`，产品代码与默认配置不变。证据门通过：24 个有效配对、14 个冻结词项，覆盖 zh-course、full-roadshow、pitch-second-pass、mit-skeleton，`diagnostic_only=False`。
+证据、脚本与完整报告留在本机忽略目录 `.work/reading-ocr-budget/run-20261127-143356/`（`report.md`）。基线 git `7f96dbab`，产品代码与默认配置不变。证据门通过：24 个有效配对、14 个冻结词项，覆盖 zh-course、full-roadshow、pitch-second-pass、en-lecture-skeleton，`diagnostic_only=False`。
 
 - **裁决一，关闭 Paddle 预处理（nopre）：维持默认。** 日志确认 nopre 臂只创建 `PP-OCRv6_medium_det` 与 `PP-OCRv6_medium_rec`，去掉了 UVDoc 与两个方向模型。但原图逐图耗时和第 1 轮为 183.56s 对 209.65s（省 12.4%），未达 ≥25% 的提速线；第 2 轮 144.76s 对 198.77s。
 - **裁决二，按需高清（default 下 native 对 display）：有正向证据的候选。** 14 个冻结词项净差 +6，救回槽位 2、3、4、16、17、18，丢失 0 项。代价：native 中位 3.79s/张（p90 24.58s），display 为 1.42s/张（p90 5.08s）。
@@ -484,7 +486,7 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 - **动态分屏/人物移动素材高清帧同一画面核对实测**（`.work/hd-check/check_dynamic_materials.py`，全量展示帧重抽比对，不改核对逻辑与阈值）：
   - `full-roadshow`（5.18h 舞台路演）：`shown=1429`（`rep=1219`、`accepted=210`、`rejected=0`、`errors=0`、`max_ratio=0.0`、`wall=18.76s`）。
   - `pitch-second-pass`（5m 混合路演）：`shown=18`（`rep=16`、`accepted=2`、`rejected=0`、`errors=0`、`max_ratio=0.0`、`wall=0.14s`）。
-  - `mit-skeleton`（黑板移动讲师）：`shown=144`（`rep=125`、`accepted=19`、`rejected=0`、`errors=0`、`max_ratio=0.000139`、`wall=0.99s`）。
+  - `en-lecture-skeleton`（黑板移动讲师）：`shown=144`（`rep=125`、`accepted=19`、`rejected=0`、`errors=0`、`max_ratio=0.000139`、`wall=0.99s`）。
   - 合计 1,591 帧（含 231 帧非代表重抽）**0 误拒、0 出错**。
 - **真实长视频导出与校验**：在 `.work/hd-check/zh-course` 执行 `mediagist export --reading-only` 与 `mediagist verify`，产出 106 节带标准 YAML frontmatter 的 `reading.md` 与交互式 `reading.html`，`verify` 零错误通过。
 - 构件：`dist/mediagist-0.5.0-py3-none-any.whl`，SHA-256 `3efe3674a0de43ceb2bf8b3d3abd7bae2ef1fffcf7dccfb6211b3f60ac2c9912`。
@@ -508,7 +510,7 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 - **M1 高清 OCR `shown` 范围与工作台单节高清（未打标签，待纳入 v1.0.0）：**
   - `mediagist ocr --reading-hd --scope primary|shown` 默认 `primary`；工作台新增 `#hd-ocr-scope` 选择器与每节 `.section-hd-btn`（"识别本节画面"）。
   - `pytest --cov`：**425 passed**，总覆盖率 **88.07%**；`ruff`、`mypy` 与系统 Chrome 工作台回归通过。
-  - 14 个冻结词项（`--scope shown --provider vision`）：目标时间点覆盖 `14/14`，命中 **`12/14`**（`zh-course` `8/8` 耗时 `118.39s`、`pitch-second-pass` `3/4` 耗时 `4.01s`、`mit-skeleton` `1/1` 耗时 `16.65s`、`full-roadshow` `0/1`），与此前 Apple Vision native 基线 `12/14` 一致。
+  - 14 个冻结词项（`--scope shown --provider vision`）：目标时间点覆盖 `14/14`，命中 **`12/14`**（`zh-course` `8/8` 耗时 `118.39s`、`pitch-second-pass` `3/4` 耗时 `4.01s`、`en-lecture-skeleton` `1/1` 耗时 `16.65s`、`full-roadshow` `0/1`），与此前 Apple Vision native 基线 `12/14` 一致。
   - 长路演 `full-roadshow`（`--scope shown --provider vision`）：`1429/1429` 展示帧全部处理，拒绝 `0`，耗时 **`426.6s`**（约 7.1 分钟）。
 - **M2 中文 `turbo` 防幻觉离线实验与默认值采纳：**
   - `zh-course` 离线对比（`HF_HUB_OFFLINE=1` + `sandbox-exec (deny network*)`）：
@@ -520,7 +522,7 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
     - 差评（「有明显错」）：`turbo_base` **0**、`arm2_word_ts_silence` **1**（`pitch-W02` 漏 5 字「菲尼克斯一路」，但将「皇室公园」纠为「黄石公园」）、`sensevoice_prod` **3**（`zh-course-W08/W09/W12`）。
     - 决策：虽 `pitch-W02` 差评由 0 增至 1 触发预注册边界，但经用户明确批准，以 1 处局部漏词换取 `zh-course` 276.2s 幻觉循环清零（`0.0s`），已将 Arm 2 参数作为 `transcribe.MLX_WHISPER_ZH_OPTIONS` 仅限定在中文（`--language zh`）时默认启用；非中文与 `auto` 仍保持 `MLX_WHISPER_OPTIONS = {}`，不改变其耗时与已有指纹。
 - **M3 准备：**
-  - `docs/EVAL.md` 新增 `## 阅读版 1.0 通过线`。
+  - `docs/dev/EVAL.md` 新增 `## 阅读版 1.0 通过线`。
   - 冻结回放 34 张漏图分类审计见 `.work/reading-missing-audit.md`。
   - 零打字逐节评审页生成器 `.work/reading-eval/build_review_sheet.py` 已在 `zh-course`（106 节）完成 Chrome 无报错验证。
 
@@ -528,15 +530,15 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 ## M3 独立样片流水线与副线 Qwen2.5-32B 评估（阶段二 A）
 
 > **更正（2026-11-30）：本节 M3 部分作废，不计入 1.0 验收。**
-> - `m3-talk`、`m3-roadshow` 截自开发中一直使用的 `full-roadshow` 原片（《赢在AI》路演区第六场），不是独立素材；`m3-talk` 是评委问答，不是纯讲解，所以三类中实际缺少纯讲解。
+> - `m3-talk`、`m3-roadshow` 截自开发中一直使用的 `full-roadshow` 原片（某创业路演节目的一场），不是独立素材；`m3-talk` 是评委问答，不是纯讲解，所以三类中实际缺少纯讲解。
 > - `reference-draft.md` 是根据流水线自己的输出起草的（引用了展示帧数、ASR 和 OCR 错字），用它衡量关键画面覆盖率是循环论证。`m3-ppt` 的输出也已经看过，同样不能再用。
 > - 旧评审页的"关键画面命中""术语正确"默认就是勾选状态，而且按节计分：参考答案里的关键画面如果根本没出现在任何一节，就不会被统计到。
-> - 重做方式见 `docs/EVAL.md`「阅读版 1.0 通过线」中的执行规则和 `.work/reading-eval/m3v2/m3v2.py`。旧产物保留在 `.work/reading-eval/m3/` 作为记录，不再使用。
+> - 重做方式见 `docs/dev/EVAL.md`「阅读版 1.0 通过线」中的执行规则和 `.work/reading-eval/m3v2/m3v2.py`。旧产物保留在 `.work/reading-eval/m3/` 作为记录，不再使用。
 
 - **M3 独立样片切分与阅读版流水线（`.work/reading-eval/m3/`，`verify` 均 0 错误通过）：**
-  - `m3-ppt`（`功能医学健康管理师的职业发展—王树岩.mp4` `00:21:49–00:27:00`，5m11s，`--profile slides`）：`97` 幻灯片、`129` 转写段、`104` 展示帧 HD OCR、`3` 节；评审页 `.work/reading-eval/m3/reviews/m3-ppt-review.html`。
-  - `m3-talk`（`《赢在AI 》第二季—走进杭州路演区第六场.mp4` `03:59:00–04:04:00`，5m00s，`--profile talk`）：`27` 帧、`156` 转写段、`34` 展示帧 HD OCR、`1` 节；评审页 `.work/reading-eval/m3/reviews/m3-talk-review.html`。
-  - `m3-roadshow`（`《赢在AI 》第二季—走进杭州路演区第六场.mp4` `02:58:00–03:03:30`，5m30s，`--profile talk`）：`30` 帧、`146` 转写段、`34` 展示帧 HD OCR、`1` 节；评审页 `.work/reading-eval/m3/reviews/m3-roadshow-review.html`。
+  - `m3-ppt`（`PPT课程讲座.mp4` `00:21:49–00:27:00`，5m11s，`--profile slides`）：`97` 幻灯片、`129` 转写段、`104` 展示帧 HD OCR、`3` 节；评审页 `.work/reading-eval/m3/reviews/m3-ppt-review.html`。
+  - `m3-talk`（`路演节目全片.mp4` `03:59:00–04:04:00`，5m00s，`--profile talk`）：`27` 帧、`156` 转写段、`34` 展示帧 HD OCR、`1` 节；评审页 `.work/reading-eval/m3/reviews/m3-talk-review.html`。
+  - `m3-roadshow`（`路演节目全片.mp4` `02:58:00–03:03:30`，5m30s，`--profile talk`）：`30` 帧、`146` 转写段、`34` 展示帧 HD OCR、`1` 节；评审页 `.work/reading-eval/m3/reviews/m3-roadshow-review.html`。
   - 参考答案初稿见 `.work/reading-eval/m3/reference-draft.md`，待用户修订冻结后逐节打分。
 - **副线 `Qwen2.5-32B-Instruct-4bit` 隔离评估（revision `2938092373e5f97b95538884112085364c2da315`，14 文件 `18,443,113,407` 字节完整性通过）：**
   - `pitch-raw`：耗时 `1211.2s`，`13` 单元（`supported 11 / uncertain 2 / unsupported 0`），`verify_ok=true`；对照 `reference.json` 9 项必现重点仍未过 `8/9` 门禁（遗漏「有用和有趣」「情绪价值 + 实际建议」「图像分析提供养护建议」，且照搬 `职务`/`木虚草`/`机力世界模型` 等 ASR 错字）。
@@ -549,31 +551,31 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 > **更正（2026-12-01）：本节结果不足以支撑"阅读版 1.0 已通过独立验收"。**
 > - **协议在运行前被放宽**：`65419d5` 把参考答案的文字描述、必现重点、噪声清单和易错术语都改成了可选，`m3v2.py` 的校验同步放松。三份冻结的参考答案只有关键画面时间点，`terms` 全为空，所以术语这一项在三段上都没有盲测。
 > - **术语闭环演示的词是看过输出后挑的**：`滑东地区 → 华东地区` 等三处都取自 ASR 输出，只能说明修订链路可用，不能算盲测命中率。
-> - **`slides-xiyan` 未通过**（`bad_seek=6`，`passed=false`），1.0.0 仍照常发布。1.1.0 随后针对这段样片调整了 `slides` 阈值，复测是 agent 自己测的回跳偏差，并没有重新走评审页。经过这次调参，这段样片也不再算独立素材。
-> - **`mixed-roadshow2` 不是独立来源**（截自开发用的路演原片，`same_source_unseen`），却被记为混合类通过。而且这次的阅读版只有 1 节、没有主图，`score.json` 却记成 `as_primary=7`（"人工勾选 primary"），判定数据本身是错的；`noise_primary 0/0` 也说明没有任何主图可评。
-> - 结论：严格按原定通过线，三类里真正独立又通过的只有 `lecture-seal`（纯讲解，4 个关键画面）。PPT 类未通过，混合类没有独立样本。
+> - **`slides-a` 未通过**（`bad_seek=6`，`passed=false`），1.0.0 仍照常发布。1.1.0 随后针对这段样片调整了 `slides` 阈值，复测是 agent 自己测的回跳偏差，并没有重新走评审页。经过这次调参，这段样片也不再算独立素材。
+> - **`mixed-a` 不是独立来源**（截自开发用的路演原片，`same_source_unseen`），却被记为混合类通过。而且这次的阅读版只有 1 节、没有主图，`score.json` 却记成 `as_primary=7`（"人工勾选 primary"），判定数据本身是错的；`noise_primary 0/0` 也说明没有任何主图可评。
+> - 结论：严格按原定通过线，三类里真正独立又通过的只有 `lecture-a`（纯讲解，4 个关键画面）。PPT 类未通过，混合类没有独立样本。
 
-按 [`docs/EVAL.md`](EVAL.md#阅读版-10-通过线) 极简盲态流程（`.work/reading-eval/m3v2/m3v2.py`：`prepare → freeze → run → sheet → score`，提交 `65419d5`）完成三段样片实测，结果如下：
+按 [`docs/dev/EVAL.md`](EVAL.md#阅读版-10-通过线) 极简盲态流程（`.work/reading-eval/m3v2/m3v2.py`：`prepare → freeze → run → sheet → score`，提交 `65419d5`）完成三段样片实测，结果如下：
 
 | 用例 | 来源独立性 | 参考指纹 (SHA-256) | 关键画面覆盖率 | 主图命中 | 错页 | 回跳偏差 >1s | 噪声主图 | 术语 (`terms=[]`) | 结论 |
 |---|---|---|---:|---:|---:|---:|---:|---|---|
-| `slides-xiyan`（PPT/课程） | `held_out` | `f8f2240dfecb` | **100%** (9/9) | 1/9 | **0** | **6** (`K02–K05, K08–K09`) | **0.0%** (0/3) | 未填（`null`） | **seek 未过** (`passed=false`) |
-| `lecture-seal`（连续讲解） | `held_out` | `a0634fcb85de` | **100%** (4/4) | 4/4 | **0** | **0** | **0.0%** (0/4) | 未填（`null`） | **通过** (`passed=true`) |
-| `mixed-roadshow2`（混合路演） | `same_source_unseen` | `c567b567fea6` | **100%** (7/7) | 7/7* | **0** | **0** | **0.0%** (0/0) | 未填（`null`） | **通过** (`passed=true`) |
+| `slides-a`（PPT/课程） | `held_out` | `f8f2240dfecb` | **100%** (9/9) | 1/9 | **0** | **6** (`K02–K05, K08–K09`) | **0.0%** (0/3) | 未填（`null`） | **seek 未过** (`passed=false`) |
+| `lecture-a`（连续讲解） | `held_out` | `a0634fcb85de` | **100%** (4/4) | 4/4 | **0** | **0** | **0.0%** (0/4) | 未填（`null`） | **通过** (`passed=true`) |
+| `mixed-a`（混合路演） | `same_source_unseen` | `c567b567fea6` | **100%** (7/7) | 7/7* | **0** | **0** | **0.0%** (0/0) | 未填（`null`） | **通过** (`passed=true`) |
 
-> \* 注：`mixed-roadshow2` 为《赢在AI》第六场非重叠选手切片（`same_source_unseen`），`--profile talk` 下阅读版输出 1 节且主图为空（7 帧均以同期图展示，人工勾选 `primary`；总展示率 `7/7 = 100%`）。三份参考答案均未填写易错专有名词，故工作台术语修订闭环尚待在代表样片上补跑验证。`zh-course`（`meeting_01.mp4`）仅作长片成本与断点恢复验收，不计入独立覆盖率。
+> \* 注：`mixed-a` 为该路演节目同一场的非重叠选手切片（`same_source_unseen`），`--profile talk` 下阅读版输出 1 节且主图为空（7 帧均以同期图展示，人工勾选 `primary`；总展示率 `7/7 = 100%`）。三份参考答案均未填写易错专有名词，故工作台术语修订闭环尚待在代表样片上补跑验证。`zh-course`（`meeting_01.mp4`）仅作长片成本与断点恢复验收，不计入独立覆盖率。
 
-- **`slides-xiyan` 回跳偏差 `bad_seek=6` 根因诊断**：
+- **`slides-a` 回跳偏差 `bad_seek=6` 根因诊断**：
   - 并非容器偏移或播放器回跳 bug：`--profile slides` 采样步长为 `3.033s`，而讲者在 `232.8s–237.4s`（4.6 秒内）连续快翻 6 页、并在 `337.6s` / `348.4s` 出现短暂停留切页，导致均匀采样落在相邻过渡帧上（偏差 `>1s`）。
   - 附带观察：第 3 节（`239.6s–336.7s`）因讲者鼠标微动产生 30 张同页高清同期图（`slide_0004`）。
-- **`slides-xiyan` 隔离副本术语修订闭环实测（`.work/reading-eval/m3v2/cases/slides-xiyan/term-closure-copy`）**：
+- **`slides-a` 隔离副本术语修订闭环实测（`.work/reading-eval/m3v2/cases/slides-a/term-closure-copy`）**：
   - `mediagist terms suggest` 产出 `15` 条同音术语候选（含 `虑 → 滤`、`那 → 哪` 等）。
   - 通过 `revisions add` 修订 3 处原始识别错误（`滑东地区 → 华东地区`、`text to circle → Text-to-SQL`、`过虑 → 过滤`），执行 `export --reading-only` 与 `verify` 零错误通过；`reading.json` 与 `reading.md` 命中率由 `0/3` 升至 **`3/3 = 100%`**，原始 `transcript.json` SHA-256 逐字节不变。
 
 
 ## 1.0.0 正式版门禁
 
-> **更正（2026-12-01）：** 发布时 `slides-xiyan` 未通过 M3（见上节）。本节引用的 `.work/release-gate/v1.0.0/fresh-install/` 已在 1.1.0 清理中删除，"无缓存首装全流程"现在只剩文字记录。
+> **更正（2026-12-01）：** 发布时 `slides-a` 未通过 M3（见上节）。本节引用的 `.work/release-gate/v1.0.0/fresh-install/` 已在 1.1.0 清理中删除，"无缓存首装全流程"现在只剩文字记录。
 
 **可交付范围：** macOS arm64、Python 3.10+（实测 Python 3.12.11）、系统 Chrome，**阅读版（无需大模型）** 作为 1.0 主线交付，包含高清 OCR `primary|shown` 范围、工作台单节高清 OCR、中文 `turbo` 防幻觉默认参数（仅 `--language zh` 生效）、术语修订闭环及毫秒回跳；**语义整理版（`--enrich`）标为实验功能**，不纳入 1.0 已验收主线。
 
@@ -592,15 +594,15 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 ## 1.1.0 正式版门禁
 
 > **更正（2026-12-01）：**
-> - `slides` 是默认档，`config.SceneConfig` 的默认值一直与它保持一致，两者一起从 `threshold=0.3, min_gap_ms=800` 改成了 `0.12 / 500`。（同日早些时候的更正把这写成"全局默认值被额外改动"，说法有误，特此修正；回退全局默认值会让有无配置文件的结果不一致，所以不回退。`tests/test_profiles.py` 现在断言两者相等。）实际影响是：所有不选 `talk` 的项目（工作台"按配置文件"、CLI 不带 `--profile`）都会更灵敏地切场景，场景阶段指纹会变，下次运行要重做。新值只在 `slides-xiyan` 一段上测过，而这段正是用来调参的样片；冻结回放用的是已抽好的帧，覆盖不到场景检测。
+> - `slides` 是默认档，`config.SceneConfig` 的默认值一直与它保持一致，两者一起从 `threshold=0.3, min_gap_ms=800` 改成了 `0.12 / 500`。（同日早些时候的更正把这写成"全局默认值被额外改动"，说法有误，特此修正；回退全局默认值会让有无配置文件的结果不一致，所以不回退。`tests/test_profiles.py` 现在断言两者相等。）实际影响是：所有不选 `talk` 的项目（工作台"按配置文件"、CLI 不带 `--profile`）都会更灵敏地切场景，场景阶段指纹会变，下次运行要重做。新值只在 `slides-a` 一段上测过，而这段正是用来调参的样片；冻结回放用的是已抽好的帧，覆盖不到场景检测。
 > - 本次清理删除了 `.work/hd-check/`、`.work/release-gate/v1.0.0/fresh-install/` 和作废的 `.work/reading-eval/m3/`，它们都被本文件引用（见顶部汇总）。
 
 **可交付范围：** 在 `1.0.0` 基础上纳入阅读版三项体验与精度优化（`reading-5` 规则与 `slides` 场景灵敏度调整）及本机磁盘清理。
 
 - **三项优化与 M3 样片隔离复测：**
-  - **连续静态同期图去重**（`reading._build_runs`）：保留与主图 `base` 的稳定性判定不变，同期图额外与上一张同期图比对去重；`slides-xiyan` 原第 3 节 `30` 张鼠标微动同页 `slide_0004` 同期图降至 **`1`** 张（全片各节最多 `7` 张）。
-  - **密集同期图无主图长段切窗**（`reading._text_sections`）：无主图长段超过 `6` 张同期图时按 **`120s`（2 分钟）** 停顿感知切窗；`mixed-roadshow2` 由 `1` 节 `25` 张图拆分为 **`3`** 节（`0–120s` 6 图 42 段、`120–240s` 6 图 47 段、`240–330s` 13 图 42 段），图片与转写无遗漏。
-  - **`slides` 快翻页捕获**（`SceneConfig` / `apply_profile("slides")`）：`threshold` 由 `0.3` 调至 `0.12`、`min_gap_ms` 由 `800` 调至 `500`；`slides-xiyan` 隔离复测中 6 页快翻与 2 处过渡切页全部在 **`61–830ms`（`≤ 1s`）** 内命中。
+  - **连续静态同期图去重**（`reading._build_runs`）：保留与主图 `base` 的稳定性判定不变，同期图额外与上一张同期图比对去重；`slides-a` 原第 3 节 `30` 张鼠标微动同页 `slide_0004` 同期图降至 **`1`** 张（全片各节最多 `7` 张）。
+  - **密集同期图无主图长段切窗**（`reading._text_sections`）：无主图长段超过 `6` 张同期图时按 **`120s`（2 分钟）** 停顿感知切窗；`mixed-a` 由 `1` 节 `25` 张图拆分为 **`3`** 节（`0–120s` 6 图 42 段、`120–240s` 6 图 47 段、`240–330s` 13 图 42 段），图片与转写无遗漏。
+  - **`slides` 快翻页捕获**（`SceneConfig` / `apply_profile("slides")`）：`threshold` 由 `0.3` 调至 `0.12`、`min_gap_ms` 由 `800` 调至 `500`；`slides-a` 隔离复测中 6 页快翻与 2 处过渡切页全部在 **`61–830ms`（`≤ 1s`）** 内命中。
 - **本机磁盘清理：** 删除 `Qwen2.5-32B-Instruct-4bit` HuggingFace 缓存（释放 **`18.68 GiB`**，保留 `whisper-large-v3-turbo`）及 `.work/` 非门禁临时目录（`fresh-install`、作废 `m3/`、`hd-check`，释放 **`1.49 GiB`**），合计释放 **`20.17 GiB`**。
 - **门禁结果（2026-12-01，Mac，在 `1af5e29` 上运行，标签 `v1.1.0` 指向该提交，汇总见 `.work/release-gate/v1.1.0/summary.txt`）：**
   - `ruff exit=0`（0s）；`mypy exit=0`（1s）。
@@ -631,7 +633,7 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 
 > **更正（2026-12-01）：云端语义整理的内容验收不成立，目前应视为未验收。**
 > - 三段 holdout 的"预注册清单 6/6"只出现在 `.work/acceptance-20261116/cloud-eval/kimi-holdout-eval-report.md` 里。该报告写于运行之后（运行 11:08–11:11，报告 11:11），也没有更早的独立清单文件；清单条目和模型输出的单元标题几乎一一对应；评分由 agent 完成。
-> - `docs/EVAL.md` 要求的人工抽查（至少 30 条归纳、实质陈述 95% 忠实）没有做。
+> - `docs/dev/EVAL.md` 要求的人工抽查（至少 30 条归纳、实质陈述 95% 忠实）没有做。
 > - 能作为对照的只有 `pitch-raw`（9/9）和 `intro-raw`（6/6）：它们的参考答案早就存在。但这两段都是开发和诊断用过的样片，不是独立留出的。
 > - **数据会上传到第三方**：此前的约束是不使用云端 ASR 或大模型。现在 `--enrich` 的云端后端会把转写和 OCR 文本（多模态模式下还有截图）发到外部端点；实测用的是 `https://api.kimi.com/coding/v1`。**用户已于 2026-12-01 确认接受这项变化，包括使用该端点。** 云端后端仍为显式开启（`--enrich` 加 `base_url`），不预设任何厂商地址。
 
@@ -642,8 +644,8 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
   - **推理模型 `temperature` 自动兼容**（`OpenAICompatibleProvider`）：若云端推理端点因 `temperature` 返回 `HTTP 400`（如 Kimi 仅允许默认温度），自动缓存并省略 `temperature` 重试一次；其余 `400` 错误仍立即失败。
   - **提示词 `enrich-v6` 与礼貌页标题过滤**（`knowledge._title_candidate`）：明确仅核心数字/专有名词/主结论确实存疑时才填写 `uncertainty`，避免轻微转写同音错字掏空总览；跳过 `致谢`、`感谢聆听`、`THANK YOU·Q & A` 等礼貌性片尾标题。
   - **Kimi (`Kimi Latest`) 实测**：
-    - `enrich-v5` 5 组全覆盖：诊断集 `pitch-raw` **9/9**（19/19 引文命中）、`intro-raw` **6/6**（11/11 引文命中）；独立 holdout `lecture-seal` **6/6**（14/14）、`slides-xiyan` **6/6**（10/10）、`mixed-roadshow2` **6/6**（16/16），`verify` 全部通过，0 严重错误，原转写 0 篡改。
-    - `enrich-v6` 默认 `temperature=0.2` 实测复验（含自动省略 `temperature` 回退）：`slides-xiyan` 总览恢复 12 条有效结论、章节标题修正为业务主标题；`pitch-raw` 收敛为 9 个紧凑单元并保持 9/9 全覆盖。
+    - `enrich-v5` 5 组全覆盖：诊断集 `pitch-raw` **9/9**（19/19 引文命中）、`intro-raw` **6/6**（11/11 引文命中）；独立 holdout `lecture-a` **6/6**（14/14）、`slides-a` **6/6**（10/10）、`mixed-a` **6/6**（16/16），`verify` 全部通过，0 严重错误，原转写 0 篡改。
+    - `enrich-v6` 默认 `temperature=0.2` 实测复验（含自动省略 `temperature` 回退）：`slides-a` 总览恢复 12 条有效结论、章节标题修正为业务主标题；`pitch-raw` 收敛为 9 个紧凑单元并保持 9/9 全覆盖。
 - **门禁结果（2026-12-01，Mac，在 `82d85e5` 上运行，标签 `v2.0.0` 指向该提交，汇总见 `.work/release-gate/v2.0.0/summary.txt`）：**
   - `ruff exit=0`（0s）；`mypy exit=0`（0s）。
   - `pytest exit=0`（45s）：**435 passed**，总覆盖率 **87.75%**（门槛 80%）。
@@ -655,7 +657,7 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 
 ## 2.1.0 正式版门禁
 
-> **更正（2026-12-01）：** 多模态对比（`kimi-multimodal-compare-report.md`）同样由 agent 自评，没有预先写好的参考答案；用到的两段样片（`slides-xiyan`、`lecture-seal`）此前已经看过输出。上述数字只能说明链路跑通，不能算质量验收。
+> **更正（2026-12-01）：** 多模态对比（`kimi-multimodal-compare-report.md`）同样由 agent 自评，没有预先写好的参考答案；用到的两段样片（`slides-a`、`lecture-a`）此前已经看过输出。上述数字只能说明链路跑通，不能算质量验收。
 
 **可交付范围：** 在 `2.0.0` 云端纯文本 `--enrich` 基础上，新增可配置的 **`text`（纯文本，默认） / `multimodal`（图文多模态）** 双输入模式，打通 TOML、CLI 与本地工作台三端，并保持原转写只读与审计日志零 base64。
 
@@ -663,8 +665,8 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
   - **图片预处理与分级核验**（`enrich_images.py`、`enrich.py`、`knowledge.py`）：单次请求按 `slide_id` 去重、长边缩放至 `1280px`、均匀抽样上限 `8` 张；优先要求口播/OCR 逐字引文，仅对实际随请求发出的关键帧允许 `quote_kind="visual"`（「画面读图」），清晰读图可带 `画面读图` 徽标进入总览。
   - **不支持图片时自动降级**：若模型端点拒绝 `image_url`（HTTP 400/422），自动降级为纯文本重试并记录 `enrichment_vision_fallback` 警告。
   - **Kimi (`Kimi Latest`) `text` vs `multimodal` 实测对比**：
-    - `slides-xiyan`（`multimodal`）：`93.71s`，发送 7 张 `1280x720` 关键帧，**15/15** 全部采纳且均为 `supported`，成功从截图补回被 400 字 OCR 截断的 `Table VIII·BIRD dev EX` 数值（`70.21→73.34`）及值检索四步漏斗第 4 步 `余弦+阈值精筛`，`verify` 通过。
-    - `lecture-seal`（`multimodal`）：`52.76s`，发送 5 张 `1280x720` 关键帧，**11/12** 采纳（1 条 `quote_not_found`），通过 `visual` 补回 `slide_0002` 五类进化与代表论文映射，`verify` 通过。
+    - `slides-a`（`multimodal`）：`93.71s`，发送 7 张 `1280x720` 关键帧，**15/15** 全部采纳且均为 `supported`，成功从截图补回被 400 字 OCR 截断的 `Table VIII·BIRD dev EX` 数值（`70.21→73.34`）及值检索四步漏斗第 4 步 `余弦+阈值精筛`，`verify` 通过。
+    - `lecture-a`（`multimodal`）：`52.76s`，发送 5 张 `1280x720` 关键帧，**11/12** 采纳（1 条 `quote_not_found`），通过 `visual` 补回 `slide_0002` 五类进化与代表论文映射，`verify` 通过。
     - 两次实测 `enrich/call_0001.request.json` 均只记录图片元信息（无 base64），原始 `transcript.json` SHA-256 不变。
 - **门禁结果（2026-12-01，Mac，在 `a370cd2` 上运行，标签 `v2.1.0` 指向该提交，汇总见 `.work/release-gate/v2.1.0/summary.txt`）：**
   - `ruff exit=0`（0s）；`mypy exit=0`（1s）。
@@ -696,17 +698,17 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 
 ## 云端语义整理第二次验收（进行中，2026-12-01）
 
-按 `docs/EVAL.md`「云端语义整理验收（第二次）」进行，工具在 `.work/cloud-eval-v2/`。
+按 `docs/dev/EVAL.md`「云端语义整理验收（第二次）」进行，工具在 `.work/cloud-eval-v2/`。
 
 **B. 忠实度抽查：只有 agent 判定，没有人工判定。**
 
-- 对象：现有的三份 `enrich-v6` 输出，全部 33 条（单元加上与单元不重复的总览条目）。`pitch-raw` 9 条、`slides-xiyan` 13 条（均为纯文本模式），`lecture-seal` 11 条（多模态）。评审页 `.work/cloud-eval-v2/sheets/existing-v6/`，数据 SHA-256 `bfae7a4b9e6a…`。
+- 对象：现有的三份 `enrich-v6` 输出，全部 33 条（单元加上与单元不重复的总览条目）。`pitch-raw` 9 条、`slides-a` 13 条（均为纯文本模式），`lecture-a` 11 条（多模态）。评审页 `.work/cloud-eval-v2/sheets/existing-v6/`，数据 SHA-256 `bfae7a4b9e6a…`。
 - 用户看了前几条，认为都对，但没有导出判定。之后用户请 Claude 代为判定。
-- **Claude 判定**（`verdicts-agent.json`，得分写在 `score-agent.json`）：33/33 忠实，0 条关键错误。依据是逐条对照转写全文、OCR 文本，`lecture-seal` 还对照了截图。值得记下的处理：
+- **Claude 判定**（`verdicts-agent.json`，得分写在 `score-agent.json`）：33/33 忠实，0 条关键错误。依据是逐条对照转写全文、OCR 文本，`lecture-a` 还对照了截图。值得记下的处理：
   - `pitch-raw` 把"众筹 5 月就上线了"写成计划，没写成已完成；ASR 的"养死 7%"按画面改成 7 盆，并注明来源。
-  - `slides-xiyan` 有一条说"第四步名称未出现在提供文字中"，与模型实际收到的输入一致（请求里该页 OCR 被截断）。
-  - `lecture-seal` 的三条读图内容（五类进化与代表工作、错题本比喻、`df.groupby` 示例）都与截图一致。其中一条的"引文"是读图转述，不是逐字引文。
-- **这不是 EVAL 要求的人工抽查**，与 2.x 的问题同类：评分者是 agent。另外 Claude 没有听原声，判断不了 ASR 错误本身有没有被照搬。`pitch-raw` 和 `slides-xiyan` 用于调 `enrich-v6`，结果可能偏乐观。
+  - `slides-a` 有一条说"第四步名称未出现在提供文字中"，与模型实际收到的输入一致（请求里该页 OCR 被截断）。
+  - `lecture-a` 的三条读图内容（五类进化与代表工作、错题本比喻、`df.groupby` 示例）都与截图一致。其中一条的"引文"是读图转述，不是逐字引文。
+- **这不是 EVAL 要求的人工抽查**，与 2.x 的问题同类：评分者是 agent。另外 Claude 没有听原声，判断不了 ASR 错误本身有没有被照搬。`pitch-raw` 和 `slides-a` 用于调 `enrich-v6`，结果可能偏乐观。
 - 本轮只能说明：这三份输出在 agent 逐条核对下没有发现不忠实的陈述。
 
 **A. 重点覆盖：未开始。** 需要一段没参与过开发的 3–10 分钟素材，由用户先写清单并冻结。

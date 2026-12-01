@@ -197,7 +197,7 @@ AND 输出的完整内容哈希匹配
 `knowledge/reading.json` 是可重建的派生缓存（`schema_version=1` + `input_fingerprint`），只由证据生成，不调用模型：
 
 - 候选来自 manifest 的实测出现帧：occurrence 缩略图在各自 `ts_ms`；完整代表图只在该 slide 的 `ts_ms` 使用；缺失图片省略并计入指纹，不嫁接早帧；同一时刻两个 slide 冲突报错。
-- 相邻同 slide 出现聚为 run，A→B→A 是三个 run；run 内以首样本为基准比较 `changed_pixel_ratio`（阈值取 manifest dedup 配置）与 32×32 tile 规则（任一 tile ≥1% 像素灰阶差 >32）。该 1% 阈值按冻结 MIT 圈注标定：真实手绘圈注为 1.3–1.9%，已验证未变化的帧对为 0。
+- 相邻同 slide 出现聚为 run，A→B→A 是三个 run；run 内以首样本为基准比较 `changed_pixel_ratio`（阈值取 manifest dedup 配置）与 32×32 tile 规则（任一 tile ≥1% 像素灰阶差 >32）。该 1% 阈值按冻结英文短课圈注标定：真实手绘圈注为 1.3–1.9%，已验证未变化的帧对为 0。
 - 稳定主图要求 run 内至少两个间隔 ≥800ms 的未变化样本；其余实测图按时间折叠为“同期画面”。采样窗口到下一候选为止，尾窗最多延长一个 `scenes.periodic_sec`；文字不越过窗口继承图片。
 - `config.reading.roi`（`x1%,y1%-x2%,y2%`）只裁比较矩阵，输出仍引用未裁原文件；非法 ROI 直接报错。画中画或分屏位置固定的素材（左侧幻灯片、右侧讲者小窗），建议把 ROI 设在幻灯片区域并向内收 1%，避免讲者的动作让整段 run 判为"有变化"。五分钟路演的诊断显示，这样能补回漏掉的主图，且不多出主图，但这只是诊断性证据（见 ACCEPTANCE「reading-next 实验」）。ROI 对整个项目生效，分屏与全屏镜头交替的素材（如长路演）不适用。
 - 按需高清帧 OCR（`mediagist ocr --at-ms` / `--reading-hd`，结果在 `ocr/frames/`，帧图在 `slides/hd/`，只新增文件）：

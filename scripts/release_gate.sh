@@ -32,7 +32,7 @@ HEAD="$(git rev-parse HEAD)"
   date
 } > "$SUM"
 
-# Frozen reading replay limits (reading-4, recorded in docs/ACCEPTANCE.md).
+# Frozen reading replay limits (reading-4, recorded in docs/dev/ACCEPTANCE.md).
 # The 34 known missing primaries are a documented limitation; any increase,
 # any unexpected primary, or a changed window count fails the gate.  Lower
 # these only in a commit that records the new measurement.
