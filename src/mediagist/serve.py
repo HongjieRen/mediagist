@@ -822,6 +822,43 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 self._json({"deleted": ok, "reading": reading_doc, "reading_error": reading_error})
                 return
+            if path == "/api/revisions/replace-preview":
+                project_dir = self._project(payload.get("name", ""))
+                with self.server.project_lock(project_dir):
+                    preview = revisions.preview_transcript_replace(
+                        project_dir,
+                        str(payload.get("find", "")),
+                        str(payload.get("replace", "")),
+                        case_sensitive=bool(payload.get("case_sensitive", True)),
+                    )
+                self._json(preview)
+                return
+            if path == "/api/revisions/replace":
+                project_dir = self._project(payload.get("name", ""))
+                with self.server.project_lock(project_dir):
+                    res = revisions.apply_transcript_replace(
+                        project_dir,
+                        str(payload.get("find", "")),
+                        str(payload.get("replace", "")),
+                        case_sensitive=bool(payload.get("case_sensitive", True)),
+                        note=payload.get("note") or None,
+                    )
+                    reading_doc, reading_error = _rebuild_reading_after_revision(
+                        project_dir, payload
+                    )
+                self._json({"result": res, "reading": reading_doc, "reading_error": reading_error})
+                return
+            if path == "/api/revisions/undo-batch":
+                project_dir = self._project(payload.get("name", ""))
+                with self.server.project_lock(project_dir):
+                    removed = revisions.delete_batch(
+                        project_dir, str(payload.get("batch_id", ""))
+                    )
+                    reading_doc, reading_error = _rebuild_reading_after_revision(
+                        project_dir, payload
+                    )
+                self._json({"removed": removed, "reading": reading_doc, "reading_error": reading_error})
+                return
             if path == "/api/suggestions/refresh":
                 from . import suggest as suggest_mod
 

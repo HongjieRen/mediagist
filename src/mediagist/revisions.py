@@ -30,8 +30,8 @@ from pydantic import Field
 
 STORE_FILE = Path("revisions") / "revisions.json"
 
-TargetKind = Literal["transcript", "unit", "chapter"]
-TargetField = Literal["text", "title", "summary", "detail", "slide_ids"]
+TargetKind = Literal["transcript", "unit", "chapter", "bookmark"]
+TargetField = Literal["text", "title", "summary", "detail", "slide_ids", "note"]
 
 
 class RevisionTarget(Model):
@@ -46,6 +46,7 @@ class Revision(Model):
     value: str
     original_value: str
     note: str | None = None
+    batch_id: str | None = None
     created_at: str = Field(default_factory=utc_now)
 
 
@@ -61,6 +62,7 @@ class RevisionStatus(Model):
     field: TargetField
     value: str
     note: str | None = None
+    batch_id: str | None = None
     status: Literal["active", "orphaned", "superseded", "stale"] = "active"
     label: str = ""
     target_key: str | None = None
@@ -236,6 +238,7 @@ def upsert(
     value: str,
     original_value: str,
     note: str | None = None,
+    batch_id: str | None = None,
 ) -> Revision:
     """One active revision per target+field; the newest supersedes the rest."""
     for existing in store.revisions:
@@ -251,6 +254,7 @@ def upsert(
         value=value,
         original_value=original_value,
         note=note,
+        batch_id=batch_id,
     )
     store.revisions.append(revision)
     return revision
@@ -296,6 +300,19 @@ def resolve_target(
                 == key
             ):
                 return segment.text, segment.original_text or segment.text
+        raise KeyError(f"no transcript segment matches {key}")
+    if kind == "bookmark":
+        if field != "note":
+            raise KeyError("bookmarks support note only")
+        transcript = _read_transcript(root)
+        if transcript is None:
+            raise KeyError("transcript not found")
+        for segment in transcript.segments:
+            if (
+                transcript_key(transcript.source_hash, segment.start_ms, segment.end_ms)
+                == key
+            ):
+                return "", ""
         raise KeyError(f"no transcript segment matches {key}")
     package = _read_package(root)
     if package is None:
@@ -364,7 +381,7 @@ def add_edit(
     expected_base: str | None = None,
 ) -> Revision:
     value = value.strip()
-    if not value:
+    if not value and kind != "bookmark":
         raise ValueError("revision value must not be empty")
     if expected_base is not None and kind != "transcript":
         raise ValueError("expected_base is only supported for transcript targets")
@@ -660,6 +677,12 @@ def statuses(
                     target_key = revision.target.key
                     current_base = base
                     original_value = revision.original_value
+        elif revision.target.kind == "bookmark":
+            segment = transcript_keys.get(revision.target.key)
+            if segment is None:
+                status = "orphaned"
+            else:
+                label = segment.text[:60]
         elif revision.target.kind == "unit":
             unit = unit_keys.get(revision.target.key)
             if unit is None:
@@ -680,6 +703,7 @@ def statuses(
                 field=revision.target.field,
                 value=revision.value,
                 note=revision.note,
+                batch_id=revision.batch_id,
                 status=status,
                 label=label,
                 target_key=target_key,
@@ -688,3 +712,139 @@ def statuses(
             )
         )
     return output
+
+
+def active_bookmarks(
+    store: RevisionStore, transcript: Transcript | None
+) -> dict[str, tuple[str, str]]:
+    """Return ``{transcript_key: (revision_id, note)}`` for active bookmarks."""
+    if transcript is None or (transcript.source_hash != store.source_hash and store.revisions):
+        return {}
+    valid = {
+        transcript_key(transcript.source_hash, seg.start_ms, seg.end_ms)
+        for seg in transcript.segments
+    }
+    found: dict[str, tuple[str, str]] = {}
+    for item in store.revisions:
+        if item.target.kind == "bookmark" and item.target.key in valid:
+            found[item.target.key] = (item.id, item.value)
+    return found
+
+
+def _replace_text(text: str, find: str, replace: str, *, case_sensitive: bool) -> tuple[str, int]:
+    if case_sensitive:
+        count = text.count(find)
+        return (text.replace(find, replace) if count else text), count
+    import re as _re
+
+    pattern = _re.compile(_re.escape(find), _re.IGNORECASE)
+    return pattern.subn(lambda _m: replace, text)
+
+
+def preview_transcript_replace(
+    root: Path,
+    find: str,
+    replace: str,
+    *,
+    case_sensitive: bool = True,
+) -> dict:
+    """Preview a whole-transcript term replacement without modifying any files."""
+    if not find or not find.strip():
+        raise ValueError("find text must not be empty")
+    if find == replace:
+        raise ValueError("find and replace must differ")
+    transcript = _read_transcript(root)
+    if transcript is None:
+        raise KeyError("transcript not found")
+    store = load(root, transcript.source_hash)
+    effective, _ = apply_transcript(transcript, store)
+    key_counts = Counter(
+        transcript_key(transcript.source_hash, seg.start_ms, seg.end_ms)
+        for seg in transcript.segments
+    )
+    matches: list[dict] = []
+    raw_by_id = {seg.id: seg for seg in transcript.segments}
+    for seg in effective.segments:
+        key = transcript_key(transcript.source_hash, seg.start_ms, seg.end_ms)
+        if key_counts[key] > 1:
+            continue
+        after, occ = _replace_text(seg.text, find, replace, case_sensitive=case_sensitive)
+        if occ > 0 and after != seg.text:
+            raw_seg = raw_by_id.get(seg.id, seg)
+            matches.append(
+                {
+                    "segment_id": seg.id,
+                    "key": key,
+                    "start_ms": seg.start_ms,
+                    "end_ms": seg.end_ms,
+                    "before": seg.text,
+                    "after": after,
+                    "raw_base": _segment_base(raw_seg),
+                    "occurrences": occ,
+                }
+            )
+    return {
+        "find": find,
+        "replace": replace,
+        "count": len(matches),
+        "matches": matches,
+    }
+
+
+def apply_transcript_replace(
+    root: Path,
+    find: str,
+    replace: str,
+    *,
+    case_sensitive: bool = True,
+    note: str | None = None,
+) -> dict:
+    """Persist a whole-transcript term replacement as batched transcript revisions."""
+    preview = preview_transcript_replace(root, find, replace, case_sensitive=case_sensitive)
+    transcript = _read_transcript(root)
+    assert transcript is not None
+    store = load(root, transcript.source_hash)
+    batch_id = f"batch_{uuid4().hex[:10]}"
+    revision_note = note or f"批量替换：{find} → {replace}"
+    applied_ids: list[str] = []
+    for item in preview["matches"]:
+        previous = [
+            rev
+            for rev in store.revisions
+            if rev.target.kind == "transcript"
+            and rev.target.key == item["key"]
+            and rev.target.field == "text"
+        ]
+        orig = previous[-1].original_value if previous else item["raw_base"]
+        rev = upsert(
+            store,
+            kind="transcript",
+            key=item["key"],
+            field="text",
+            value=item["after"],
+            original_value=orig,
+            note=revision_note,
+            batch_id=batch_id,
+        )
+        applied_ids.append(rev.id)
+    if applied_ids:
+        save(root, store)
+    return {
+        "batch_id": batch_id if applied_ids else None,
+        "applied": len(applied_ids),
+        "revision_ids": applied_ids,
+        "find": find,
+        "replace": replace,
+    }
+
+
+def delete_batch(root: Path, batch_id: str) -> int:
+    """Remove all revisions created under ``batch_id`` and return the count."""
+    if not batch_id.strip():
+        raise ValueError("batch_id must not be empty")
+    store = load(root)
+    kept = [rev for rev in store.revisions if rev.batch_id != batch_id]
+    removed = len(store.revisions) - len(kept)
+    if removed:
+        save(root, store.model_copy(update={"revisions": kept}))
+    return removed

@@ -81,6 +81,9 @@ class ReadingMember(Model):
     text: str
     original_text: str | None = None
     revision_note: str | None = None
+    starred: bool = False
+    bookmark_note: str | None = None
+    bookmark_id: str | None = None
 
 
 class ReadingParagraph(Model):
@@ -401,15 +404,21 @@ def _build_sections(
     return sections
 
 
-def _group_paragraphs(segments: list[TranscriptSegment]) -> list[ReadingParagraph]:
+def _group_paragraphs(
+    segments: list[TranscriptSegment],
+    *,
+    source_hash: str = "",
+    bookmarks: dict[str, tuple[str, str]] | None = None,
+) -> list[ReadingParagraph]:
     """Break on pause >3500ms or a merge beyond 420 Unicode chars; an overlong
     single segment stays whole.  Texts keep their own spacing and wording."""
     paragraphs: list[ReadingParagraph] = []
     for segment in segments:
+        member = _member(segment, source_hash=source_hash, bookmarks=bookmarks)
         if paragraphs:
             previous = paragraphs[-1].segments[-1]
             merged = (
-                sum(len(member.text) for member in paragraphs[-1].segments)
+                sum(len(m.text) for m in paragraphs[-1].segments)
                 + len(paragraphs[-1].segments)  # joining spaces
                 + len(segment.text)
             )
@@ -417,18 +426,32 @@ def _group_paragraphs(segments: list[TranscriptSegment]) -> list[ReadingParagrap
                 segment.start_ms - previous.end_ms <= PAUSE_BREAK_MS
                 and merged <= PARAGRAPH_MAX_CHARS
             ):
-                paragraphs[-1].segments.append(_member(segment))
+                paragraphs[-1].segments.append(member)
                 paragraphs[-1].end_ms = segment.end_ms
                 continue
         paragraphs.append(
             ReadingParagraph(
-                start_ms=segment.start_ms, end_ms=segment.end_ms, segments=[_member(segment)]
+                start_ms=segment.start_ms, end_ms=segment.end_ms, segments=[member]
             )
         )
     return paragraphs
 
 
-def _member(segment: TranscriptSegment) -> ReadingMember:
+def _member(
+    segment: TranscriptSegment,
+    *,
+    source_hash: str = "",
+    bookmarks: dict[str, tuple[str, str]] | None = None,
+) -> ReadingMember:
+    bm_id: str | None = None
+    bm_note: str | None = None
+    starred = False
+    if bookmarks and source_hash:
+        key = revisions.transcript_key(source_hash, segment.start_ms, segment.end_ms)
+        if key in bookmarks:
+            bm_id, raw_note = bookmarks[key]
+            starred = True
+            bm_note = raw_note or None
     return ReadingMember(
         id=segment.id,
         start_ms=segment.start_ms,
@@ -436,6 +459,9 @@ def _member(segment: TranscriptSegment) -> ReadingMember:
         text=segment.text,
         original_text=segment.original_text,
         revision_note=segment.revision_note,
+        starred=starred,
+        bookmark_note=bm_note,
+        bookmark_id=bm_id,
     )
 
 
@@ -471,6 +497,9 @@ def _text_sections(
     end_ms: int,
     segments: list[TranscriptSegment],
     additional: list[ReadingImage],
+    *,
+    source_hash: str = "",
+    bookmarks: dict[str, tuple[str, str]] | None = None,
 ) -> list[ReadingSection]:
     """One text-only section, windowed for navigation when it runs long.
 
@@ -500,7 +529,9 @@ def _text_sections(
                 end_ms=end_ms,
                 primary=None,
                 additional=additional,
-                paragraphs=_group_paragraphs(segments),
+                paragraphs=_group_paragraphs(
+                    segments, source_hash=source_hash, bookmarks=bookmarks
+                ),
             )
         ]
 
@@ -520,7 +551,9 @@ def _text_sections(
                         end_ms=end_ms,
                         primary=None,
                         additional=window_images,
-                        paragraphs=_group_paragraphs(window_segments),
+                        paragraphs=_group_paragraphs(
+                            window_segments, source_hash=source_hash, bookmarks=bookmarks
+                        ),
                     )
                 )
             break
@@ -577,7 +610,11 @@ def _text_sections(
                     end_ms=window_end,
                     primary=None,
                     additional=additional[img_cursor:img_next],
-                    paragraphs=_group_paragraphs(segments[seg_cursor:seg_next]),
+                    paragraphs=_group_paragraphs(
+                        segments[seg_cursor:seg_next],
+                        source_hash=source_hash,
+                        bookmarks=bookmarks,
+                    ),
                 )
             )
             window_start = window_end
@@ -606,6 +643,8 @@ def _assemble_sections(
     slides: dict[str, SlideInfo],
     ocr: dict[str, dict],
     frame_ocr: dict[tuple[str, int], dict] | None = None,
+    source_hash: str = "",
+    bookmarks: dict[str, tuple[str, str]] | None = None,
 ) -> list[ReadingSection]:
     """Bind segments to run sections; segments a section cannot cover become
     pure-text sections (never split, never re-illustrated, never borrowed).
@@ -636,7 +675,9 @@ def _assemble_sections(
                 end_ms=section.end_ms,
                 primary=_image(root, primary_run.primary, slides, ocr, frame_ocr),
                 additional=additional,
-                paragraphs=_group_paragraphs(bound),
+                paragraphs=_group_paragraphs(
+                    bound, source_hash=source_hash, bookmarks=bookmarks
+                ),
             )
         )
 
@@ -647,14 +688,28 @@ def _assemble_sections(
             for sample in [run.samples[0], *run.alternates]
         ]
         output.extend(
-            _text_sections(section.start_ms, section.end_ms, bound, additional)
+            _text_sections(
+                section.start_ms,
+                section.end_ms,
+                bound,
+                additional,
+                source_hash=source_hash,
+                bookmarks=bookmarks,
+            )
         )
 
     index = 0
     leading = [seg for seg in segments if seg.start_ms < sections[0].start_ms]
     if leading:
         output.extend(
-            _text_sections(leading[0].start_ms, sections[0].start_ms, leading, [])
+            _text_sections(
+                leading[0].start_ms,
+                sections[0].start_ms,
+                leading,
+                [],
+                source_hash=source_hash,
+                bookmarks=bookmarks,
+            )
         )
     trailing: list = []
     for section in sections:
@@ -682,14 +737,28 @@ def _assemble_sections(
             emit_text_runs(section, bound)
         if overflow:
             output.extend(
-                _text_sections(overflow[0].start_ms, section.end_ms, overflow, [])
+                _text_sections(
+                    overflow[0].start_ms,
+                    section.end_ms,
+                    overflow,
+                    [],
+                    source_hash=source_hash,
+                    bookmarks=bookmarks,
+                )
             )
     while index < len(segments):
         trailing.append(segments[index])
         index += 1
     if trailing:
         output.extend(
-            _text_sections(trailing[0].start_ms, trailing[-1].end_ms, trailing, [])
+            _text_sections(
+                trailing[0].start_ms,
+                trailing[-1].end_ms,
+                trailing,
+                [],
+                source_hash=source_hash,
+                bookmarks=bookmarks,
+            )
         )
     return output
 
@@ -777,6 +846,7 @@ def _compute(project_root: Path) -> ReadingDocument:
     segments = transcript.segments if transcript else []
     slides = {slide.slide_id: slide for slide in evidence.slides}
     title, author, origin_url = _title_author_origin(transcript, evidence)
+    bookmarks = revisions.active_bookmarks(store, raw_transcript)
     return ReadingDocument(
         schema_version=SCHEMA_VERSION,
         input_fingerprint=_fingerprint(
@@ -805,6 +875,8 @@ def _compute(project_root: Path) -> ReadingDocument:
             slides=slides,
             ocr=ocr,
             frame_ocr=frame_ocr,
+            source_hash=evidence.source.content_hash,
+            bookmarks=bookmarks,
         ),
     )
 

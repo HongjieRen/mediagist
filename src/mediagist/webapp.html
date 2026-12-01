@@ -655,7 +655,7 @@ function renderReadingView() {
         ${image.ocr_text ? `<details${image.hd ? ' open' : ''}><summary>画面文字（OCR）</summary><pre>${esc(image.ocr_text)}</pre></details>` : ''}
       </figure>`;
     const member = (item) => `
-      <span class="member" data-start="${item.start_ms}" data-end="${item.end_ms}">${timeLink(item.start_ms)} ${esc(item.text)} <button class="edit-reading-seg" data-id="${esc(item.id)}" type="button">修订</button>${item.original_text != null ? `
+      <span class="member" data-start="${item.start_ms}" data-end="${item.end_ms}">${timeLink(item.start_ms)} ${esc(item.text)} <button class="bookmark-seg" data-id="${esc(item.id)}" data-starred="${item.starred ? '1' : '0'}" data-bm-id="${esc(item.bookmark_id || '')}" data-note="${esc(item.bookmark_note || '')}" title="标星/书签笔记" type="button">${item.starred ? '★' : '☆'}</button>${item.bookmark_note ? ` <span class="badge user">${esc(item.bookmark_note)}</span>` : ''} <button class="edit-reading-seg" data-id="${esc(item.id)}" type="button">修订</button>${item.original_text != null ? `
         <details class="original"><summary>原文与修订</summary><pre>${esc(item.original_text)}${item.revision_note ? `\n修订说明：${esc(item.revision_note)}` : ''}</pre></details>` : ''}
       </span>`;
     const toc = doc.sections.length >= 2 ? `
@@ -683,7 +683,16 @@ function renderReadingView() {
             <option value="shown">全部展示图</option>
           </select>
           <button class="action" id="reading-hd-all" type="button">批量高清 OCR</button>
+          <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:4px"><input type="checkbox" id="reading-starred-only"> 只看标星</label>
         </div>
+      </div>
+      <div class="row" id="reading-batch-bar" style="margin-bottom:10px;gap:6px;flex-wrap:wrap;align-items:center">
+        <input id="batch-find" type="text" placeholder="全片查找（如 滑东）" style="padding:4px 8px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:12px;width:150px">
+        <input id="batch-replace" type="text" placeholder="替换为（如 华东）" style="padding:4px 8px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:12px;width:150px">
+        <button class="action" id="batch-preview-btn" type="button">预览命中</button>
+        <button class="action" id="batch-apply-btn" type="button">全片替换</button>
+        <button class="action hidden" id="batch-undo-btn" type="button">撤销本批</button>
+        <span id="batch-status" class="muted" style="font-size:12px"></span>
       </div>
       <div id="reading-notice" class="hidden"></div>
       ${toc}
@@ -714,6 +723,101 @@ function renderReadingView() {
         `${hms(seg.start_ms)} 转写`, seg.original_text ?? seg.text, 'reading-view');
     });
   });
+  document.querySelectorAll('#reading-view .bookmark-seg').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const segs = (state.transcript && state.transcript.segments) || [];
+      const keys = (state.transcript && state.transcript.keys) || {};
+      const seg = segs.find((item) => item.id === button.dataset.id);
+      if (!seg || !keys[seg.id]) return;
+      const isStarred = button.dataset.starred === '1';
+      try {
+        if (isStarred && button.dataset.bmId) {
+          await api('/api/revision/delete', {
+            method: 'POST',
+            body: JSON.stringify({ name: state.current, id: button.dataset.bmId }),
+          });
+        } else {
+          const note = window.prompt('书签笔记（可选，直接确定仅标星）', button.dataset.note || '');
+          if (note === null) return;
+          await api('/api/revision', {
+            method: 'POST',
+            body: JSON.stringify({
+              name: state.current,
+              kind: 'bookmark',
+              key: keys[seg.id],
+              field: 'note',
+              value: note,
+            }),
+          });
+        }
+        await refreshReading();
+      } catch (error) { alert(error.message); }
+    });
+  });
+  const starOnlyBox = $('reading-starred-only');
+  if (starOnlyBox) {
+    starOnlyBox.checked = Boolean(state.readingStarredOnly);
+    const applyStarFilter = () => {
+      state.readingStarredOnly = starOnlyBox.checked;
+      document.querySelectorAll('#reading-view .reading-section').forEach((sec) => {
+        const hasStar = Boolean(sec.querySelector('.bookmark-seg[data-starred="1"]'));
+        sec.style.display = (!state.readingStarredOnly || hasStar) ? '' : 'none';
+      });
+    };
+    starOnlyBox.addEventListener('change', applyStarFilter);
+    applyStarFilter();
+  }
+  const batchPreview = $('batch-preview-btn');
+  const batchApply = $('batch-apply-btn');
+  const batchUndo = $('batch-undo-btn');
+  const batchStatus = $('batch-status');
+  if (batchUndo && state.lastBatchId) {
+    batchUndo.classList.remove('hidden');
+    batchUndo.dataset.batchId = state.lastBatchId;
+  }
+  if (batchPreview) {
+    batchPreview.addEventListener('click', async () => {
+      try {
+        const find = ($('batch-find') && $('batch-find').value) || '';
+        const replace = ($('batch-replace') && $('batch-replace').value) || '';
+        const res = await api('/api/revisions/replace-preview', {
+          method: 'POST',
+          body: JSON.stringify({ name: state.current, find, replace }),
+        });
+        if (batchStatus) batchStatus.textContent = `命中 ${res.count} 处`;
+      } catch (error) { alert(error.message); }
+    });
+  }
+  if (batchApply) {
+    batchApply.addEventListener('click', async () => {
+      try {
+        const find = ($('batch-find') && $('batch-find').value) || '';
+        const replace = ($('batch-replace') && $('batch-replace').value) || '';
+        const res = await api('/api/revisions/replace', {
+          method: 'POST',
+          body: JSON.stringify({ name: state.current, find, replace }),
+        });
+        state.lastBatchId = (res.result && res.result.batch_id) || null;
+        if (batchStatus) batchStatus.textContent = `已替换 ${(res.result && res.result.applied) || 0} 处`;
+        await refreshReading();
+      } catch (error) { alert(error.message); }
+    });
+  }
+  if (batchUndo) {
+    batchUndo.addEventListener('click', async () => {
+      const bid = batchUndo.dataset.batchId || state.lastBatchId;
+      if (!bid) return;
+      try {
+        const res = await api('/api/revisions/undo-batch', {
+          method: 'POST',
+          body: JSON.stringify({ name: state.current, batch_id: bid }),
+        });
+        state.lastBatchId = null;
+        if (batchStatus) batchStatus.textContent = `已撤销 ${res.removed || 0} 处`;
+        await refreshReading();
+      } catch (error) { alert(error.message); }
+    });
+  }
   const scopeSelect = $('hd-ocr-scope');
   if (scopeSelect) {
     scopeSelect.value = state.hdScope || 'primary';

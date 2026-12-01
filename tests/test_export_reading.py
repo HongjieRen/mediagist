@@ -57,3 +57,24 @@ def test_export_all_returns_all_four_paths(evidence_project: Path) -> None:
     assert set(paths.keys()) == {"markdown", "html", "reading_markdown", "reading_html"}
     for path_str in paths.values():
         assert Path(path_str).is_file()
+
+
+def test_reading_exports_include_bookmarks_summary_and_filter(evidence_project: Path) -> None:
+    from mediagist import revisions
+
+    root = evidence_project
+    tr = Transcript.model_validate_json((root / "transcript/transcript.json").read_text(encoding="utf-8"))
+    seg = tr.segments[0]
+    key = revisions.transcript_key(tr.source_hash, seg.start_ms, seg.end_ms)
+    revisions.add_edit(root, kind="bookmark", key=key, field="note", value="重点公式")
+
+    paths = export_reading.export_reading(root)
+    md_text = Path(paths["reading_markdown"]).read_text(encoding="utf-8")
+    html_text = Path(paths["reading_html"]).read_text(encoding="utf-8")
+
+    assert "## 重点书签" in md_text
+    assert "重点公式" in md_text
+    assert "★ " in md_text
+    assert 'id="starred-only"' in html_text
+    assert "data-starred='1'" in html_text
+    assert "重点公式" in html_text

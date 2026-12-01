@@ -48,6 +48,19 @@ def _reading_markdown(
     if document.origin_url:
         lines.append(f"> [查看来源]({document.origin_url})")
     lines.append("")
+    starred_members = [
+        member
+        for section in document.sections
+        for paragraph in section.paragraphs
+        for member in paragraph.segments
+        if member.starred
+    ]
+    if starred_members:
+        lines.extend(["## 重点书签", ""])
+        for member in starred_members:
+            note_part = f"（笔记：{member.bookmark_note}）" if member.bookmark_note else ""
+            lines.append(f"- ★ {seek(member.start_ms)} {member.text}{note_part}")
+        lines.append("")
     for section in document.sections:
         lines.append(
             f"## {ms_to_hms(section.start_ms, with_ms=True)} – "
@@ -66,7 +79,9 @@ def _reading_markdown(
             lines.append("")
         for paragraph in section.paragraphs:
             for member in paragraph.segments:
-                lines.append(f"- {seek(member.start_ms)} {member.text}")
+                star = "★ " if member.starred else ""
+                bm_note = f"（笔记：{member.bookmark_note}）" if member.bookmark_note else ""
+                lines.append(f"- {star}{seek(member.start_ms)} {member.text}{bm_note}")
                 if member.original_text is not None:
                     note = (
                         f"（修订说明：{member.revision_note}）" if member.revision_note else ""
@@ -129,10 +144,20 @@ def _reading_html(
                         f"<pre>{html.escape(member.original_text)}{html.escape(note)}</pre>"
                         "</details>"
                     )
+                star_badge = ""
+                if member.starred:
+                    note_txt = (
+                        f"（{html.escape(member.bookmark_note)}）"
+                        if member.bookmark_note
+                        else ""
+                    )
+                    star_badge = f"<span class='bm-tag'>★{note_txt}</span> "
+                cls = "member starred" if member.starred else "member"
+                starred_attr = " data-starred='1'" if member.starred else ""
                 members.append(
-                    f"<span class='member' data-start='{member.start_ms}' "
-                    f"data-end='{member.end_ms}'>{seek(member.start_ms)} "
-                    f"{html.escape(member.text)}{detail}</span>"
+                    f"<span class='{cls}' data-start='{member.start_ms}' "
+                    f"data-end='{member.end_ms}'{starred_attr}>{seek(member.start_ms)} "
+                    f"{star_badge}{html.escape(member.text)}{detail}</span>"
                 )
             paragraphs.append(f"<p>{' '.join(members)}</p>")
         additional = ""
@@ -200,6 +225,8 @@ figure img {{ max-width:100%; border:1px solid var(--line); border-radius:8px; }
 figcaption {{ color:var(--muted); font-size:12px; }}
 .member {{ display:inline; border-radius:4px; transition:background .15s; }}
 .member.active-playing {{ background:#dff3eb; box-shadow:0 0 0 2px #dff3eb; }}
+.member.starred {{ background:#fff6db; border-radius:4px; padding:1px 3px; }}
+.bm-tag {{ color:#9a6700; font-size:12px; font-weight:600; }}
 .chapter.active-playing > .chapter-head {{ border-bottom-color:var(--accent); }}
 p {{ margin:10px 0; }}
 details summary {{ cursor:pointer; color:var(--accent); font-size:13px; }}
@@ -232,6 +259,7 @@ a {{ color:var(--accent); }}
       <button class="rate-btn" data-rate="1.5" type="button">1.5x</button>
       <button class="rate-btn" data-rate="2" type="button">2x</button>
       <label class="follow"><input type="checkbox" id="follow-play"> 跟随播放</label>
+      <label class="follow"><input type="checkbox" id="starred-only"> 只看标星</label>
     </div>
   </div>
   <div class="hint">这是阅读版离线页面：按画面分节，点击时间按钮跳到原片核对；若移动了视频或目录，原片链接会失效。</div>
@@ -280,18 +308,23 @@ document.querySelectorAll('.seek').forEach(button => {{
 
 const searchInput = document.getElementById('reading-search');
 const searchCount = document.getElementById('reading-search-count');
+const starredOnly = document.getElementById('starred-only');
 const chapters = Array.from(document.querySelectorAll('.chapter'));
 function applyReadingSearch() {{
   const query = (searchInput.value || '').trim().toLowerCase();
+  const onlyStarred = Boolean(starredOnly && starredOnly.checked);
   let visible = 0;
   chapters.forEach(sec => {{
-    const match = !query || sec.textContent.toLowerCase().includes(query);
+    const textMatch = !query || sec.textContent.toLowerCase().includes(query);
+    const starMatch = !onlyStarred || Boolean(sec.querySelector('.member.starred'));
+    const match = textMatch && starMatch;
     sec.style.display = match ? '' : 'none';
     if (match) visible += 1;
   }});
-  searchCount.textContent = query ? `命中 ${{visible}}/${{chapters.length}} 节` : '';
+  searchCount.textContent = (query || onlyStarred) ? `命中 ${{visible}}/${{chapters.length}} 节` : '';
 }}
 searchInput.addEventListener('input', applyReadingSearch);
+if (starredOnly) starredOnly.addEventListener('change', applyReadingSearch);
 
 const rates = [1, 1.25, 1.5, 2];
 const rateButtons = Array.from(document.querySelectorAll('.rate-btn'));

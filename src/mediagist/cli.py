@@ -543,9 +543,9 @@ def revisions_list(project_dir: Path = typer.Argument(...)) -> None:
 @revisions_app.command("add")
 def revisions_add(
     project_dir: Path = typer.Argument(...),
-    kind: str = typer.Option(..., "--kind", help="transcript | unit | chapter"),
+    kind: str = typer.Option(..., "--kind", help="transcript | unit | chapter | bookmark"),
     key: str = typer.Option(..., "--key"),
-    field: str = typer.Option(..., "--field", help="text | title | summary | detail"),
+    field: str = typer.Option(..., "--field", help="text | title | summary | detail | note"),
     value: str = typer.Option(..., "--value"),
     note: Optional[str] = typer.Option(None, "--note"),
     expected_base: Optional[str] = typer.Option(
@@ -605,6 +605,48 @@ def revisions_prune(
         revisions.remove(store, item.id)
     revisions.save(project_dir, store)
     console.print(f"[green]✓[/green] removed {len(orphans)} orphaned corrections")
+
+
+@revisions_app.command("replace")
+def revisions_replace(
+    project_dir: Path = typer.Argument(...),
+    find: str = typer.Option(..., "--find", help="Exact text to search across transcript"),
+    replace: str = typer.Option(..., "--replace", help="Replacement text"),
+    ignore_case: bool = typer.Option(False, "--ignore-case", help="Case-insensitive match"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview matches without saving"),
+    note: Optional[str] = typer.Option(None, "--note"),
+) -> None:
+    """Preview or apply a batch term replacement across all transcript segments."""
+    try:
+        if dry_run:
+            preview = revisions.preview_transcript_replace(
+                project_dir, find, replace, case_sensitive=not ignore_case
+            )
+            console.print(f"{preview['count']} segments matched")
+            for item in preview["matches"][:20]:
+                console.print(f"  {item['segment_id']}: {item['before']} -> {item['after']}")
+            return
+        res = revisions.apply_transcript_replace(
+            project_dir, find, replace, case_sensitive=not ignore_case, note=note
+        )
+    except Exception as exc:
+        _handle(exc)
+        return
+    console.print(f"[green]✓[/green] {res['applied']} segments updated (batch={res['batch_id']})")
+
+
+@revisions_app.command("undo-batch")
+def revisions_undo_batch(
+    project_dir: Path = typer.Argument(...),
+    batch_id: str = typer.Argument(..., help="Batch id returned by `revisions replace`"),
+) -> None:
+    """Undo all corrections created in one batch."""
+    try:
+        removed = revisions.delete_batch(project_dir, batch_id)
+    except Exception as exc:
+        _handle(exc)
+        return
+    console.print(f"[green]✓[/green] removed {removed} revisions from {batch_id}")
 
 
 @app.command()

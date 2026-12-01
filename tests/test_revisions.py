@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from mediagist import cli, knowledge, revisions, verify
-from mediagist.models import Transcript
+from mediagist.models import Transcript, TranscriptSegment
 
 
 def _transcript(root: Path) -> Transcript:
@@ -353,3 +353,61 @@ def test_expected_base_is_rejected_for_unit_targets(evidence_project: Path) -> N
             value="人工标题", expected_base="任意",
         )
     assert not revisions.load(root).revisions
+
+
+def test_batch_transcript_replace_preview_apply_and_undo_batch(evidence_project: Path) -> None:
+    root = evidence_project
+    tr_path = root / "transcript" / "transcript.json"
+    tr = Transcript.model_validate_json(tr_path.read_text(encoding="utf-8"))
+    tr.segments = [
+        TranscriptSegment(id="seg_1", start_ms=0, end_ms=2000, text="我们在滑东地区"),
+        TranscriptSegment(id="seg_2", start_ms=2000, end_ms=4000, text="滑东很重要"),
+        TranscriptSegment(id="seg_3", start_ms=4000, end_ms=6000, text="无关句子"),
+    ]
+    tr_path.write_text(tr.model_dump_json(), encoding="utf-8")
+    raw_before = tr_path.read_bytes()
+
+    preview = revisions.preview_transcript_replace(root, "滑东", "华东")
+    assert preview["count"] == 2
+    assert [m["after"] for m in preview["matches"]] == ["我们在华东地区", "华东很重要"]
+
+    applied = revisions.apply_transcript_replace(root, "滑东", "华东")
+    assert applied["applied"] == 2
+    assert applied["batch_id"].startswith("batch_")
+    assert tr_path.read_bytes() == raw_before
+
+    effective, issues = revisions.apply_transcript(_transcript(root), revisions.load(root))
+    assert not issues
+    assert [s.text for s in effective.segments] == ["我们在华东地区", "华东很重要", "无关句子"]
+
+    removed = revisions.delete_batch(root, applied["batch_id"])
+    assert removed == 2
+    reverted, _ = revisions.apply_transcript(_transcript(root), revisions.load(root))
+    assert [s.text for s in reverted.segments] == ["我们在滑东地区", "滑东很重要", "无关句子"]
+
+
+def test_bookmark_survives_rebuild_and_attaches_to_reading(evidence_project: Path) -> None:
+    from mediagist import reading
+
+    root = evidence_project
+    key = _segment_key(root)
+    bm = revisions.add_edit(
+        root, kind="bookmark", key=key, field="note", value="重要定义"
+    )
+    assert bm.target.kind == "bookmark"
+    assert bm.original_value == ""
+
+    pkg = knowledge.build(root)
+    assert not [i for i in pkg.quality if i.code == "revision_orphaned"]
+    items = revisions.statuses(revisions.load(root), _transcript(root), pkg)
+    assert len(items) == 1 and items[0].status == "active" and items[0].kind == "bookmark"
+
+    doc = reading.build(root)
+    member = doc.sections[0].paragraphs[0].segments[0]
+    assert member.starred is True
+    assert member.bookmark_note == "重要定义"
+    assert member.bookmark_id == bm.id
+
+    assert revisions.delete_edit(root, bm.id)
+    doc2 = reading.build(root)
+    assert doc2.sections[0].paragraphs[0].segments[0].starred is False
