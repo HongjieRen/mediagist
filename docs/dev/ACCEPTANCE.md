@@ -746,7 +746,39 @@ M5 第 1 项在 Linux 上的**无模型部分**。环境：Ubuntu aarch64，系�
 5. **控制台报 403。** 工作台每次打开都请求 `/favicon.ico`，因为没带令牌而得到 403，控制台出现报错。现在页面内嵌了空图标；浏览器回归也改为发现控制台报错即失败。
 
 **没有覆盖到（仍需完成 M5）**
-- 安装 `asr`、`ocr` 组件。
-- 在用户同意后下载模型，跑真实的语音识别和 OCR。
+- 安装 `asr`、`ocr` 组件，以及下载模型后跑真实的语音识别和 OCR：见下一节，已补上。
 - macOS 和 Windows。
 - 从 PyPI 安装：rc 还没有发布。
+
+## 3.0.0rc1 Linux 带模型的无缓存首装（2026-12-01）
+
+M5 第 1 项在 Linux 上的**带模型部分**，由维护者同意在虚拟机里下载模型，跑完后删除。
+
+**环境与做法**
+- Ubuntu aarch64，4 核，运行在 Apple Silicon 上的虚拟机（CPU 没有 SVE）。
+- Python 3.13（uv 安装）：PaddlePaddle 没有 Python 3.14 的版本，见问题 4。
+- 从当前代码构建 wheel，用 `scripts/clean_install_check.py --wheel … --extras asr,ocr --allow-downloads` 安装到新 venv。HOME、模型缓存、配置目录都是空的。
+- 素材是两段没参与过开发的 3 分钟片段：一段中文 PPT 讲座，一段英文 PPT 讲座（各取前 180 秒）。
+
+**结果**（中文片段走完整个脚本，英文片段用同一个 venv 跑 `mediagist run en.mp4 --ocr --yes`）
+
+| 步骤 | 结果 |
+|---|---|
+| `pip install 'mediagist[asr,ocr]'` | 通过，83 秒：faster-whisper 1.2.1、PyAV 19.0.2、paddleocr 3.7.0、paddlepaddle 3.2.2 |
+| `doctor`、`run --subtitles --no-ocr`、再跑一次（0.4 秒）、`run --asr none`、`export`、`verify` | 通过 |
+| 不加 `--yes` 的 `run --ocr`（非交互） | 拒绝下载并以 1 退出，提示加 `--yes`；没有下载任何模型 |
+| `run --ocr --yes`（中文） | 通过，710 秒（包括下载 Whisper turbo 1.6 GB、PaddleOCR 模型 177 MB）；faster-whisper `large-v3-turbo` 自动识别为 `zh`，90 段；OCR 读出 24 行；`verify` 通过 |
+| `run --ocr --yes`（英文） | 通过；识别为 `en`，59 段；32 张画面，OCR 读出 62 行（如 "WHAT DOES A COMPUTER DO"）；英文标签；`verify` 通过 |
+| `serve`：页面、`/api/doctor`、`/api/projects` | 通过，`ready=true`，列出 3 个项目 |
+
+识别和 OCR 的文字质量这里不做评判（例如中文转写把"华东"听成"滑冬"）；内容质量留给 M4 人工验收。
+
+**这次发现并修复的问题**
+1. **新版 PyAV 让 faster-whisper 无法使用。** faster-whisper 1.2.1 自带的解码会传 `metadata_errors` 参数，PyAV 15 起删掉了这个参数，语言检测和转写都报 `open() got an unexpected keyword argument 'metadata_errors'`。在 Linux 和 Windows 上，`asr` 组件等于没装。现在由 ffmpeg 把音频解码成 16 kHz 单声道采样，再交给 faster-whisper，不再经过 PyAV。
+2. **PaddleOCR 在 4 核 ARM 机器上崩溃。** 进程收到 SIGSEGV 退出，OCR 阶段停在"进行中"，之后每次运行都会崩。原因是 PaddleOCR 默认开 10 个推理线程，超过了 CPU 数：用 1、2、4 个线程都正常；关掉 MKLDNN、换 paddlepaddle 3.1.1、换 PP-OCRv5 都没用。现在线程数取 CPU 数和 10 中较小的那个。线程数不影响识别结果，所以不进指纹。
+3. **PaddleOCR 不经同意就下载模型。** 第一次 OCR 会静默下载约 180 MB 的模型，违背了"模型下载要先经同意"的承诺。现在和 Whisper 一样：CLI 先询问（或用 `--yes`），工作台显示"下载并继续"；`doctor` 显示 PaddleOCR 模型是否已经下载。判断是近似的：只要有任何 PaddleOCR 模型在缓存里，就认为已下载。
+4. **Python 3.14 上装不了 `ocr` 组件。** PaddlePaddle 没有 cp314 的版本，`pip install 'mediagist[ocr]'` 整个失败。现在这两个依赖在 3.14 上跳过，`doctor` 提示改用 Python 3.13，两份 README 也写明了。
+
+`clean_install_check.py` 也相应调整：前几次运行加 `--no-ocr`，模型只在最后一步下载；装了 PaddleOCR 时，检查不加 `--yes` 会被拒绝；不带模型时，也检查 PaddleOCR 的缓存是空的。
+
+**跑完后**删除了整个测试目录（模型、venv、uv 的 Python、缓存，约 2 GB）。

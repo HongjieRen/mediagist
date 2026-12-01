@@ -12,11 +12,54 @@
   - Windows；
   - GitHub Actions（CI 和发布工作流）；
   - 冻结回放（需要 Mac 上的原片路径）；
-  - 带模型的无缓存首装，以及 macOS、Windows 上的无缓存首装。Linux 上不带模型的部分已通过（见 ACCEPTANCE）。
+  - macOS、Windows 上的无缓存首装。Linux 上不带模型和带模型（faster-whisper + PaddleOCR，Python 3.13）的首装都已通过（见 ACCEPTANCE）。
 
-## 1. 改写提交历史中的邮箱（公开之前，只做一次）
+## 1. 推送并第一次跑 CI
 
-目的：公开仓库前，把历史提交里的个人邮箱换成 GitHub noreply 邮箱。改写后所有提交号都会变。
+1. 按现状推送 `main`（邮箱暂不改，见第 4 步）。推送后，在 GitHub 的 Actions 页面看 `CI` 的结果。三个平台、两个 Python 版本，加上 lint 和 browser，都要变绿。
+2. Windows 是第一次跑，失败很可能出在路径、编码或 ffmpeg 安装上。修复后重新提交，不能跳过 Windows。
+   没有 Windows 机器，Windows 只靠 CI 验证；README 的支持矩阵里写明这一点。
+3. 把这次 CI 运行的链接记到 `docs/dev/ACCEPTANCE.md`。
+
+## 2. Mac 门禁
+
+在 Mac 上、在要打标签的那个干净提交上运行：
+
+```bash
+sh scripts/release_gate.sh v3.0.0rc1
+```
+
+- 门禁会跑 ruff、mypy、pytest（含覆盖率）、Chrome 工作台回归、冻结回放（不允许出现意外画面，漏图不超过 34 张）和 wheel 构建。
+- 结果在 `.work/release-gate/v3.0.0rc1/summary.txt`，摘要记进 ACCEPTANCE。
+
+另外在 Mac 上做两项手动检查：
+
+- **course2md 实跑：** `mediagist run 一段中文短片.mp4 --asr course2md`，确认转写、阅读版和 `verify` 都正常。
+- **Qwen3 时间戳精度（M1 第 5 项，还没做）：** 维护者选一段有**人工**字幕的中文短片，分别用两个引擎转写，再与人工字幕对比：
+  ```bash
+  mediagist run clip.mp4 -o ts-c2m --asr course2md --language zh --no-ocr
+  mediagist run clip.mp4 -o ts-whisper --asr whisper --language zh --no-ocr
+  python scripts/ts_check.py clip.zh.srt ts-c2m ts-whisper --json .work/ts-check.json
+  ```
+  `ts_check.py` 只统计文字明显对应的句子，报告起点偏差的中位数和 p90。中位数在 0.5 秒以内，才在 README 里继续推荐 course2md。
+  超过 0.5 秒时（已定）：`auto` 对中文改为优先 Whisper turbo，course2md 改为需要手动选择的选项（`--asr course2md`），并在两份 README 的已知限制里写明偏差。结果写进 ACCEPTANCE。
+- **Mac 无缓存首装（带模型）：** 用空缓存跑一次第 8 步的脚本，接受重新下载模型。
+
+## 3. PyPI 与 GitHub 的一次性配置
+
+1. **PyPI。** 在 PyPI → Your account → Publishing → "Add a new pending publisher" 里填写：
+   - 项目名 `mediagist`
+   - Owner `HongjieRen`
+   - Repository `mediagist`
+   - Workflow `release.yml`
+   - Environment `pypi`
+
+   "Pending publisher" 允许项目还不存在时就配置，不需要 API token。
+2. **GitHub。** 在仓库 Settings → Environments 新建 `pypi`。建议加上 "Required reviewers"（填自己），这样每次发布到 PyPI 前都要手动批准一次。
+
+## 4. 改写提交历史中的邮箱（打 rc 标签之前，只做一次）
+
+目的：在打 rc 标签和公开仓库之前，把历史提交里的个人邮箱换成 GitHub noreply 邮箱。改写后所有提交号都会变。放在打标签之前，是为了不去改写已经发布到 PyPI 和 GitHub Release 的标签；改写后 CI 会在强推时重跑，第 5 步会再跑一次门禁。
 
 1. **停掉其他会话。** 先停止所有会在这个仓库里提交的 Claude 会话和其他工具。确认 `git status` 干净、所有分支都已提交。
 2. **备份：**
@@ -54,49 +97,9 @@
     - `docs/dev/ACCEPTANCE.md` 里写到的提交号是改写前的，不改这些记录；在文件开头加一句：「2026-12 以前的提交号指改写前的历史，对照表见维护者本地的 commit-map」。
     - 提交信息里的短提交号，filter-repo 会自动替换。
 
-## 2. 第一次跑 CI
-
-1. 推送后，在 GitHub 的 Actions 页面看 `CI` 的结果。三个平台、两个 Python 版本，加上 lint 和 browser，都要变绿。
-2. Windows 是第一次跑，失败很可能出在路径、编码或 ffmpeg 安装上。修复后重新提交，不能跳过 Windows。
-3. 把这次 CI 运行的链接记到 `docs/dev/ACCEPTANCE.md`。
-
-## 3. Mac 门禁
-
-在 Mac 上、在要打标签的那个干净提交上运行：
-
-```bash
-sh scripts/release_gate.sh v3.0.0rc1
-```
-
-- 门禁会跑 ruff、mypy、pytest（含覆盖率）、Chrome 工作台回归、冻结回放（不允许出现意外画面，漏图不超过 34 张）和 wheel 构建。
-- 结果在 `.work/release-gate/v3.0.0rc1/summary.txt`，摘要记进 ACCEPTANCE。
-
-另外在 Mac 上做两项手动检查：
-
-- **course2md 实跑：** `mediagist run 一段中文短片.mp4 --asr course2md`，确认转写、阅读版和 `verify` 都正常。
-- **Qwen3 时间戳精度（M1 第 5 项，还没做）：** 选一段有**人工**字幕的中文短片，分别用两个引擎转写，再与人工字幕对比：
-  ```bash
-  mediagist run clip.mp4 -o ts-c2m --asr course2md --language zh --no-ocr
-  mediagist run clip.mp4 -o ts-whisper --asr whisper --language zh --no-ocr
-  python scripts/ts_check.py clip.zh.srt ts-c2m ts-whisper --json .work/ts-check.json
-  ```
-  `ts_check.py` 只统计文字明显对应的句子，报告起点偏差的中位数和 p90。中位数在 0.5 秒以内，才在 README 里继续推荐 course2md；否则在已知限制里写明。结果写进 ACCEPTANCE。
-
-## 4. PyPI 与 GitHub 的一次性配置
-
-1. **PyPI。** 在 PyPI → Your account → Publishing → "Add a new pending publisher" 里填写：
-   - 项目名 `mediagist`
-   - Owner `HongjieRen`
-   - Repository `mediagist`
-   - Workflow `release.yml`
-   - Environment `pypi`
-
-   "Pending publisher" 允许项目还不存在时就配置，不需要 API token。
-2. **GitHub。** 在仓库 Settings → Environments 新建 `pypi`。建议加上 "Required reviewers"（填自己），这样每次发布到 PyPI 前都要手动批准一次。
-
 ## 5. 打 rc 标签
 
-1. **CHANGELOG。** 把 `CHANGELOG.md` 里的 `## 3.0.0rc1 (unreleased)` 改为实际日期，例如 `## 3.0.0rc1 (2026-12-05)`。提交后，在这个提交上重新跑第 3 步的门禁。
+1. **CHANGELOG。** 把 `CHANGELOG.md` 里的 `## 3.0.0rc1 (unreleased)` 改为实际日期，例如 `## 3.0.0rc1 (2026-12-05)`。提交后，在这个提交上重新跑第 2 步的门禁。
 2. **打标签并推送：**
    ```bash
    git tag -a v3.0.0rc1 -m "mediagist 3.0.0rc1"
@@ -128,6 +131,7 @@ sh scripts/release_gate.sh v3.0.0rc1
 
 ## 7. M4 内容验收（用 PyPI 上的 rc）
 
+- 维护者现在就可以挑素材、写清单（不看任何产物）；评审在 rc 上做。
 - 按 `docs/dev/EVAL.md` 准备四段素材：纯 PPT 课程、讲者与 PPT 交替、几乎没有幻灯片，以及一段英文 PPT 讲座。每段 3–10 分钟，都没参与过开发。
 - 每段先写好清单，再看产物。
 - 评审只针对阅读版。云端版看时间决定；不做的话，继续标为实验功能。
@@ -149,15 +153,31 @@ python scripts/clean_install_check.py --spec "mediagist[asr,ocr]" --pre --allow-
 - 不加这个参数时，只验证不需要模型的路径。
 - 发布前可以把 `--spec` 换成 `--wheel dist/….whl --extras asr,ocr`。
 
-另外在浏览器里打开 `reading.html`，在工作台里修订一处，记下截图。Linux 上不带模型的部分已在 2026-12-01 通过（见 ACCEPTANCE）。
+另外在浏览器里打开 `reading.html`，在工作台里修订一处，记下截图。
+
+- **Linux：** 已在 2026-12-01 完成，不带模型和带模型（faster-whisper + PaddleOCR，Python 3.13）两次，见 ACCEPTANCE。
+- **macOS：** 用空缓存，接受重新下载模型。
+- **Windows：** 没有机器，只靠 CI；README 写明 Windows 未做首装验证。
 
 ## 9. 发布 3.0.0
+
+**发布标准（2026-12-01 定）**，全部满足才发 3.0.0：
+
+- CI 三个平台全绿；
+- Mac 门禁通过；
+- M4 阅读版至少 3 类通过（共 4 类），没通过的写进已知限制；
+- Mac 带模型的无缓存首装通过；
+- Linux 不带模型、带模型（faster-whisper + PaddleOCR）的首装都通过；
+- rc 阶段发现的问题都已修复。
+
+云端语义笔记保持实验功能，不阻塞发布。
+
 
 1. 修完 rc 阶段发现的问题。
 2. 把版本号改为 `3.0.0`，`pyproject.toml` 和 `src/mediagist/__init__.py` 两处都要改。
 3. 在 CHANGELOG 加上 `## 3.0.0 (日期)` 一节：先写相对 rc 的变化，再把 rc 那一节的内容并进来。
 4. 更新两份 README：删去「安装候选版」的说明；根据 M4 的结果改写「状态」和「当前限制」。
-5. 在干净提交上跑门禁（第 3 步），通过后打标签并推送：
+5. 在干净提交上跑门禁（第 2 步），通过后打标签并推送：
    ```bash
    git tag -a v3.0.0 -m "mediagist 3.0.0"
    git push origin v3.0.0
