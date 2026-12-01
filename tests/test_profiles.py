@@ -26,6 +26,16 @@ def test_slides_profile_sensitive_scene_threshold_for_fast_flips() -> None:
     assert Config().scenes.min_gap_ms == 500
 
 
+def test_bare_defaults_equal_slides_profile() -> None:
+    # `slides` is the default profile; Config() and Config.load() with a TOML file
+    # (which applies the profile first) must start from the same values.
+    bare = Config()
+    slides = Config().apply_profile("slides")
+    assert bare.profile == "slides"
+    for section in ("scenes", "dedup", "ocr"):
+        assert bare.section(section) == slides.section(section), section
+
+
 def test_unknown_profile_rejected() -> None:
     with pytest.raises(ValueError):
         Config().apply_profile("unknown")
