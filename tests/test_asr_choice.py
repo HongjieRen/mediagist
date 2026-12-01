@@ -120,6 +120,27 @@ def test_detected_english_keeps_the_detector_and_auto_language(monkeypatch, tmp_
     assert host.status_calls == 0
 
 
+def test_detected_language_is_reused_for_the_same_audio(monkeypatch, tmp_path) -> None:
+    host = Host(monkeypatch, whisper="mlx-whisper", c2m=True, detected="zh")
+    audio_file = tmp_path / "a.wav"
+    audio_file.write_bytes(b"audio")
+    cache = tmp_path / "transcript" / "language-detection.json"
+    first = transcribe.choose_provider(_cfg(), audio_file, 600_000, detection_cache=cache)
+    assert first[1] == "zh" and len(host.cuts) == 1 and cache.is_file()
+    again = transcribe.choose_provider(_cfg(), audio_file, 600_000, detection_cache=cache)
+    assert again[0].name == "c2m" and again[1] == "zh"
+    assert len(host.cuts) == 1 and host.whisper_calls == [(None, "mlx-whisper")]  # not loaded again
+    audio_file.write_bytes(b"other audio")  # new audio: detect again
+    transcribe.choose_provider(_cfg(), audio_file, 600_000, detection_cache=cache)
+    assert len(host.cuts) == 2
+    host.detected = "en"
+    audio_file.write_bytes(b"english audio")
+    active, language = transcribe.choose_provider(_cfg(), audio_file, 600_000, detection_cache=cache)
+    assert isinstance(active, FakeWhisper) and language is None
+    active, language = transcribe.choose_provider(_cfg(), audio_file, 600_000, detection_cache=cache)
+    assert isinstance(active, FakeWhisper) and language is None and len(host.cuts) == 3
+
+
 def test_only_course2md_installed_takes_everything(monkeypatch) -> None:
     Host(monkeypatch, whisper=None, c2m=True)
     assert transcribe.choose_provider(_cfg())[0].name == "c2m"
@@ -162,8 +183,9 @@ def test_faster_whisper_wrapper_passes_zh_options(monkeypatch) -> None:
     monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=WhisperModel))
     options = transcribe.default_mlx_whisper_options("zh")
     prov = transcribe.FasterWhisperProvider(Config().transcribe.model, options=options)
-    assert calls[0]["model"] == "large-v3-turbo"
+    assert calls == []  # the model loads on first use, not when the engine is chosen
     segments, language = prov.transcribe(Path("chunk.mp3"), "zh")
+    assert calls[0]["model"] == "large-v3-turbo"
     assert segments == [{"start_ms": 250, "end_ms": 1500, "text": "你好"}] and language == "zh"
     assert calls[-1]["language"] == "zh"
     assert calls[-1]["hallucination_silence_threshold"] == 2.0

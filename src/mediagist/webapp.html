@@ -1529,6 +1529,19 @@ function renderRevisions() {
   renderJobs();
 }
 
+// Job warnings come from the server in English; known ones get Chinese text.
+const JOB_WARNINGS_ZH = {
+  'no audio track; transcription skipped': '视频没有音轨，跳过了语音识别。',
+  'no OCR engine installed; slide text was not read (install the ocr extra, or use Apple Vision on macOS)':
+    '没有安装 OCR 引擎，没有读取画面文字（安装 ocr 组件，或在 macOS 上使用 Apple Vision）。',
+  'semantic notes were kept and are now out of date; rebuild them when you want the model called again':
+    '语义整理版已保留，但已过期；需要再次调用模型时，请点「重新整理」。',
+};
+
+function jobWarning(text) {
+  return LANG === 'zh' && Object.prototype.hasOwnProperty.call(JOB_WARNINGS_ZH, text) ? JOB_WARNINGS_ZH[text] : text;
+}
+
 function renderJobs() {
   const target = document.getElementById('job-list');
   if (!target) return;
@@ -1538,6 +1551,7 @@ function renderJobs() {
       <div class="row"><strong>${esc(job.name || job.id)}</strong><span class="muted">${job.cancel_requested && ['queued','running'].includes(job.status) ? tr('正在取消，当前步骤结束后停止') : esc(job.status)} · ${esc(job.stage || '')}</span></div>
       ${job.summary ? `<div class="muted">${esc(job.summary)}</div>` : ''}
       ${job.error ? `<div class="badge err">${esc(job.error)}</div>` : ''}
+      ${(job.warnings || []).map((text) => `<div class="badge warn">${esc(jobWarning(text))}</div>`).join('')}
       ${['queued','running'].includes(job.status) ? `<button class="action cancel-job" data-id="${esc(job.id)}">${tr('取消')}</button>` : ''}
       ${job.status === 'failed' && job.error_code === 'model_download_required' && job.download ? `<button class="action primary retry-job" data-id="${esc(job.id)}" data-download="1">${tr('下载 {model}（{size}，来自 {source}）并继续', { model: esc(job.download.model), size: esc(job.download.size), source: esc(job.download.source) })}</button>` : ''}
       ${['failed','cancelled'].includes(job.status) && job.error_code !== 'model_download_required' ? `<button class="action retry-job" data-id="${esc(job.id)}">${tr('重试')}</button>` : ''}

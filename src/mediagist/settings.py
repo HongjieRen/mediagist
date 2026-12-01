@@ -138,7 +138,7 @@ def read(cfg: Config, config_file: Path | None = None) -> dict:
             "env_set": bool(env_name and os.environ.get(env_name)),
             "store": str(secrets_path()),
         },
-        "hf_endpoint_env": os.environ.get("HF_ENDPOINT") or None,
+        "hf_endpoint_env": user_hf_endpoint(),
     }
 
 
@@ -221,8 +221,27 @@ def dumps(data: dict[str, Any]) -> str:
     return "\n".join(lines).lstrip("\n") + "\n"
 
 
+# The HF_ENDPOINT value this process set itself, so a later change of the
+# setting (including back to Hugging Face) can replace it; a value the user
+# exported is never touched.
+_applied_endpoint: str | None = None
+
+
+def user_hf_endpoint() -> str | None:
+    """HF_ENDPOINT as the user set it, ignoring the one applied from settings."""
+    value = os.environ.get("HF_ENDPOINT") or None
+    return None if value is not None and value == _applied_endpoint else value
+
+
 def apply_download_source(cfg: Config) -> None:
-    """Point Hugging Face downloads at the configured host unless HF_ENDPOINT is set."""
+    """Point Hugging Face downloads at the configured host unless the user set HF_ENDPOINT."""
+    global _applied_endpoint
+    if user_hf_endpoint() is not None:
+        return
     endpoint = cfg.downloads.hf_endpoint.strip()
-    if endpoint and not os.environ.get("HF_ENDPOINT"):
+    if endpoint:
         os.environ["HF_ENDPOINT"] = endpoint
+        _applied_endpoint = endpoint
+    elif _applied_endpoint is not None:
+        os.environ.pop("HF_ENDPOINT", None)
+        _applied_endpoint = None

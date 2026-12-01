@@ -56,6 +56,33 @@ def test_retranscribe_and_reocr_jobs_keep_the_notes_mode(workspace) -> None:
     assert status == 400
 
 
+def test_rerun_keeps_semantic_notes_instead_of_calling_the_model(
+    workspace, monkeypatch
+) -> None:
+    from tests.test_enrich import FakeProvider, _cfg
+
+    server, base, project, _ = workspace
+    knowledge.build(project, provider=FakeProvider(), cfg=_cfg())
+    status, payload, _ = _post(server, base, "/api/project/reocr",
+                               {"name": project.name, "ocr_provider": "vision"})
+    job = payload["job"]
+    assert status == 200 and job["enrich"] is False and job["keep_semantic"] is True
+    # Asking for it explicitly still rebuilds them.
+    status, payload, _ = _post(server, base, "/api/project/reocr",
+                               {"name": project.name, "ocr_provider": "vision", "enrich": True})
+    assert payload["job"]["enrich"] is True and payload["job"]["keep_semantic"] is False
+
+    manager = serve.JobManager(project.parent, Config())
+    monkeypatch.setattr(ocr_mod, "ocr_project", lambda root, cfg, force=False: None)
+    monkeypatch.setattr(manager, "_finish", lambda *args: pytest.fail("notes must not be rebuilt"))
+    before = (project / "knowledge/knowledge.json").read_bytes()
+    job = {"kind": "reocr", "project": str(project), "name": project.name,
+           "ocr_provider": "vision", "force": True, "enrich": False, "keep_semantic": True}
+    manager._run(job)
+    assert (project / "knowledge/knowledge.json").read_bytes() == before
+    assert "out of date" in job["warnings"][0]
+
+
 def test_retranscribe_job_keeps_project_chunking_and_switches_engine(
     evidence_project: Path, monkeypatch
 ) -> None:
@@ -136,3 +163,19 @@ def test_doctor_endpoint(workspace) -> None:
     server, base, _, _ = workspace
     status, payload, _ = _call(base, "/api/doctor", token=server.token)
     assert status == 200 and {item["id"] for item in payload["checks"]} >= {"ffmpeg", "whisper", "ocr"}
+
+
+def test_job_warnings_known_to_the_workspace_match_the_server() -> None:
+    import inspect
+    import re
+
+    from mediagist import pipeline
+
+    page = (Path(serve.__file__).parent / "webapp.html").read_text(encoding="utf-8")
+    table = page.split("const JOB_WARNINGS_ZH = {", 1)[1].split("};", 1)[0]
+    keys = re.findall(r"^\s*'([^']+)':", table, re.M)
+    sources = inspect.getsource(pipeline) + inspect.getsource(serve)
+    flat = re.sub(r'"\s+"', "", sources)  # join implicitly concatenated literals
+    assert len(keys) == 3
+    for key in keys:
+        assert key in flat, key

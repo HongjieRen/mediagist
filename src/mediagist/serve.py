@@ -72,7 +72,8 @@ class JobManager:
 
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix(".tmp")
+        # A unique name: two servers on one root must not rename each other's file.
+        temporary = self.path.with_name(f"{self.path.stem}.{secrets.token_hex(4)}.tmp")
         temporary.write_text(
             json.dumps(self.jobs, ensure_ascii=False, indent=2), encoding="utf-8"
         )
@@ -265,7 +266,7 @@ class JobManager:
                     progress=lambda message: self._update(job, stage=message),
                 )
             check_cancelled(lambda: bool(job.get("cancel_requested")))
-            self._finish(project_dir, cfg, provider)
+            self._finish_rerun(job, project_dir, cfg, provider)
         elif job["kind"] == "reocr":
             pipeline.inherit_project_config(cfg, project_dir, ("ocr",))
             if job.get("ocr_provider"):
@@ -273,7 +274,7 @@ class JobManager:
             self._update(job, stage="reading slides")
             ocr_mod.ocr_project(project_dir, cfg, force=bool(job.get("force")))
             check_cancelled(lambda: bool(job.get("cancel_requested")))
-            self._finish(project_dir, cfg, provider)
+            self._finish_rerun(job, project_dir, cfg, provider)
         elif job["kind"] == "reading_hd_ocr":
             cfg = self.cfg.model_copy(deep=True)
             if job.get("ocr_provider"):
@@ -308,7 +309,7 @@ class JobManager:
         report = verify_mod.verify(project_dir)
         if not report.ok:
             raise RuntimeError("verification failed: " + "; ".join(report.errors[:5]))
-        self._update(job, stage="done", warnings=report.warnings)
+        self._update(job, stage="done", warnings=[*job.get("warnings", []), *report.warnings])
 
     def _finish(self, project_dir: Path, cfg: Config, provider) -> None:
         def cancelled() -> bool:
@@ -321,11 +322,35 @@ class JobManager:
         self._update_current(stage="writing exports")
         export.export_all(project_dir)
 
+    def _finish_rerun(self, job: dict, project_dir: Path, cfg: Config, provider) -> None:
+        if not job.get("keep_semantic"):
+            self._finish(project_dir, cfg, provider)
+            return
+        self._update(job, stage="writing exports")
+        pipeline.refresh_reading(project_dir)
+        self._update(job, warnings=[
+            "semantic notes were kept and are now out of date; "
+            "rebuild them when you want the model called again"
+        ])
+
     def _update_current(self, **changes: Any) -> None:
         # Called from the worker thread; the active job is tracked by _worker.
         current = getattr(self, "_active", None)
         if current is not None:
             self._update(current, **changes)
+
+
+def _rerun_notes(project_dir: Path, requested: Any) -> dict[str, bool]:
+    """How a re-run of ASR/OCR treats the notes.
+
+    Evidence-only notes are rebuilt.  Semantic notes are kept and only the
+    reading view is refreshed: rebuilding them would call the model (and
+    upload the material) again, which needs an explicit request.
+    """
+    if requested is not None:
+        return {"enrich": bool(requested), "keep_semantic": False}
+    enriched = _current_mode_enriched(project_dir, None)
+    return {"enrich": False, "keep_semantic": enriched}
 
 
 def _current_mode_enriched(project_dir: Path, requested: Any) -> bool:
@@ -919,7 +944,7 @@ class Handler(BaseHTTPRequestHandler):
                     "asr_language": str(payload.get("asr_language") or "") or None,
                     "subtitles": subtitles_raw or None,
                     "rolling_vtt": bool(payload.get("rolling_vtt")),
-                    "enrich": _current_mode_enriched(project_dir, payload.get("enrich")),
+                    **_rerun_notes(project_dir, payload.get("enrich")),
                 })
                 self._json({"job": job})
                 return
@@ -934,7 +959,7 @@ class Handler(BaseHTTPRequestHandler):
                     "name": project_dir.name,
                     "ocr_provider": ocr_provider,
                     "force": bool(payload.get("force", True)),
-                    "enrich": _current_mode_enriched(project_dir, payload.get("enrich")),
+                    **_rerun_notes(project_dir, payload.get("enrich")),
                 })
                 self._json({"job": job})
                 return

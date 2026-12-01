@@ -20,7 +20,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
-from typing import Callable, Protocol
+from typing import Any, Callable, Protocol
 
 from . import asr_course2md, downloads
 from . import audio as audio_mod
@@ -180,7 +180,14 @@ class FasterWhisperProvider:
             raise TranscriptError(
                 "hallucination_silence_threshold requires word_timestamps=True"
             )
-        self._whisper = WhisperModel(self.model, device="auto", compute_type="default")
+        self._model_class = WhisperModel
+        self._loaded: Any = None  # loaded on first use, not when chosen
+
+    @property
+    def _whisper(self) -> Any:
+        if self._loaded is None:
+            self._loaded = self._model_class(self.model, device="auto", compute_type="default")
+        return self._loaded
 
     def fingerprint_meta(self) -> dict[str, object]:
         meta: dict[str, object] = {"backend": "faster-whisper"}
@@ -279,11 +286,24 @@ def _detect_window(duration_ms: int | None) -> tuple[float, float]:
     return start, start + DETECT_SECONDS
 
 
+def _read_detection(cache: Path, key: dict[str, object]) -> tuple[bool, str | None]:
+    """(found, language) from an earlier detection on the same audio and engine."""
+    try:
+        record = json.loads(cache.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False, None
+    if not isinstance(record, dict) or record.get("key") != key:
+        return False, None
+    language = record.get("language")
+    return True, language if isinstance(language, str) else None
+
+
 def choose_provider(
     cfg: Config,
     audio_path: Path | None = None,
     duration_ms: int | None = None,
     progress: Callable[[str], None] | None = None,
+    detection_cache: Path | None = None,
 ) -> tuple[AsrProvider, str | None]:
     """Pick the engine and the language passed to it.
 
@@ -291,6 +311,8 @@ def choose_provider(
     to Whisper with the Chinese anti-hallucination options; other languages go
     to Whisper.  With ``language = "auto"`` Whisper first detects the language
     on a 30 s sample.  When only course2md is installed it takes everything.
+    ``detection_cache`` keeps that result, so re-running a finished project
+    does not load Whisper again just to detect the same language.
     """
     name = cfg.transcribe.provider.strip().lower()
     language = _language(cfg)
@@ -329,25 +351,37 @@ def choose_provider(
         if c2m_ready():
             return _course2md(cfg), None
         return _whisper(cfg, None), None  # raises the install hint
-    detector = _whisper(cfg, None, backend)
+    detector: AsrProvider | None = None
     detected: str | None = None
-    detect = getattr(detector, "detect_language", None)
-    if audio_path is not None and callable(detect):
-        if progress is not None:
-            progress("detecting the spoken language")
-        start, end = _detect_window(duration_ms)
-        try:
-            with tempfile.TemporaryDirectory(prefix="mediagist-lang-") as tmp:
-                sample = Path(tmp) / "sample.wav"
-                audio_mod.cut_sample(audio_path, sample, start, end - start)
-                detected = detect(sample)
-        except Exception as exc:
-            raise TranscriptError(f"language detection failed: {exc}") from exc
+    start, end = _detect_window(duration_ms)
+    key: dict[str, object] | None = None
+    found = False
+    if audio_path is not None and detection_cache is not None:
+        key = {
+            "audio_sha256": file_hash(audio_path), "window": [start, end],
+            "backend": backend, "model": cfg.transcribe.model,
+        }
+        found, detected = _read_detection(detection_cache, key)
+    if not found:
+        detector = _whisper(cfg, None, backend)
+        detect = getattr(detector, "detect_language", None)
+        if audio_path is not None and callable(detect):
+            if progress is not None:
+                progress("detecting the spoken language")
+            try:
+                with tempfile.TemporaryDirectory(prefix="mediagist-lang-") as tmp:
+                    sample = Path(tmp) / "sample.wav"
+                    audio_mod.cut_sample(audio_path, sample, start, end - start)
+                    detected = detect(sample)
+            except Exception as exc:
+                raise TranscriptError(f"language detection failed: {exc}") from exc
+            if detection_cache is not None and key is not None:
+                checkpoint.atomic_write_json(detection_cache, {"key": key, "language": detected})
     if _is_zh(detected):
         if c2m_ready():
             return _course2md(cfg), "zh"
         return _whisper(cfg, "zh", backend), "zh"
-    return detector, None
+    return detector or _whisper(cfg, None, backend), None
 
 
 def resolve_provider(cfg: Config) -> AsrProvider:
@@ -580,7 +614,8 @@ def transcribe_project(
         active, language = provider, _language(cfg)
     else:
         active, language = choose_provider(
-            cfg, audio_path, evidence.audio.duration_ms, progress=progress
+            cfg, audio_path, evidence.audio.duration_ms, progress=progress,
+            detection_cache=project_root / "transcript" / "language-detection.json",
         )
     fingerprint = stage_fingerprint(
         source=evidence.source,

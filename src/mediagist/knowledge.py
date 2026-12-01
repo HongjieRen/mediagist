@@ -672,7 +672,9 @@ def build(
                 f"({', '.join(lost[:5])}); save them as revisions, or use --force "
                 "to back up and replace them."
             )
-        if force:
+        if force or previous.mode == "enriched":
+            # Semantic notes cost a model call to make again: keep a copy whenever
+            # they are replaced, including by an evidence-only rebuild.
             checkpoint.backup(project_root, knowledge_path, "knowledge")
 
         # Older packages lack generated_title; existing revision originals provide it.

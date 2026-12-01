@@ -87,6 +87,24 @@ def test_download_source_never_overrides_hf_endpoint(monkeypatch) -> None:
     settings.apply_download_source(cfg)
     assert os.environ["HF_ENDPOINT"] == "https://hf-mirror.com"
     assert downloads.hf_source() == "https://hf-mirror.com"
+    # Applied by us, so it is not reported as the user's own variable...
+    assert settings.read(cfg)["hf_endpoint_env"] is None
+    # ...and switching back to Hugging Face removes it again.
+    cfg.downloads.hf_endpoint = ""
+    settings.apply_download_source(cfg)
+    assert "HF_ENDPOINT" not in os.environ
+    assert downloads.hf_source() == "https://huggingface.co"
+
+
+def test_hf_cache_dir_follows_huggingface_hub(tmp_path: Path, monkeypatch) -> None:
+    for name in ("HF_HUB_CACHE", "HF_HOME", "XDG_CACHE_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    assert downloads.hf_cache_dir() == tmp_path / "xdg" / "huggingface" / "hub"
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    assert downloads.hf_cache_dir() == tmp_path / "hf" / "hub"
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
+    assert downloads.hf_cache_dir() == tmp_path / "hub"
 
 
 def test_whisper_download_needs_consent(tmp_path: Path, monkeypatch) -> None:

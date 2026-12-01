@@ -37,6 +37,8 @@ published.
   Linux and Windows. The `asr` extra installs the right one for your platform.
 - Download source setting: Hugging Face or hf-mirror.com. `HF_ENDPOINT` takes
   precedence.
+- The detected language is saved with the project, so re-running a finished
+  project does not load Whisper again just to detect it.
 
 ### One pipeline, two entry points
 
@@ -56,6 +58,12 @@ published.
   another language, or a subtitle file) or OCR. Saved revisions are kept.
 - **Automatic refresh.** Evidence notes rebuild automatically after an edit.
   Semantic notes are only marked out of date.
+- **Semantic notes are kept.** Re-running speech recognition or OCR keeps them,
+  marks them out of date and refreshes the reading view. The model is called again
+  only when you ask to rebuild. Whenever they are replaced, a copy goes to
+  `backups/`.
+- **Job warnings.** Warnings such as "no OCR engine installed" now appear on the
+  job.
 - **First-run checks.** These are the same checks as `mediagist doctor`, with
   install hints.
 - **Retry.** Failed and cancelled jobs can be retried.

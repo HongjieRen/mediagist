@@ -20,8 +20,9 @@ def _isolated_user_state(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
     monkeypatch.setenv("APPDATA", str(config_home))
     monkeypatch.delenv("HF_ENDPOINT", raising=False)
-    from mediagist import downloads
+    from mediagist import downloads, settings
 
+    monkeypatch.setattr(settings, "_applied_endpoint", None)
     # Tests never download; treat every Whisper model as already cached.
     monkeypatch.setattr(downloads, "whisper_cached", lambda backend, model: True)
 

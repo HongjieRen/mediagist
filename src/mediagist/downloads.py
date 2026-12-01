@@ -14,7 +14,6 @@ from pathlib import Path
 
 from .config import Config
 
-HF_HOME_DEFAULT = Path.home() / ".cache" / "huggingface"
 # Sizes are shown to the user before they agree; unknown models say so.
 KNOWN_SIZES = {
     "mlx-community/whisper-large-v3-turbo": "about 1.6 GB",
@@ -52,8 +51,11 @@ def hf_source() -> str:
 def hf_cache_dir() -> Path:
     if os.environ.get("HF_HUB_CACHE"):
         return Path(os.environ["HF_HUB_CACHE"])
-    home = Path(os.environ["HF_HOME"]) if os.environ.get("HF_HOME") else HF_HOME_DEFAULT
-    return home / "hub"
+    if os.environ.get("HF_HOME"):
+        return Path(os.environ["HF_HOME"]) / "hub"
+    # huggingface_hub's own default: $XDG_CACHE_HOME/huggingface, else ~/.cache/huggingface
+    cache = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(cache) / "huggingface" / "hub"
 
 
 def hf_repo_cached(repo_id: str) -> bool:

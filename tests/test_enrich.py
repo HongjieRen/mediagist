@@ -364,3 +364,15 @@ def test_enrich_defaults_and_v6_prompt() -> None:
 def test_title_candidate_skips_courtesy_headings() -> None:
     ocr_text = "致谢\n感谢聆听\nTHANK YOU·Q & A\n从一道订单题，走完四篇论文的查询链路"
     assert knowledge._title_candidate(ocr_text) == "从一道订单题，走完四篇论文的查询链路"
+
+
+def test_rebuilding_semantic_notes_keeps_a_backup(evidence_project: Path) -> None:
+    root = evidence_project
+    knowledge.build(root, provider=FakeProvider(), cfg=_cfg())
+    enriched = (root / "knowledge/knowledge.json").read_bytes()
+    package = knowledge.build(root, cfg=_cfg())  # evidence-only rebuild replaces them
+    assert package.mode == "skeleton"
+    backups = list((root / "backups").glob("knowledge-*.json"))
+    assert [path.read_bytes() for path in backups] == [enriched]
+    knowledge.build(root, cfg=_cfg(), force=True)  # skeleton over skeleton: only force backs up
+    assert len(list((root / "backups").glob("knowledge-*.json"))) == 2

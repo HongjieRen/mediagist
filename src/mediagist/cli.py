@@ -790,7 +790,7 @@ def verify(project_dir: Path = typer.Argument(..., help="Output directory to che
 
 
 @app.command()
-def doctor() -> None:
+def doctor(config_file: Optional[Path] = typer.Option(None, "--config", "-c")) -> None:
     """Report available media tools and optional model providers."""
     table = Table(title=f"mediagist {__version__} · environment")
     table.add_column("Check")
@@ -818,7 +818,7 @@ def doctor() -> None:
     from . import doctor as doctor_mod
     from .settings import apply_download_source
 
-    cfg = Config.load()
+    cfg = Config.load(config_file)
     apply_download_source(cfg)
     report = doctor_mod.summary(doctor_mod.checks(cfg))
     ready = Table(title="Readiness (same checks as the workspace first-run guide)")
