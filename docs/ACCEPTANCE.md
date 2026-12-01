@@ -620,3 +620,23 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
   - `replay exit=0`（2s）：`windows=15, unexpected=0, missing=34, structural_errors=0`。
   - `wheel exit=0`（0s）：`tree unchanged`。
 - **构件：** `dist/mediagist-2.0.0-py3-none-any.whl`，SHA-256 `709c80e2613238154c3c945205e44bcc180b24ba23e6eba60463760ff351671b`。
+
+
+## 2.1.0 正式版门禁
+
+**可交付范围：** 在 `2.0.0` 云端纯文本 `--enrich` 基础上，新增可配置的 **`text`（纯文本，默认） / `multimodal`（图文多模态）** 双输入模式，打通 TOML、CLI 与本地工作台三端，并保持原转写只读与审计日志零 base64。
+
+- **关键改动与实测验证：**
+  - **图片预处理与分级核验**（`enrich_images.py`、`enrich.py`、`knowledge.py`）：单次请求按 `slide_id` 去重、长边缩放至 `1280px`、均匀抽样上限 `8` 张；优先要求口播/OCR 逐字引文，仅对实际随请求发出的关键帧允许 `quote_kind="visual"`（「画面读图」），清晰读图可带 `画面读图` 徽标进入总览。
+  - **不支持图片时自动降级**：若模型端点拒绝 `image_url`（HTTP 400/422），自动降级为纯文本重试并记录 `enrichment_vision_fallback` 警告。
+  - **Kimi (`Kimi Latest`) `text` vs `multimodal` 实测对比**：
+    - `slides-xiyan`（`multimodal`）：`93.71s`，发送 7 张 `1280x720` 关键帧，**15/15** 全部采纳且均为 `supported`，成功从截图补回被 400 字 OCR 截断的 `Table VIII·BIRD dev EX` 数值（`70.21→73.34`）及值检索四步漏斗第 4 步 `余弦+阈值精筛`，`verify` 通过。
+    - `lecture-seal`（`multimodal`）：`52.76s`，发送 5 张 `1280x720` 关键帧，**11/12** 采纳（1 条 `quote_not_found`），通过 `visual` 补回 `slide_0002` 五类进化与代表论文映射，`verify` 通过。
+    - 两次实测 `enrich/call_0001.request.json` 均只记录图片元信息（无 base64），原始 `transcript.json` SHA-256 不变。
+- **门禁结果（2026-12-01，Mac，在 `a370cd2` 上运行，标签 `v2.1.0` 指向该提交，汇总见 `.work/release-gate/v2.1.0/summary.txt`）：**
+  - `ruff exit=0`（0s）；`mypy exit=0`（1s）。
+  - `pytest exit=0`（48s）：**440 passed**，总覆盖率 **87.84%**（门槛 80%）。
+  - `chrome exit=0`（18s）：系统 Chrome 工作台与离线导出回归通过。
+  - `replay exit=0`（2s）：`windows=15, unexpected=0, missing=34, structural_errors=0`。
+  - `wheel exit=0`（1s）：`tree unchanged`。
+- **构件：** `dist/mediagist-2.1.0-py3-none-any.whl`，SHA-256 `f973b02e28e9e49a4382388174f3ddb9ccf65d6a8fa33fb5ae12cba57e5e053a`。
