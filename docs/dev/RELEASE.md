@@ -74,7 +74,13 @@ sh scripts/release_gate.sh v3.0.0rc1
 另外在 Mac 上做两项手动检查：
 
 - **course2md 实跑：** `mediagist run 一段中文短片.mp4 --asr course2md`，确认转写、阅读版和 `verify` 都正常。
-- **Qwen3 时间戳精度（M1 第 5 项，还没做）：** 选一段有人工字幕的中文短片，对比 course2md 和 Whisper turbo 的分段起止时间与人工字幕的偏差。中位数在 0.5 秒以内，才在 README 里继续推荐 course2md；否则在已知限制里写明。
+- **Qwen3 时间戳精度（M1 第 5 项，还没做）：** 选一段有**人工**字幕的中文短片，分别用两个引擎转写，再与人工字幕对比：
+  ```bash
+  mediagist run clip.mp4 -o ts-c2m --asr course2md --language zh --no-ocr
+  mediagist run clip.mp4 -o ts-whisper --asr whisper --language zh --no-ocr
+  python scripts/ts_check.py clip.zh.srt ts-c2m ts-whisper --json .work/ts-check.json
+  ```
+  `ts_check.py` 只统计文字明显对应的句子，报告起点偏差的中位数和 p90。中位数在 0.5 秒以内，才在 README 里继续推荐 course2md；否则在已知限制里写明。结果写进 ACCEPTANCE。
 
 ## 4. PyPI 与 GitHub 的一次性配置
 
@@ -127,12 +133,21 @@ sh scripts/release_gate.sh v3.0.0rc1
 
 ## 8. M5 三平台无缓存首装
 
-在 macOS、Linux、Windows 上各做一次：
+在 macOS、Linux、Windows 上各运行一次 `scripts/clean_install_check.py`。它会：
 
-1. 新建一个 venv，只从 PyPI 的 rc（或这次构建的 wheel）安装。
-2. 把模型缓存指向一个空目录，例如运行 `export HF_HOME=$(mktemp -d)`。
-3. 依次走完：`mediagist doctor` → `mediagist run 短片.mp4`（会先询问是否下载模型）→ 打开 `reading.html` → 在工作台里修订一处 → 导出 → `mediagist verify`。
-4. 记录每一步的耗时、问题和截图，写进 ACCEPTANCE。
+- 新建 venv，并让 HOME、配置目录和模型缓存都指向空目录；
+- 依次走完 `doctor` → `run --subtitles` → 再跑一次（应当复用已完成的阶段）→ `run --asr none` → `revisions replace` → `export` → `verify` → `serve`（检查页面和 `/api/doctor`）；
+- 把结果写进 `summary.md` 和 `summary.json`。
+
+```bash
+python scripts/clean_install_check.py --spec "mediagist[asr,ocr]" --pre --allow-downloads --video 短片.mp4
+```
+
+- `--allow-downloads` 表示同意把模型下载到空缓存里（Whisper turbo 约 1.6 GB），并跑真实的语音识别和 OCR。
+- 不加这个参数时，只验证不需要模型的路径。
+- 发布前可以把 `--spec` 换成 `--wheel dist/….whl --extras asr,ocr`。
+
+另外在浏览器里打开 `reading.html`，在工作台里修订一处，记下截图。Linux 上不带模型的部分已在 2026-12-01 通过（见 ACCEPTANCE）。
 
 ## 9. 发布 3.0.0
 
