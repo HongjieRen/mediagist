@@ -584,3 +584,19 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
   - `replay exit=0`（1s）：`windows=15, unexpected=0, missing=34, structural_errors=0`。
   - `wheel exit=0`（1s）：`tree unchanged`。
 - **构件：** `dist/mediagist-1.1.0-py3-none-any.whl`，SHA-256 `05526e3e21ab153cb3b9753d15c36916e51d2bc6e78fa40acc616949c0a44819`。
+
+
+## 1.2.0 正式版门禁
+
+**可交付范围：** 在 `1.1.0` 基础上新增阅读版高频效率能力（全片术语一键批量替换与整批撤销、段落标星/书签笔记及重点汇总导出），全部复用 `revisions/revisions.json` 稳定身份存储，原始转写保持只读。
+
+- **新增功能与验证：**
+  - **全片术语批量替换**：`revisions.preview_transcript_replace` / `apply_transcript_replace` / `delete_batch`、CLI `revisions replace` / `undo-batch`、工作台 `#reading-batch-bar`（预览命中、全片替换、撤销本批）；单测验证命中预览、不改原始 `transcript.json`、整批撤销还原。
+  - **段落标星与书签笔记**：`kind="bookmark"` 稳定挂载至句段身份，`reading.ReadingMember` 附带 `starred` / `bookmark_note` / `bookmark_id`，`reading.md` 顶部生成 `## 重点书签`，离线 `reading.html` 与工作台均支持「只看标星」过滤；重建知识与阅读版不丢书签且无 `revision_orphaned`。
+- **门禁结果（2026-12-01，Mac，在 `86e9ad9` 上运行，标签 `v1.2.0` 指向该提交，汇总见 `.work/release-gate/v1.2.0/summary.txt`）：**
+  - `ruff exit=0`（0s）；`mypy exit=0`（0s）。
+  - `pytest exit=0`（47s）：**432 passed**，总覆盖率 **87.69%**（门槛 80%）。
+  - `chrome exit=0`（18s）：系统 Chrome 工作台与离线导出回归通过。
+  - `replay exit=0`（3s）：`windows=15, unexpected=0, missing=34, structural_errors=0`。
+  - `wheel exit=0`（0s）：`tree unchanged`。
+- **构件：** `dist/mediagist-1.2.0-py3-none-any.whl`，SHA-256 `13fb1efb9d57fb6f37f33fb55602c7d1dce3f29358f6375441ae5f071db877ed`。
