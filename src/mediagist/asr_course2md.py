@@ -66,7 +66,7 @@ def probe_version(binary: Path) -> str:
     """Return ``X.Y.Z`` from ``course2md --version``; reject unsupported majors."""
     try:
         proc = subprocess.run(
-            [str(binary), "--version"], capture_output=True, text=True, timeout=30
+            [str(binary), "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise Course2mdError(f"cannot run {binary} --version: {exc}") from exc

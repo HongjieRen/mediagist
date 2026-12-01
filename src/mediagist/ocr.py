@@ -290,7 +290,7 @@ def ocr_project(
                 payload["engine_options"] = engine_options
             target = output_dir / f"{slide.slide_id}.json"
             checkpoint.atomic_write_json(target, payload)
-            index[slide.slide_id] = str(target.relative_to(project_root))
+            index[slide.slide_id] = target.relative_to(project_root).as_posix()
             if not text:
                 warnings.append(
                     QualityIssue(
@@ -428,7 +428,7 @@ def _sample_match(
     tile_changed = _has_changed_tile(ref_sig, hd_sig)
     same = ratio <= _changed_ratio_threshold(evidence) and not tile_changed
     return {
-        "reference": str(reference.relative_to(project_root)),
+        "reference": reference.relative_to(project_root).as_posix(),
         "ratio": round(ratio, 6),
         "tile_changed": tile_changed,
         "same": same,
@@ -495,7 +495,7 @@ def ocr_frame(
     evidence: EvidenceManifest = manifest.load(project_root)
     slide = _find_slide_for_moment(evidence, at_ms, slide_id)
     frame_path, match = _ensure_hd_frame(project_root, evidence, slide, at_ms)
-    rel_file = str(frame_path.relative_to(project_root))
+    rel_file = frame_path.relative_to(project_root).as_posix()
     image_hash = file_hash(frame_path)
     target = project_root / FRAME_OCR_DIR / f"frame_{at_ms:08d}.json"
     expected_engine = provider.name if provider is not None else _expected_engine_name(cfg)

@@ -171,7 +171,7 @@ def cluster(
             {
                 "slide_id": slide_id,
                 "ts_ms": representative["ts_ms"],
-                "thumbnail": str(destination.relative_to(project_root)),
+                "thumbnail": destination.relative_to(project_root).as_posix(),
                 "occurrences": occurrences,
             }
         )

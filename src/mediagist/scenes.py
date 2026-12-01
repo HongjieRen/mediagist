@@ -28,7 +28,7 @@ def _run(args: list[str]) -> subprocess.CompletedProcess:
     result = subprocess.run(
         ["ffmpeg", "-hide_banner", "-nostdin", "-y", *args],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
     )
     if result.returncode != 0:
         detail = " | ".join((result.stderr or "").strip().splitlines()[-5:])
@@ -133,7 +133,7 @@ def _small_frame_at(video_path: Path, ts_ms: int, destination: Path, scale: int)
             str(destination),
         ],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
     )
     return result.returncode == 0 and destination.is_file() and destination.stat().st_size > 0
 
@@ -163,7 +163,7 @@ def extract_frame(
         "yuvj420p",
         str(destination),
     ]
-    result = subprocess.run(args, capture_output=True, text=True)
+    result = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace")
     return result.returncode == 0 and destination.is_file() and destination.stat().st_size > 0
 
 
@@ -231,15 +231,15 @@ def detect(
     for index, candidate in enumerate(unique):
         destination = new_raw / f"{candidate['ts_ms']:012d}_{index:04d}.jpg"
         shutil.copy2(candidate["source"], destination)
-        candidate["thumbnail"] = str(destination.relative_to(project_root))
+        candidate["thumbnail"] = destination.relative_to(project_root).as_posix()
 
     _replace_directory(new_raw, slides_dir / "raw")
     shutil.rmtree(work, ignore_errors=True)
 
     for candidate in unique:
-        candidate["thumbnail"] = str(
+        candidate["thumbnail"] = (
             (slides_dir / "raw" / Path(candidate["thumbnail"]).name).relative_to(project_root)
-        )
+        ).as_posix()
         candidate.pop("source", None)
 
     if len(unique) == 0:

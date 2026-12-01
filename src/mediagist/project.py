@@ -239,7 +239,7 @@ def _representative_stage(
         destination = unique_new / f"{slide['slide_id']}_{slide['ts_ms']:012d}.jpg"
         ok = scenes.extract_frame(video, slide["ts_ms"], destination)
         if ok:
-            slide["file"] = str((unique_dir / destination.name).relative_to(root))
+            slide["file"] = (unique_dir / destination.name).relative_to(root).as_posix()
             slide["status"] = "ok"
         return slide, ok
 
@@ -257,7 +257,7 @@ def _representative_stage(
         if fallback.is_file():
             destination = unique_new / f"{slide['slide_id']}_{slide['ts_ms']:012d}.jpg"
             shutil.copy2(fallback, destination)
-            slide["file"] = str((unique_dir / destination.name).relative_to(root))
+            slide["file"] = (unique_dir / destination.name).relative_to(root).as_posix()
             slide["status"] = "missing"
             warnings.append(
                 f"full-resolution frame failed for {slide['slide_id']}; using low-resolution fallback"

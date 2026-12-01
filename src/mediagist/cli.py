@@ -301,7 +301,7 @@ def info(video: Path = typer.Argument(..., help="Input video file")) -> None:
             str(video),
         ],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
     )
     if result.returncode != 0:
         _handle(RuntimeError(result.stderr.strip() or "ffprobe failed"))

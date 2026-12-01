@@ -250,7 +250,7 @@ def ensure_vision_binary() -> Path:
                     str(bin_path),
                 ],
                 capture_output=True,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
             )
             if proc.returncode != 0:
                 detail = " | ".join((proc.stderr or proc.stdout or "").strip().splitlines()[-5:])
@@ -283,7 +283,7 @@ class AppleVisionOcrProvider:
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                text=True,
+                text=True, encoding="utf-8", errors="replace",
                 bufsize=1,
             )
         return self._proc

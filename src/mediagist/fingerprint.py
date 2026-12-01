@@ -66,7 +66,7 @@ def probe_media(path: Path) -> dict[str, Any]:
             str(path),
         ],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
     )
     if result.returncode != 0:
         raise MediaProbeError(result.stderr.strip() or f"ffprobe failed for {path}")

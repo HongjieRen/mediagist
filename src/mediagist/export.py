@@ -40,7 +40,7 @@ def _video_relative(evidence: EvidenceManifest, export_dir: Path) -> str:
         relative = os.path.relpath(evidence.source.path, export_dir)
     except ValueError:
         return Path(evidence.source.path).as_uri()
-    return quote(relative)
+    return quote(relative.replace(os.sep, "/"))
 
 
 def _slide_relative(slide_file: str) -> str:

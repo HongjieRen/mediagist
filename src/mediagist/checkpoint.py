@@ -115,7 +115,7 @@ def open_run(
             "--force to back up manifest.json and rebuild."
         )
     if manifest.exists() and force:
-        atomic_write_json(root / "manifest.previous.json", json.loads(manifest.read_text()))
+        atomic_write_json(root / "manifest.previous.json", json.loads(manifest.read_text(encoding="utf-8")))
 
     state = RunState(source=source, config_hash=stable_hash(config))
     save(root, state)
@@ -158,7 +158,7 @@ def artifacts_for(root: Path, paths: list[Path]) -> list[OutputArtifact]:
             stat = path.stat()
             artifacts.append(
                 OutputArtifact(
-                    path=str(path.relative_to(root)),
+                    path=path.relative_to(root).as_posix(),
                     size_bytes=stat.st_size,
                     mtime_ns=stat.st_mtime_ns,
                     content_hash=file_hash(path),
@@ -170,7 +170,7 @@ def artifacts_for(root: Path, paths: list[Path]) -> list[OutputArtifact]:
                     stat = child.stat()
                     artifacts.append(
                         OutputArtifact(
-                            path=str(child.relative_to(root)),
+                            path=child.relative_to(root).as_posix(),
                             size_bytes=stat.st_size,
                             mtime_ns=stat.st_mtime_ns,
                             content_hash=file_hash(child),

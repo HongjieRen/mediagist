@@ -30,7 +30,7 @@ def _ffmpeg(args: list[str], *, capture: bool = True) -> subprocess.CompletedPro
     result = subprocess.run(
         ["ffmpeg", "-hide_banner", "-nostdin", "-y", *args],
         capture_output=capture,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
     )
     if result.returncode != 0:
         message = (result.stderr or "").strip().splitlines()[-5:]
@@ -51,7 +51,7 @@ def probe_duration_ms(path: Path) -> int:
             str(path),
         ],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
     )
     try:
         return seconds_to_ms(float(result.stdout.strip())) or 0
@@ -91,7 +91,7 @@ def _silence_intervals(audio_path: Path, cfg: AudioConfig) -> list[Interval]:
             "-",
         ],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
     )
     if result.returncode != 0:
         raise AudioError((result.stderr or "silencedetect failed").strip().splitlines()[-1])
@@ -185,7 +185,7 @@ def extract(
     checkpoint.atomic_write_json(audio_dir / "speech_intervals.json", summary)
 
     info = AudioInfo(
-        file=str(audio_path.relative_to(project_root)),
+        file=audio_path.relative_to(project_root).as_posix(),
         duration_ms=duration_ms,
         sample_rate=cfg.sample_rate,
         bitrate=cfg.bitrate,
@@ -321,7 +321,7 @@ def make_chunks(
         chunks.append(
             {
                 "index": index,
-                "file": str(destination.relative_to(project_root)),
+                "file": destination.relative_to(project_root).as_posix(),
                 "start_ms": start_ms,
                 "end_ms": end_ms,
                 "content_hash": file_hash(destination),
