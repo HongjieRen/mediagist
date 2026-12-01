@@ -51,7 +51,8 @@ mediagist 按画面变化和讲话内容切分本地视频，生成阅读版：�
 pipx install "mediagist[asr,ocr]"      # 或：uv tool install "mediagist[asr,ocr]"
 ```
 
-PyPI 包随 3.0.0 发布。在那之前，请从源码目录安装：`pipx install ".[asr,ocr]"`。
+3.0.0 正式发布前，要安装候选版，pipx 加 `--pip-args=--pre`（uv 加
+`--prerelease=allow`），或从源码目录安装：`pipx install ".[asr,ocr]"`。
 
 可选组件：`asr` 安装 Whisper turbo（Apple Silicon 上用 MLX，其他平台用
 faster-whisper），`ocr` 安装 PaddleOCR，`terms` 增加基于拼音的术语建议。不装 `asr`

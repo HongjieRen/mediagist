@@ -2,7 +2,7 @@
 
 Turn a long lecture video into a **concise study handbook you can check and correct**.
 
-[中文说明](README.zh-CN.md)
+[中文说明](https://github.com/HongjieRen/mediagist/blob/main/README.zh-CN.md)
 
 mediagist splits a local video by what is on screen and what is said, and builds a
 reading view: each section shows its slide, the transcript under it and the text
@@ -58,8 +58,8 @@ Python 3.10 or newer and [ffmpeg](https://ffmpeg.org) are required.
 pipx install "mediagist[asr,ocr]"      # or: uv tool install "mediagist[asr,ocr]"
 ```
 
-The PyPI package is published with 3.0.0. Until then, install from a clone:
-`pipx install ".[asr,ocr]"`.
+Until 3.0.0 is out, add `--pip-args=--pre` to pipx (or `--prerelease=allow` to uv)
+to get the release candidate, or install from a clone: `pipx install ".[asr,ocr]"`.
 
 Extras: `asr` installs Whisper turbo (MLX on Apple Silicon, faster-whisper elsewhere),
 `ocr` installs PaddleOCR, `terms` adds pinyin-based term suggestions. Without `asr`
@@ -174,7 +174,7 @@ mediagist import course2md NOTE_DIR --media VIDEO -o OUT
 ```
 
 Settings live in `~/.mediagist.toml` (or the file passed with `-c`); see
-[config.example.toml](config.example.toml). The workspace Settings page edits the
+[config.example.toml](https://github.com/HongjieRen/mediagist/blob/main/config.example.toml). The workspace Settings page edits the
 same file.
 
 ## Semantic notes (experimental)
@@ -222,11 +222,11 @@ models did not pass the quality bar.
 
 mediagist does not redistribute any of their binaries or models; they are installed
 from their own sources under their own licenses. Please report install problems with
-them upstream. Details are in [NOTICE](NOTICE).
+them upstream. Details are in [NOTICE](https://github.com/HongjieRen/mediagist/blob/main/NOTICE).
 
 ## Contributing and license
 
-Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
-Design notes are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Issues and pull requests are welcome; see [CONTRIBUTING.md](https://github.com/HongjieRen/mediagist/blob/main/CONTRIBUTING.md).
+Design notes are in [docs/ARCHITECTURE.md](https://github.com/HongjieRen/mediagist/blob/main/docs/ARCHITECTURE.md).
 
-MIT License, see [LICENSE](LICENSE).
+MIT License, see [LICENSE](https://github.com/HongjieRen/mediagist/blob/main/LICENSE).

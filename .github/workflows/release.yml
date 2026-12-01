@@ -1,0 +1,91 @@
+name: Release
+
+# Push a tag like v3.0.0 or v3.0.0rc1 on a commit that passed the release gate
+# (docs/dev/RELEASE.md). This runs CI again, builds the sdist and wheel,
+# publishes them to PyPI with trusted publishing (no API token), and creates a
+# GitHub Release with the files and the CHANGELOG section for that version.
+#
+# One-time setup on PyPI: add a trusted publisher for this repository with
+# workflow "release.yml" and environment "pypi".
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Tag matches the package version
+        run: |
+          version="$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")"
+          init="$(python -c "import re; print(re.search(r'__version__ = \"(.+)\"', open('src/mediagist/__init__.py').read()).group(1))")"
+          if [ "v$version" != "$GITHUB_REF_NAME" ] || [ "$init" != "$version" ]; then
+            echo "tag $GITHUB_REF_NAME, pyproject $version, __init__ $init: they must match" >&2
+            exit 1
+          fi
+          grep -q "^## $version" CHANGELOG.md || { echo "CHANGELOG.md has no '## $version' section" >&2; exit 1; }
+      - run: python -m pip install build twine
+      - run: python -m build
+      - run: python -m twine check --strict dist/*
+      - name: Wheel installs and runs
+        run: |
+          python -m venv /tmp/wheel-check
+          /tmp/wheel-check/bin/python -m pip install dist/*.whl
+          /tmp/wheel-check/bin/mediagist --help
+          /tmp/wheel-check/bin/python -c "import importlib.resources as r; assert r.files('mediagist').joinpath('webapp.html').is_file()"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/mediagist
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    needs: pypi
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            $0 ~ "^## " v "( |$)" { on = 1; next }
+            on && /^## / { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          prerelease=""
+          case "$version" in *a*|*b*|*rc*) prerelease="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --title "mediagist $version" --notes-file notes.md $prerelease
