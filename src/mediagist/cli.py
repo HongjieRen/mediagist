@@ -13,7 +13,7 @@ from rich.table import Table
 
 from . import __version__, export, knowledge, manifest, ocr as ocr_mod, revisions, transcribe as transcribe_mod
 from . import enrich as enrich_mod
-from . import project, verify as verify_mod
+from . import pipeline, project, verify as verify_mod
 from .config import Config
 from .models import Transcript
 from .timeutil import ms_to_hms
@@ -66,38 +66,9 @@ def _import_subtitles(
     rolling_vtt: bool = False,
 ) -> None:
     """Import a local VTT/SRT file as the project transcript (no ASR)."""
-    from .fingerprint import file_hash
-    from .subtitles import load_subtitles
-
     try:
-        evidence = manifest.load(project_dir)
-        # One logical read: hash before and after parsing; a file that changes
-        # mid-import is rejected instead of imported half-seen.
-        before = file_hash(subtitle_path)
-        segments = load_subtitles(
-            subtitle_path, evidence.duration_ms, rolling_vtt=rolling_vtt
-        )
-        if file_hash(subtitle_path) != before:
-            raise transcribe_mod.TranscriptError(
-                "subtitle file changed while it was being imported"
-            )
-        request_config: dict[str, object] = {
-            "subtitle_file": subtitle_path.name,
-            "subtitle_sha256": before,
-        }
-        if rolling_vtt:
-            # Part of the resume fingerprint: toggling the flag re-imports.
-            request_config["subtitle_rolling_vtt"] = True
-        transcript = Transcript(
-            source_hash=evidence.source.content_hash,
-            provider="subtitle",
-            model="本地字幕",
-            language=None,
-            request_config=request_config,
-            segments=segments,
-        )
-        transcript = transcribe_mod.save_external_transcript(
-            project_dir, transcript, input_sha256=before, force=force, resume=resume
+        transcript = pipeline.import_subtitles(
+            project_dir, subtitle_path, rolling_vtt=rolling_vtt, force=force, resume=resume
         )
     except Exception as exc:
         _handle(exc)
@@ -107,6 +78,21 @@ def _import_subtitles(
         f"{transcript.provider} / {transcript.model}"
     )
     console.print(f"  {project_dir / 'transcript' / 'transcript.json'}")
+    _refresh_reading(project_dir)
+
+
+def _refresh_reading(project_dir: Path) -> None:
+    """Keep the reading view in step with a new transcript or OCR result."""
+    try:
+        paths = pipeline.refresh_reading(project_dir)
+    except Exception as exc:  # the stage itself succeeded; say so and move on
+        console.print(f"[yellow]warning:[/yellow] reading view not refreshed: {exc}")
+        return
+    if paths is not None:
+        console.print(
+            f"[dim]reading view refreshed: {paths['reading_html']} "
+            "(run `mediagist knowledge` to update the notes)[/dim]"
+        )
 
 
 import_app = typer.Typer(help="Import externally produced transcripts.")
@@ -200,6 +186,69 @@ def import_course2md_cmd(
         f"{transcript.provider} / {transcript.model}"
     )
     console.print(f"  {output_dir / 'transcript' / 'transcript.json'}")
+
+
+@app.command()
+def run(
+    video: Path = typer.Argument(..., help="Input video file (local; download links first)"),
+    output_dir: Optional[Path] = typer.Option(None, "--output-dir", "-o"),
+    config_file: Optional[Path] = typer.Option(None, "--config", "-c"),
+    asr: str = typer.Option(
+        "auto", "--asr",
+        help="auto, course2md, whisper, mlx-whisper, faster-whisper, or none",
+    ),
+    language: Optional[str] = typer.Option(None, "--language", help="zh, en, ... or auto"),
+    subtitles: Optional[Path] = typer.Option(
+        None, "--subtitles", help="Use a local VTT/SRT file instead of ASR"
+    ),
+    rolling_vtt: bool = typer.Option(False, "--rolling-vtt", help="With --subtitles: dedupe rolling captions"),
+    ocr_flag: Optional[bool] = typer.Option(
+        None, "--ocr/--no-ocr", help="Read slide text (default: when an OCR engine is installed)"
+    ),
+    ocr_provider: Optional[str] = typer.Option(None, "--ocr-provider", help="auto, vision or paddleocr"),
+    enrich: bool = typer.Option(
+        False, "--enrich",
+        help="Experimental: semantic chapters from the configured model backend "
+        "(a cloud backend uploads transcript/OCR text)",
+    ),
+    profile: Optional[str] = typer.Option(None, "--profile", help="slides (default) or talk"),
+    force: bool = typer.Option(False, "--force", help="Allow rebuilding a directory made from another source"),
+) -> None:
+    """Run every stage: evidence, transcript, OCR, notes, reading view, verify."""
+    if subtitles is not None and asr not in {"auto", "none"}:
+        _handle(ValueError("--subtitles replaces ASR; drop --asr"))
+        return
+    if rolling_vtt and subtitles is None:
+        _handle(ValueError("--rolling-vtt requires --subtitles"))
+        return
+    cfg = _config(config_file)
+    provider = None
+    if enrich:
+        try:
+            provider = enrich_mod.resolve_provider(cfg)
+        except Exception as exc:
+            _handle(exc)
+            return
+    out = output_dir or video.parent / f"{video.stem}_mediagist"
+    options = pipeline.PipelineOptions(
+        asr=asr, language=language, subtitles=subtitles, rolling_vtt=rolling_vtt,
+        ocr=ocr_flag, ocr_provider=ocr_provider, profile=profile, force=force,
+    )
+    try:
+        result = pipeline.run_pipeline(
+            video, out, cfg, options, enrich_provider=provider,
+            progress=lambda message: console.print(f"[cyan]▶[/cyan] {message}"),
+        )
+    except Exception as exc:
+        _handle(exc)
+        return
+    for warning in result.warnings:
+        console.print(f"[yellow]warning:[/yellow] {warning}")
+    console.print(f"[green]✓[/green] done · {ms_to_hms(result.evidence.duration_ms)} · {out}")
+    reading_html = result.exports.get("reading_html")
+    if reading_html:
+        console.print(f"  reading view: {reading_html}")
+    console.print(f"  open it in the workspace: mediagist serve --root {out.parent}")
 
 
 @app.command()
@@ -379,6 +428,7 @@ def transcribe(
         f"language={transcript.language or 'unknown'}"
     )
     console.print(f"  {project_dir / 'transcript' / 'transcript.json'}")
+    _refresh_reading(project_dir)
 
 
 @app.command()
@@ -459,6 +509,7 @@ def ocr(
     console.print(f"[green]✓[/green] OCR wrote {result['slides']} slide files")
     for warning in result["warnings"]:
         console.print(f"[yellow]warning:[/yellow] {warning['message']}")
+    _refresh_reading(project_dir)
 
 
 @app.command(name="knowledge")
@@ -478,7 +529,7 @@ def knowledge_cmd(
     force: bool = typer.Option(False, "--force"),
 ) -> None:
     """Build the study manual: evidence-only skeleton, or model-enriched chapters."""
-    cfg = _config(config_file)
+    cfg = _project_config(project_dir, config_file)
     if backend:
         cfg.enrich.backend = backend
     if model:

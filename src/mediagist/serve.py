@@ -23,14 +23,13 @@ from pathlib import Path
 from queue import Queue
 from typing import Any, BinaryIO
 
-from . import __version__, asr_course2md, export, knowledge, library, manifest, math_render, ocr as ocr_mod, project
+from . import __version__, asr_course2md, export, knowledge, library, manifest, math_render, ocr as ocr_mod
+from . import pipeline
 from . import reading as reading_mod
-from . import revisions, subtitles as subtitles_mod, transcribe as transcribe_mod, verify as verify_mod
+from . import revisions, transcribe as transcribe_mod, verify as verify_mod
 from .config import Config
 from .enrich import EnrichmentCancelled, check_cancelled, resolve_provider
-from .fingerprint import file_hash
 from .importers import course2md as course2md_importer
-from .models import Transcript
 from .timeutil import ms_to_hms
 
 TOKEN_HEADER = "X-Mediagist-Token"
@@ -134,7 +133,11 @@ class JobManager:
                         stage="done",
                         finished_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
                     )
-            except (EnrichmentCancelled, transcribe_mod.TranscriptCancelled):
+            except (
+                EnrichmentCancelled,
+                transcribe_mod.TranscriptCancelled,
+                pipeline.PipelineCancelled,
+            ):
                 self._update(job, status="cancelled", stage="cancelled", finished_at=time.strftime("%Y-%m-%dT%H:%M:%S"))
             except Exception as exc:  # the job boundary must report, not crash
                 self._update(
@@ -157,77 +160,34 @@ class JobManager:
         if job.get("enrich"):
             provider = resolve_provider(cfg, cancelled=lambda: bool(job.get("cancel_requested")))
         if job["kind"] == "import":
-            video = Path(job["video"]).expanduser()
-            if not video.is_file():
-                raise FileNotFoundError(f"video not found: {video}")
-            if job.get("profile"):
-                cfg.apply_profile(str(job["profile"]))
-            if job.get("asr_provider"):
-                cfg.transcribe.provider = str(job["asr_provider"])
-            if job.get("asr_language"):
-                cfg.transcribe.language = str(job["asr_language"])
-            self._update(job, stage="extracting evidence")
-            evidence = project.process(
-                video,
-                project_dir,
-                cfg,
-                force=bool(job.get("force")),
-                progress=lambda message: self._update(job, stage=message),
-            )
-            if job.get("cancel_requested"):
-                return
             subtitles_raw = job.get("subtitles")
             if subtitles_raw:
-                self._update(job, stage="importing subtitles")
-                subtitle_path = Path(str(subtitles_raw)).expanduser()
-                before = file_hash(subtitle_path)
-                segments = subtitles_mod.load_subtitles(
-                    subtitle_path,
-                    evidence.duration_ms,
-                    rolling_vtt=bool(job.get("rolling_vtt")),
-                )
-                if file_hash(subtitle_path) != before:
-                    raise transcribe_mod.TranscriptError(
-                        "subtitle file changed while it was being imported"
-                    )
-                req_cfg: dict[str, object] = {
-                    "subtitle_file": subtitle_path.name,
-                    "subtitle_sha256": before,
-                }
-                if job.get("rolling_vtt"):
-                    req_cfg["subtitle_rolling_vtt"] = True
-                transcript = Transcript(
-                    source_hash=evidence.source.content_hash,
-                    provider="subtitle",
-                    model="本地字幕",
-                    language=None,
-                    request_config=req_cfg,
-                    segments=segments,
-                )
-                transcribe_mod.save_external_transcript(
-                    project_dir,
-                    transcript,
-                    input_sha256=before,
-                    force=bool(job.get("force")),
-                    resume=True,
-                )
+                asr = pipeline.ASR_NONE
             elif job.get("transcribe"):
-                self._update(job, stage="transcribing audio")
-                transcribe_mod.transcribe_project(
-                    project_dir,
-                    cfg,
-                    cancelled=lambda: bool(job.get("cancel_requested")),
-                    progress=lambda message: self._update(job, stage=message),
-                )
-            if job.get("cancel_requested"):
-                return
-            if job.get("ocr"):
-                if job.get("ocr_provider"):
-                    cfg.ocr.provider = str(job["ocr_provider"])
-                self._update(job, stage="reading slides")
-                ocr_mod.ocr_project(project_dir, cfg)
-            check_cancelled(lambda: bool(job.get("cancel_requested")))
-            self._finish(project_dir, cfg, provider)
+                asr = str(job.get("asr_provider") or cfg.transcribe.provider)
+            else:
+                asr = pipeline.ASR_NONE
+            options = pipeline.PipelineOptions(
+                asr=asr,
+                language=str(job["asr_language"]) if job.get("asr_language") else None,
+                subtitles=Path(str(subtitles_raw)) if subtitles_raw else None,
+                rolling_vtt=bool(job.get("rolling_vtt")),
+                ocr=bool(job.get("ocr")),
+                ocr_provider=str(job["ocr_provider"]) if job.get("ocr_provider") else None,
+                profile=str(job["profile"]) if job.get("profile") else None,
+                force=bool(job.get("force")),
+            )
+            result = pipeline.run_pipeline(
+                Path(job["video"]).expanduser(),
+                project_dir,
+                cfg,
+                options,
+                enrich_provider=provider,
+                progress=lambda message: self._update(job, stage=message),
+                cancelled=lambda: bool(job.get("cancel_requested")),
+            )
+            self._update(job, stage="done", warnings=result.warnings)
+            return
         elif job["kind"] == "import_course2md":
             note_dir = Path(job["note_dir"]).expanduser()
             video = Path(job["video"]).expanduser()

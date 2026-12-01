@@ -59,6 +59,16 @@ mediagist serve --root "/path/to/learning-projects" --course2md-root "/path/to/c
 
 ### CLI 流程
 
+一条命令跑完全部阶段（提取 → 转写 → OCR → 整理 → 阅读版 → 校验），中断后重跑会复用已完成的阶段：
+
+```bash
+mediagist run lecture.mp4                     # 输出到 lecture_mediagist/
+mediagist run lecture.mp4 --subtitles lecture.srt --no-ocr
+mediagist run lecture.mp4 --asr course2md --language zh --enrich   # --enrich 为实验功能，会上传文字
+```
+
+也可以分步执行，单独重跑某个阶段；转写或 OCR 之后会自动刷新阅读版：
+
 ```bash
 mediagist process video.mp4 -o out --profile talk
 mediagist models status                      # 查看可用的识别引擎（不下载任何模型）
