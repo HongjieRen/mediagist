@@ -372,6 +372,11 @@ def main(browser_name="chrome"):
             assert page.get_attribute("#search", "placeholder").startswith("Search this material")
             expect(page.locator("#reader")).to_contain_text("Edit title")
             expect(page.locator("#reader")).to_contain_text("第一段正确文字")  # content is not translated
+            assert page.evaluate("trSource('语音识别稿（course2md qwen3-1.7b）')") == "Speech recognition (course2md qwen3-1.7b)"
+            assert page.evaluate("trSource('本地字幕')") == "Local subtitles"
+            assert page.evaluate(
+                "doctorText({label: 'OCR', detail: 'none', hint: '', label_zh: '画面文字', detail_zh: '无', hint_zh: ''}).label"
+            ) == "OCR"
             page.screenshot(path=str(temp / "english.png"))
             page.click('.tab[data-tab="jobs"]')
             expect(page.locator("#jobs")).to_contain_text("Saved revisions")

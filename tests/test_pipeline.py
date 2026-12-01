@@ -138,9 +138,9 @@ def test_transcript_knowledge_export_verify(synthetic_video: Path, tmp_path: Pat
             assert "原文证据" not in card
 
             details = re.search(
-                r"<details>\s*<summary>"
+                r"<details>\s*<summary>(?:<span[^>]*>)?"
                 + re.escape(reading_mod.source_label(transcript))
-                + r"</summary>\s*<pre>(.*?)</pre>\s*</details>",
+                + r"(?:</span>)?</summary>\s*<pre>(.*?)</pre>\s*</details>",
                 card, re.DOTALL,
             )
             assert bool(details) == bool(expected_segments)

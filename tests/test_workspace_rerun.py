@@ -118,6 +118,11 @@ def test_doctor_reports_required_and_recommended_tools(monkeypatch) -> None:
     assert "asr_any" in report["recommended_missing"]
     ffmpeg = next(item for item in report["checks"] if item["id"] == "ffmpeg")
     assert "brew install ffmpeg" in ffmpeg["hint"]
+    assert ffmpeg["detail"] == "missing: ffmpeg, ffprobe" and ffmpeg["detail_zh"] == "缺少：ffmpeg, ffprobe"
+    # Every check carries Chinese text for the workspace; the CLI prints the English.
+    for item in report["checks"]:
+        assert {"label_zh", "detail_zh", "hint_zh"} <= item.keys()
+        assert any("\u4e00" <= ch <= "\u9fff" for ch in item["label_zh"] + item["detail_zh"])
 
     monkeypatch.setattr(doctor.shutil, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(transcribe_mod, "whisper_backend", lambda: "faster-whisper")

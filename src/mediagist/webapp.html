@@ -594,6 +594,9 @@ const I18N_EN = {
   "还没有知识内容。点“重新整理”生成学习手册。": "No notes yet. Click Rebuild to make the study handbook.",
   "还没有知识内容。运行“重新整理”。": "No notes yet. Run Rebuild.",
   "还没有转写。": "No transcript yet.",
+  "还没有转写": "No transcript yet",
+  "本地字幕": "Local subtitles",
+  "course2md 原始时间线": "course2md raw timeline",
   "还没有项目。": "No projects yet.",
   "还缺少必需的工具，先按下面的提示安装，再刷新本页。": "Some required tools are missing. Install them as shown below, then reload this page.",
   "这会切换当前项目的整理模式，确认继续？": "This switches the project's notes mode. Continue?",
@@ -923,7 +926,7 @@ function renderReader() {
           </div></div>
         ${imageHtml}
         ${ocrText ? `<p class="muted">${tr('画面文字（OCR）')}</p><pre>${esc(ocrText)}</pre>` : ''}
-        ${transcript ? `<details><summary>${esc(state.transcript?.source_label || tr('转写'))}</summary><pre>${esc(transcript)}</pre></details>` : ''}
+        ${transcript ? `<details><summary>${esc(trSource(state.transcript?.source_label) || tr('转写'))}</summary><pre>${esc(transcript)}</pre></details>` : ''}
         ${unit.conditions?.length ? `<div class="muted">${tr('适用条件：')}${unit.conditions.map(esc).join(tr('；'))}</div>` : ''}
       </article>`;
       }
@@ -1021,7 +1024,7 @@ function renderTranscript() {
     </div>`).join('');
   $('transcript').innerHTML = `
     ${(payload.issues || []).map((issue) => `<div class="badge warn">${esc(issue.message)}</div>`).join('')}
-    <p class="muted">${tr('来源：')}${esc(payload.source_label || tr('转写'))}${tr('。修订会按时间身份保存，重新转写或重新导入后仍会提示是否还能匹配。')}</p>
+    <p class="muted">${tr('来源：')}${esc(trSource(payload.source_label) || tr('转写'))}${tr('。修订会按时间身份保存，重新转写或重新导入后仍会提示是否还能匹配。')}</p>
     ${rows || ('<div class="empty">' + tr('还没有转写。') + '</div>')}`;
   document.querySelectorAll('.edit-seg').forEach((button) => {
     button.addEventListener('click', () => {
@@ -1191,7 +1194,7 @@ function renderReadingView() {
     };
     content = `
       <div class="row" style="margin-bottom:10px;gap:8px;flex-wrap:wrap">
-        <p class="muted" style="margin:0">${tr('来源：')}${esc(doc.transcript_label)} · ${esc(hms(doc.duration_ms))}${doc.origin_url ? ` · <a href="${esc(doc.origin_url)}" target="_blank" rel="noopener">${tr('查看来源')}</a>` : ''}</p>
+        <p class="muted" style="margin:0">${tr('来源：')}${esc(trSource(doc.transcript_label))} · ${esc(hms(doc.duration_ms))}${doc.origin_url ? ` · <a href="${esc(doc.origin_url)}" target="_blank" rel="noopener">${tr('查看来源')}</a>` : ''}</p>
         <div class="tools" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
           ${sugCount ? `<a class="action" href="#suggestion-card" id="jump-suggestions" style="text-decoration:none;color:var(--accent)">${tr('待审建议 {n} 条', { n: sugCount })}</a>` : ''}
           <select id="hd-ocr-provider" aria-label="${tr('高清 OCR 引擎')}" style="padding:4px 8px;border:1px solid var(--line);border-radius:999px;font:inherit;font-size:12px;background:#fff">
@@ -2043,13 +2046,35 @@ $('set-enrich-preset').addEventListener('change', () => {
 });
 
 const LEVEL_TEXT = { required: tr('必需'), recommended: tr('推荐'), optional: tr('可选') };
+// The server sends each check in English and Chinese.
+function doctorText(item) {
+  return LANG === 'en'
+    ? { label: item.label, detail: item.detail, hint: item.hint }
+    : { label: item.label_zh ?? item.label, detail: item.detail_zh ?? item.detail, hint: item.hint_zh ?? item.hint };
+}
+
+// Transcript source labels come from the server in Chinese.
+function trSource(label) {
+  if (!label || LANG !== 'en') return label;
+  if (Object.prototype.hasOwnProperty.call(I18N_EN, label)) return I18N_EN[label];
+  const patterns = [
+    [/^语音识别稿（course2md (.+)）$/, 'Speech recognition (course2md $1)'],
+    [/^语音识别稿（(.+)）$/, 'Speech recognition ($1)'],
+    [/^course2md 原始时间线（(.+)）$/, 'course2md raw timeline ($1)'],
+    [/^转写（(.+)）$/, 'Transcript ($1)'],
+  ];
+  for (const [pattern, english] of patterns) if (pattern.test(label)) return label.replace(pattern, english);
+  return label;
+}
+
 function renderOnboarding(report) {
   const items = report.checks.map((item) => {
     const cls = item.ok ? 'ok' : (item.level === 'required' ? 'miss' : 'soft');
     const mark = item.ok ? '✓' : (item.level === 'required' ? '✗' : '–');
-    return `<li><span class="${cls}">${mark}</span> <strong>${esc(item.label)}</strong>
-      <span class="muted">${tr('（')}${LEVEL_TEXT[item.level] || item.level}${tr('）')}${esc(item.detail)}</span>
-      ${!item.ok && item.hint ? `<div class="sub">${esc(item.hint)}</div>` : ''}</li>`;
+    const text = doctorText(item);
+    return `<li><span class="${cls}">${mark}</span> <strong>${esc(text.label)}</strong>
+      <span class="muted">${tr('（')}${LEVEL_TEXT[item.level] || item.level}${tr('）')}${esc(text.detail)}</span>
+      ${!item.ok && text.hint ? `<div class="sub">${esc(text.hint)}</div>` : ''}</li>`;
   }).join('');
   $('reader').innerHTML = `<div class="card onboarding">
     <h2 style="margin-top:0">${tr('开始使用')}</h2>
@@ -2064,7 +2089,7 @@ async function loadDoctor() {
   state.doctor = report;
   const missing = report.checks.filter((item) => item.level === 'required' && !item.ok);
   $('setup-warning').textContent = missing.length
-    ? `${tr('缺少必需工具：')}${missing.map((item) => `${item.label}${tr('（')}${item.hint}${tr('）')}`).join(tr('；'))}`
+    ? `${tr('缺少必需工具：')}${missing.map((item) => `${doctorText(item).label}${tr('（')}${doctorText(item).hint}${tr('）')}`).join(tr('；'))}`
     : '';
   $('setup-warning').classList.toggle('hidden', !missing.length);
   if (!state.projects.length) renderOnboarding(report);

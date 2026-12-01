@@ -20,6 +20,7 @@ from pydantic import Field
 
 from . import checkpoint, dedup, knowledge, manifest, ocr as ocr_mod, revisions
 from .fingerprint import file_hash, stable_hash
+from .i18n import fill
 from .models import (
     EvidenceManifest,
     Model,
@@ -112,28 +113,36 @@ class ReadingDocument(Model):
     sections: list[ReadingSection] = Field(default_factory=list)
 
 
-def source_label(transcript: Transcript | None) -> str:
-    """Unified source label; never inferred from file names."""
+def source_label_parts(transcript: Transcript | None) -> tuple[str, dict[str, object]]:
+    """Label key (Chinese, see ``i18n.EXPORT_EN``) and values; never from file names."""
     if transcript is None:
-        return "还没有转写"
+        return "还没有转写", {}
     provider = transcript.provider
     if provider == "subtitle":
-        return "本地字幕"
+        return "本地字幕", {}
     if provider == "course2md":
         attribution = transcript.request_config.get("attribution")
         if attribution:
-            return str(attribution)
+            return str(attribution), {}
         confirmed = transcript.request_config.get("transcript_source")
         if confirmed:
-            return f"course2md 原始时间线（{confirmed}）"
-        return "course2md 原始时间线"
+            return "course2md 原始时间线（{source}）", {"source": confirmed}
+        return "course2md 原始时间线", {}
     if provider == "course2md-asr":
-        return f"语音识别稿（course2md {transcript.model}）"
+        return "语音识别稿（course2md {model}）", {"model": transcript.model}
     if provider in {"auto", "mlx-whisper", "mlx_whisper"}:
-        return "语音识别稿（ASR）"
+        return "语音识别稿（ASR）", {}
+    if provider in {"faster-whisper", "faster_whisper"}:
+        return "语音识别稿（{provider}）", {"provider": "faster-whisper"}
     if provider in {"sensevoice", "sherpa-onnx", "sherpa_onnx"}:
-        return "语音识别稿（SenseVoice）"
-    return f"转写（{provider}）"
+        return "语音识别稿（SenseVoice）", {}
+    return "转写（{provider}）", {"provider": provider}
+
+
+def source_label(transcript: Transcript | None) -> str:
+    """Unified source label in Chinese (the workspace translates it for display)."""
+    key, values = source_label_parts(transcript)
+    return fill(key, values)
 
 
 @dataclass

@@ -60,8 +60,10 @@ python tests/browser_workspace.py --browser chromium
 - No new network access. Model downloads must ask first; data leaves the machine only
   through the opt-in cloud notes.
 - User-facing workspace text goes through `tr()` in `webapp.html`, with an English
-  entry in `I18N_EN`; labels in the offline reading page go through `_ui()` in
-  `export_reading.py`.
+  entry in `I18N_EN`. Labels in exported notes and offline pages go through
+  `Labels` in `i18n.py`, with an English entry in `EXPORT_EN`; exports are labelled
+  in the material's language, and content is never translated. Doctor checks carry
+  `label_zh`/`detail_zh`/`hint_zh` for the workspace.
 - Add or update tests with each behavior change. Tests must not download models or
   call real model endpoints; use the fakes in `tests/`.
 - Keep pull requests focused, and describe what you verified and what you did not.
