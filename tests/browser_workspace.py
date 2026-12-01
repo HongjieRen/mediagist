@@ -187,7 +187,7 @@ def main(browser_name="chrome"):
         browser = engine.launch(headless=True, **options)
         server, url = launch(temp / "workspace", video, "demo")
         try:
-            page = browser.new_page(viewport={"width": 1280, "height": 900})
+            page = browser.new_page(locale="zh-CN", viewport={"width": 1280, "height": 900})
             errors = []
             page.on("pageerror", lambda error: errors.append({"message": str(error), "stack": error.stack}))
             page.goto(url)
@@ -328,7 +328,7 @@ def main(browser_name="chrome"):
             page.click("#close-export-panel")
             expect(page.locator("#export-panel")).to_be_hidden()
             html_path = export_paths["html"]
-            doc = browser.new_page(viewport={"width": 1280, "height": 900})
+            doc = browser.new_page(locale="zh-CN", viewport={"width": 1280, "height": 900})
             doc.goto(Path(html_path).as_uri())
             doc.wait_for_function('document.getElementById("player").readyState >= 1')
             unit = doc.locator(".unit", has_text="硬件、软件、基础数据").first
@@ -359,6 +359,30 @@ def main(browser_name="chrome"):
 
             assert not errors, errors
             page.close()
+
+            # English interface: follows the browser language, content stays as recorded.
+            page = browser.new_page(locale="en-US", viewport={"width": 1280, "height": 900})
+            page.on("pageerror", lambda error: errors.append({"message": str(error), "stack": error.stack}))
+            page.goto(url)
+            loaded(page)
+            assert page.evaluate("document.documentElement.lang") == "en"
+            assert page.inner_text("#settings-btn") == "Settings"
+            assert page.inner_text("#lang-btn") == "中文"
+            expect(page.locator('.tab[data-tab="reading-view"]')).to_have_text("Reading view")
+            assert page.get_attribute("#search", "placeholder").startswith("Search this material")
+            expect(page.locator("#reader")).to_contain_text("Edit title")
+            expect(page.locator("#reader")).to_contain_text("第一段正确文字")  # content is not translated
+            page.screenshot(path=str(temp / "english.png"))
+            page.click('.tab[data-tab="jobs"]')
+            expect(page.locator("#jobs")).to_contain_text("Saved revisions")
+            page.click("#lang-btn")  # back to Chinese, remembered across reloads
+            loaded(page)
+            assert page.inner_text("#settings-btn") == "设置"
+            page.reload()
+            loaded(page)
+            assert page.evaluate("document.documentElement.lang") == "zh-CN"
+            assert not errors, errors
+            page.close()
         except Exception:
             page.screenshot(path=str(temp / f"failure-{browser_name}.png"))
             (temp / f"failure-{browser_name}.json").write_text(json.dumps(errors, ensure_ascii=False, indent=2))
@@ -372,7 +396,7 @@ def main(browser_name="chrome"):
         server, url = launch(temp / "reading-ws", long_video, "reading")
         reading_html = temp / "reading-ws" / "reading" / "knowledge" / "reading.html"
         try:
-            page = browser.new_page(viewport={"width": 1280, "height": 900})
+            page = browser.new_page(locale="zh-CN", viewport={"width": 1280, "height": 900})
             errors = []
             page.on("pageerror", lambda error: errors.append({"message": str(error), "stack": error.stack}))
             page.goto(url)
@@ -435,7 +459,7 @@ def main(browser_name="chrome"):
             assert not errors, errors
             page.close()
 
-            doc = browser.new_page(viewport={"width": 1280, "height": 900})
+            doc = browser.new_page(locale="zh-CN", viewport={"width": 1280, "height": 900})
             doc_errors = []
             doc.on("pageerror", lambda error: doc_errors.append({"message": str(error), "stack": error.stack}))
             doc.goto(reading_html.as_uri())
@@ -471,6 +495,21 @@ def main(browser_name="chrome"):
             doc.fill('#reading-search', '')
             assert not doc_errors, doc_errors
             doc.close()
+
+            # The offline page follows the browser language too; content stays as recorded.
+            doc = browser.new_page(locale="en-US", viewport={"width": 1280, "height": 900})
+            doc.on("pageerror", lambda error: doc_errors.append(str(error)))
+            doc.goto(reading_html.as_uri())
+            expect(doc.locator('#reading-section-3 .chapter-head .seek')).to_have_text("Jump to section")
+            expect(doc.locator(".hint")).to_contain_text("Offline reading view")
+            assert doc.get_attribute("#reading-search", "placeholder").startswith("Search the transcript")
+            doc.fill('#reading-search', '00:05:50')
+            expect(doc.locator('#reading-search-count')).to_contain_text("sections match")
+            doc.click("#lang-btn")
+            expect(doc.locator('#reading-section-3 .chapter-head .seek')).to_have_text("跳到本节")
+            assert doc.evaluate('document.getElementById("player").playbackRate') == 1
+            assert not doc_errors, doc_errors
+            doc.close()
         except Exception:
             (temp / f"failure-reading-{browser_name}.json").write_text(
                 json.dumps(errors, ensure_ascii=False, indent=2)
@@ -483,7 +522,7 @@ def main(browser_name="chrome"):
 
         server, url = launch(temp / "empty", video, "empty")
         try:
-            page = browser.new_page(viewport={"width": 1280, "height": 900})
+            page = browser.new_page(locale="zh-CN", viewport={"width": 1280, "height": 900})
             page.goto(url)
             page.wait_for_function('document.getElementById("projects").textContent.includes("还没有项目")')
             assert page.input_value("#profile") == "slides"

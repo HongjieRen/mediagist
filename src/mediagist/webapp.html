@@ -124,7 +124,10 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
   <aside>
     <div class="row" style="justify-content:space-between;align-items:center">
       <h1 style="margin:0">mediagist</h1>
-      <button class="action" id="settings-btn" type="button" title="识别引擎、云端整理、模型下载">设置</button>
+      <div class="row" style="gap:6px">
+        <button class="action" id="lang-btn" type="button" title="English / 中文">EN</button>
+        <button class="action" id="settings-btn" type="button" title="识别引擎、云端整理、模型下载">设置</button>
+      </div>
     </div>
     <div class="sub">长视频 → 可核对的图文学习手册</div>
     <input id="search" type="text" placeholder="搜索当前材料… (/ 聚焦)">
@@ -201,7 +204,7 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
       </select>
       <button class="action primary" id="import-c2m-btn" style="width:100%">导入 course2md 笔记</button>
     </div>
-    <div class="sub" style="margin-top:10px">模型后端在配置文件 [enrich] 中设置；未配置时只生成证据整理版。</div>
+    <div class="sub" style="margin-top:10px">模型后端在「设置」里配置；未配置时只生成证据整理版。</div>
   </aside>
   <main>
     <div class="top">
@@ -358,6 +361,317 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
 </div>
 
 <script>
+// Interface language. Keys are the Chinese source text; content (transcripts,
+// notes, OCR) is never translated. A saved choice wins over the browser's language.
+const I18N_EN = {
+  "(不可用)": "(unavailable)",
+  "(未装)": "(not installed)",
+  "/绝对路径/captions.vtt 或 .srt": "/absolute/path/captions.vtt or .srt",
+  "/绝对路径/course2md/笔记目录": "/absolute/path/course2md/note-folder",
+  "/绝对路径/video.mp4": "/absolute/path/video.mp4",
+  "/绝对路径/对应的原视频.mp4": "/absolute/path/original-video.mp4",
+  "API key 环境变量名": "API key environment variable",
+  "Apple Vision 极速": "Apple Vision (fast)",
+  "Apple Vision（macOS）": "Apple Vision (macOS)",
+  "Hugging Face（huggingface.co）": "Hugging Face (huggingface.co)",
+  "OCR 原文": "OCR text",
+  "OCR 术语建议": "OCR term suggestions",
+  "PaddleOCR 高精": "PaddleOCR (accurate)",
+  "Space 播放 · ←/→ ±5s · [/] 倍速 · / 搜索": "Space play · ←/→ ±5s · [/] speed · / search",
+  "Whisper turbo（本机可用的后端）": "Whisper turbo (backend available here)",
+  "Whisper · MLX（Apple Silicon）": "Whisper · MLX (Apple Silicon)",
+  "Whisper 后端：": "Whisper backend: ",
+  "Whisper 未安装": "Whisper not installed",
+  "Whisper 模型": "Whisper model",
+  "Whisper 模型还没下载（约 1.6 GB），第一次使用时会先征求你的同意。": "The Whisper model is not downloaded yet (about 1.6 GB); you will be asked before the first download.",
+  "course2md --provider（留空：平台默认）": "course2md --provider (blank: platform default)",
+  "course2md {v} 可用": "course2md {v} ready",
+  "course2md 不可用": "course2md unavailable",
+  "course2md 可执行文件（留空：从 PATH 查找）": "course2md executable (blank: find on PATH)",
+  "course2md 模型输入模式": "course2md model input",
+  "course2md 画面预设": "course2md frame preset",
+  "course2md 笔记": "course2md notes",
+  "course2md 笔记目录（可选）": "course2md notes folder (optional)",
+  "course2md 识别模型": "course2md speech model",
+  "hf-mirror.com（国内镜像）": "hf-mirror.com (mirror in China)",
+  "mediagist · 学习工作台": "mediagist · study workspace",
+  "qwen3-0.6b（更快）": "qwen3-0.6b (faster)",
+  "qwen3-1.7b（推荐）": "qwen3-1.7b (recommended)",
+  "slides · 讲座/课程/PPT": "slides · lectures/courses/slides",
+  "talk · 路演/访谈/电视": "talk · pitches/interviews/TV",
+  "{n} 单元": "{n} units",
+  "{n} 次请求（含重试）": "{n} requests (incl. retries)",
+  "{n}段": "{n} segments",
+  "。修订会按时间身份保存，重新转写或重新导入后仍会提示是否还能匹配。": ". Revisions are keyed by time; after re-transcribing or re-importing you are told whether each still matches.",
+  "【演讲原文】": "[Speech]",
+  "【画面文字】": "[Text on screen]",
+  "【画面读图】": "[Read from the image]",
+  "下载 {model}（{size}，来自 {source}）并继续": "Download {model} ({size}, from {source}) and continue",
+  "下载源": "Download source",
+  "不使用": "Off",
+  "不生成文字（仅提取画面）": "No text (frames only)",
+  "中文推荐安装 course2md（Qwen3）：brew install mizorewww/tap/course2md，再运行 course2md models prepare。": "For Chinese, install course2md (Qwen3): brew install mizorewww/tap/course2md, then run course2md models prepare.",
+  "中文（zh）": "Chinese (zh)",
+  "主要结论": "Main conclusions",
+  "书签笔记（可选，直接确定仅标星）": "Bookmark note (optional; OK to just star)",
+  "云端语义整理（实验功能）": "Cloud semantic notes (experimental)",
+  "云端（OpenAI 兼容接口）": "Cloud (OpenAI-compatible API)",
+  "人工修订": "Revised by you",
+  "人工修订：": "Revised: ",
+  "仅主图": "Main images only",
+  "依据同期画面 OCR 与转写整词拼音一致的候选；同片段逐项勾选后再确认，采纳前不会修改任何文字。": "Candidates where on-screen OCR and the transcript match word-for-word in pinyin. Tick items within a segment, then confirm; nothing changes until you apply.",
+  "保存": "Save",
+  "保存修订": "Save revision",
+  "保存到：{path}（文件里的注释不会保留，原文件另存为 .bak）": "Saved to {path} (comments in the file are not kept; the old file is saved as .bak)",
+  "修改后需要点“重新整理”，知识页才会应用修订。": "After editing, click Rebuild to apply revisions to the notes.",
+  "修订": "Revise",
+  "修订已保存，但阅读版重建失败：": "Revision saved, but rebuilding the reading view failed: ",
+  "修订知识单元": "Revise note",
+  "修订章节标题": "Revise chapter title",
+  "修订说明（可选）": "Revision note (optional)",
+  "修订说明：": "Note: ",
+  "修订转写": "Revise transcript",
+  "倍速": "Speed",
+  "先勾选要采纳的候选项。": "Tick the candidates to apply first.",
+  "先填写字幕文件路径。": "Enter the subtitle file path first.",
+  "全片替换": "Replace all",
+  "全片查找（如 滑东）": "Find in all (e.g. a misheard term)",
+  "全选本段低风险": "Select low-risk in this segment",
+  "全部展示图": "All shown images",
+  "全部标签": "All tags",
+  "关键问题": "Key questions",
+  "关闭": "Close",
+  "内容已过期，请重新整理": "Out of date, please rebuild",
+  "删除": "Delete",
+  "删除已保存的 API key": "Delete the saved API key",
+  "刷新": "Refresh",
+  "刷新列表": "Refresh list",
+  "原文与修订": "Original and revision",
+  "原文与修订说明": "Original and revision note",
+  "原文证据": "Source evidence",
+  "原文：": "Original: ",
+  "取消": "Cancel",
+  "只看标星": "Starred only",
+  "可以看到同样的检查。": "in a terminal for the same checks.",
+  "可选": "optional",
+  "可选：run.json 回执路径": "Optional: run.json receipt path",
+  "同期画面（{n}）": "Other frames ({n})",
+  "后端": "Backend",
+  "命中 {n} 处": "{n} matches",
+  "图文多模态": "Text + images",
+  "图文多模态（{n} 张图）": "text + images ({n} images)",
+  "图文多模态（含关键帧）": "Text + images (with key frames)",
+  "基于新原文修订": "Revise against new text",
+  "基于新原文修订（保存时若原文再变会被拒绝）": "Revise against the new text (rejected if the text changes again before saving)",
+  "处理": "Jobs",
+  "处理状态": "Job status",
+  "处理默认值": "Processing defaults",
+  "复制路径": "Copy path",
+  "导入 course2md 笔记": "Import course2md note",
+  "导入本地 VTT/SRT 字幕": "Import local VTT/SRT subtitles",
+  "导出": "Export",
+  "导出已完成": "Export finished",
+  "将使用环境变量 {name}。": "The environment variable {name} will be used.",
+  "已保存一个 API key（{path}）。": "An API key is saved ({path}).",
+  "已保存的修订": "Saved revisions",
+  "已保存的修订会保留，并按稳定身份重新对齐；重新识别后笔记会按当前模式重新整理。": "Saved revisions are kept and realigned by their stable identity; afterwards the notes are rebuilt in the current mode.",
+  "已复制": "Copied",
+  "已撤销 {n} 处": "{n} undone",
+  "已替换 {n} 处": "{n} replaced",
+  "已置顶": "Pinned",
+  "开启后，转写和画面文字（多模态模式下还有截图）会发送给你填写的服务商。默认关闭；只在导入或重新整理时勾选「模型整理」才会使用。": "When on, the transcript and on-screen text (and screenshots in text + images mode) are sent to the provider you enter. Off by default; used only when you tick “Model builds chapters” on import or rebuild.",
+  "开始使用": "Get started",
+  "开始处理": "Start",
+  "引擎": "Engine",
+  "当前页命中 {hits}/{total}": "{hits}/{total} on this page",
+  "待审建议 {n} 条": "{n} suggestions to review",
+  "待核对": "Check this",
+  "必需": "required",
+  "必需的工具都已就绪。在左侧填入本地视频路径并导入，就能得到可核对、可纠错的阅读版。": "Required tools are ready. Enter a local video path on the left and import it to get a reading view you can check and correct.",
+  "忽略": "Ignore",
+  "总览": "Overview",
+  "或直接粘贴 API key（只保存在本机，不会显示或写进项目）": "Or paste an API key (kept on this machine only, never shown or written into projects)",
+  "批量高清 OCR": "Batch HD OCR",
+  "批量高清范围": "Batch HD scope",
+  "按标签筛选": "Filter by tag",
+  "按配置文件": "From config file",
+  "换引擎重新识别语音，或重新识别画面文字": "Re-transcribe with another engine, or redo the on-screen text",
+  "推荐": "recommended",
+  "搜索当前材料… (/ 聚焦)": "Search this material… (/ to focus)",
+  "撤销本批": "Undo this batch",
+  "改摘要": "Edit summary",
+  "改标题": "Edit title",
+  "整理模式": "Notes mode",
+  "文字来源": "Text source",
+  "新底文：": "New base: ",
+  "无法连接本地服务：": "Cannot reach the local server: ",
+  "旧候选：": "Old value: ",
+  "旧底文：": "Old base: ",
+  "替换为（如 华东）": "Replace with",
+  "未安装 Whisper：{cmd}。": "Whisper is not installed: {cmd}.",
+  "未整理": "not built",
+  "本地视频": "Local video",
+  "本机服务（OpenAI 兼容接口）": "Local server (OpenAI-compatible API)",
+  "本节要点": "Key points in this section",
+  "本节高清识别完成：成功 {ok}/{n} 张": "Section HD OCR done: {ok}/{n} images",
+  "来源：": "Source: ",
+  "查看来源": "View source",
+  "标星/书签笔记": "Star / bookmark note",
+  "标签": "Tags",
+  "模型": "Model",
+  "模型下载": "Model downloads",
+  "模型不会自动下载：第一次需要时会先告诉你大小和来源。识别引擎、下载源和云端整理可以在「设置」里调整。命令行里运行": "Models are never downloaded silently: the first time one is needed you see its size and source. Change engines, download source and cloud notes in Settings. Run",
+  "模型后端在「设置」里配置；未配置时只生成证据整理版。": "Set up the model backend in Settings; without it only evidence notes are built.",
+  "模型归纳": "Model summary",
+  "模型整理成章节": "Model builds chapters",
+  "模型输入模式": "Model input",
+  "正在取消，当前步骤结束后停止": "Cancelling; stops after the current step",
+  "正文引用证据块 {used}/{total}（不代表重点完整率）": "Evidence blocks cited: {used}/{total} (not a measure of how complete the key points are)",
+  "没有处理任务。": "No jobs.",
+  "没有待审的 OCR 术语候选。": "No OCR term suggestions to review.",
+  "滚动自动字幕（YouTube VTT）": "Rolling auto captions (YouTube VTT)",
+  "环境变量 HF_ENDPOINT={v} 已设置，优先于这里的选择。": "HF_ENDPOINT={v} is set in the environment and wins over this choice.",
+  "画面提取预设": "Frame extraction preset",
+  "画面文字识别": "Text on screen (OCR)",
+  "画面文字识别（OCR）": "Text on screen (OCR)",
+  "画面文字（OCR）": "Text on screen (OCR)",
+  "画面读图": "Read from the image",
+  "画面预设": "Frame preset",
+  "留空则不修改": "Leave blank to keep",
+  "知识 Markdown": "Notes, Markdown",
+  "知识离线 HTML": "Notes, offline HTML",
+  "笔记库": "Notes library",
+  "笔记正在按修订自动重新整理。": "Rebuilding the notes with your revisions.",
+  "笔记正在重新整理…": "Rebuilding the notes…",
+  "纯文本": "Text only",
+  "纯文本（转写+OCR）": "Text only (transcript + OCR)",
+  "缺少必需工具：": "Missing required tools: ",
+  "缺少支持": "Unsupported",
+  "缺少模型时直接下载，不再询问": "Download missing models without asking",
+  "置顶": "Pin",
+  "置顶/取消置顶": "Pin / unpin",
+  "自动": "Auto",
+  "自动 OCR": "Auto OCR",
+  "自动检测": "Detect",
+  "自动：中文用 course2md Qwen3，其他语言用 Whisper turbo": "Auto: course2md Qwen3 for Chinese, Whisper turbo for other languages",
+  "自定义（未测试）": "Custom (untested)",
+  "节目录（{n} 节）": "Sections ({n})",
+  "英文（en）": "English (en)",
+  "设置": "Settings",
+  "设置已保存。": "Settings saved.",
+  "设置标签": "Set tags",
+  "证据整理版": "Evidence notes",
+  "识别中 {i}/{n}…": "Recognizing {i}/{n}…",
+  "识别中…": "Recognizing…",
+  "识别引擎、云端整理、模型下载": "Speech engines, cloud notes, model downloads",
+  "识别本节画面": "OCR this section",
+  "语义总览": "Semantic overview",
+  "语义整理版": "Semantic notes",
+  "语义整理版已过期：点「重新整理」会再次调用模型": "Semantic notes are out of date: Rebuild calls the model again",
+  "语言": "Language",
+  "语言 · 中文（zh）": "Language · Chinese (zh)",
+  "语言 · 自动": "Language · auto",
+  "语言 · 英文（en）": "Language · English (en)",
+  "语音": "Speech",
+  "语音识别": "Speech recognition",
+  "语音识别 · Whisper turbo": "Speech · Whisper turbo",
+  "语音识别 · course2md Qwen3": "Speech · course2md Qwen3",
+  "语音识别 · course2md Qwen3（中文推荐）": "Speech · course2md Qwen3 (recommended for Chinese)",
+  "语音识别 · 自动（中文优先 course2md Qwen3）": "Speech · auto (Chinese prefers course2md Qwen3)",
+  "语音转写（本地）": "Local speech transcription",
+  "请手动复制": "Copy it manually",
+  "课程预设（默认）不限识别张数，路演预设最多识别 120 张；要保留配置文件中的识别上限，请选「按配置文件」。": "The slides preset (default) has no slide limit; talk keeps at most 120. To keep the limit from your config file, choose “From config file”.",
+  "跟随播放": "Follow playback",
+  "跨项目搜索笔记/书签…": "Search notes/bookmarks in all projects…",
+  "跨项目无命中": "No matches across projects",
+  "跳到本节": "Jump to section",
+  "转写": "Transcript",
+  "转写语言": "Transcript language",
+  "输入": "Input",
+  "输入项目标签（用逗号分隔）": "Project tags (comma separated)",
+  "还没有 API key。": "No API key yet.",
+  "还没有修订。": "No revisions yet.",
+  "还没有知识内容。点“重新整理”生成学习手册。": "No notes yet. Click Rebuild to make the study handbook.",
+  "还没有知识内容。运行“重新整理”。": "No notes yet. Run Rebuild.",
+  "还没有转写。": "No transcript yet.",
+  "还没有项目。": "No projects yet.",
+  "还缺少必需的工具，先按下面的提示安装，再刷新本页。": "Some required tools are missing. Install them as shown below, then reload this page.",
+  "这会切换当前项目的整理模式，确认继续？": "This switches the project's notes mode. Continue?",
+  "适用条件：": "Applies when: ",
+  "选择 course2md 笔记": "Choose a course2md note",
+  "选择一个项目": "Choose a project",
+  "选择候选": "Select candidate",
+  "选择左侧项目，或导入一个视频。": "Choose a project on the left, or import a video.",
+  "选择笔记（或下方手填路径）": "Choose a note (or type a path below)",
+  "采纳本片段的所选": "Apply selected in this segment",
+  "采纳这 {n} 条候选？文字会按勾选项修订，可稍后删除修订恢复。": "Apply these {n} candidates? The text is revised as ticked; delete the revisions later to undo.",
+  "重新整理": "Rebuild",
+  "重新生成建议": "Regenerate suggestions",
+  "重新识别": "Re-run recognition",
+  "重新识别…": "Re-run…",
+  "重新识别画面文字": "Redo text on screen",
+  "重新识别语音": "Re-transcribe speech",
+  "重新高清 OCR": "Redo HD OCR",
+  "重试": "Retry",
+  "长视频 → 可核对的图文学习手册": "Long videos → study handbooks you can check",
+  "阅读": "Notes",
+  "阅读时注意": "Read with care",
+  "阅读版": "Reading view",
+  "阅读版 Markdown (Obsidian)": "Reading view, Markdown (Obsidian)",
+  "阅读版离线 HTML": "Reading view, offline HTML",
+  "阅读版缺失或已过期，请点“重新整理”重建。": "The reading view is missing or out of date. Click Rebuild.",
+  "阅读版还没有内容。": "The reading view is empty.",
+  "预览命中": "Preview matches",
+  "预设": "Preset",
+  "高清 OCR": "HD OCR",
+  "高清 OCR 引擎": "HD OCR engine",
+  "高清帧未通过同一画面核对，已保留原缩略图：": "The HD frame did not match the same picture; thumbnail kept: ",
+  "（": " (",
+  "（时间键缺失或不唯一）": "(time key missing or not unique)",
+  "（未安装）": " (not installed)",
+  "）": ")",
+  "，跳过画面不一致 {n} 张（保留原缩略图）": "; skipped {n} that did not match the frame (thumbnail kept)",
+  "：": ": ",
+  "；": "; ",
+};
+const LANG = (() => {
+  try {
+    const saved = localStorage.getItem('mediagist.lang');
+    if (saved === 'zh' || saved === 'en') return saved;
+  } catch (_) {}
+  return /^zh\b/i.test(navigator.language || '') ? 'zh' : 'en';
+})();
+function tr(key, vars) {
+  let text = LANG === 'en' && Object.prototype.hasOwnProperty.call(I18N_EN, key) ? I18N_EN[key] : key;
+  if (vars) text = text.replace(/\{(\w+)\}/g, (match, name) => (name in vars ? String(vars[name]) : match));
+  return text;
+}
+// The static markup has no user content yet, so its text can be swapped in place once.
+(function translateStatic() {
+  document.documentElement.lang = LANG === 'en' ? 'en' : 'zh-CN';
+  const button = document.getElementById('lang-btn');
+  button.textContent = LANG === 'en' ? '中文' : 'EN';
+  button.addEventListener('click', () => {
+    try { localStorage.setItem('mediagist.lang', LANG === 'en' ? 'zh' : 'en'); } catch (_) {}
+    location.reload();
+  });
+  if (LANG !== 'en') return;
+  document.title = tr(document.title);
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const node of nodes) {
+    const key = node.nodeValue.replace(/\s+/g, ' ').trim();
+    if (!key || !Object.prototype.hasOwnProperty.call(I18N_EN, key)) continue;
+    node.nodeValue = node.nodeValue.match(/^\s*/)[0] + I18N_EN[key] + node.nodeValue.match(/\s*$/)[0];
+  }
+  for (const el of document.querySelectorAll('[placeholder],[title],[aria-label]')) {
+    for (const attr of ['placeholder', 'title', 'aria-label']) {
+      const value = el.getAttribute(attr);
+      if (value && Object.prototype.hasOwnProperty.call(I18N_EN, value.trim())) el.setAttribute(attr, I18N_EN[value.trim()]);
+    }
+  }
+})();
 const token = new URLSearchParams(location.search).get('token') || '';
 const state = { projects: [], current: null, detail: null, knowledge: null, transcript: null, reading: null, suggestions: null, jobs: [], poll: null, selectSeq: 0, capabilities: null, hdProvider: 'auto' };
 const $ = (id) => document.getElementById(id);
@@ -383,7 +697,7 @@ async function api(path, options = {}) {
     throw err;
   }
   if (payload && payload.auto_rebuild_job) {
-    notify('笔记正在按修订自动重新整理。', 'info');
+    notify(tr('笔记正在按修订自动重新整理。'), 'info');
     setTimeout(() => pollJobs().catch(() => {}), 0);
   }
   return payload;
@@ -416,7 +730,7 @@ function applySearch() {
     if (ok) hits += 1;
   });
   if (meta) {
-    meta.textContent = query ? `当前页命中 ${hits}/${items.length}` : '';
+    meta.textContent = query ? tr('当前页命中 {hits}/{total}', { hits, total: items.length }) : '';
   }
 }
 
@@ -470,7 +784,7 @@ async function loadProjects() {
   const tagSel = $('library-tag-filter');
   if (tagSel) {
     const prev = tagSel.value;
-    tagSel.innerHTML = '<option value="">全部标签</option>' + state.allTags.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+    tagSel.innerHTML = ('<option value="">' + tr('全部标签') + '</option>') + state.allTags.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
     if (state.allTags.includes(prev)) tagSel.value = prev;
   }
   const activeTag = tagSel ? tagSel.value : '';
@@ -479,10 +793,10 @@ async function loadProjects() {
     ? visible.map((project) => `
       <button class="project ${project.name === state.current ? 'active' : ''}" data-name="${esc(project.name)}">
         <div>${project.pinned ? '📌 ' : ''}${esc(project.name)}</div>
-        <div class="meta">${esc(project.duration)} · ${project.units} 单元 · ${esc(project.mode || '未整理')}</div>
+        <div class="meta">${esc(project.duration)} · ${tr('{n} 单元', { n: project.units })} · ${esc(project.mode || tr('未整理'))}</div>
         ${(project.tags || []).length ? `<div style="margin-top:3px">${project.tags.map((t) => `<span class="tag-chip">${esc(t)}</span>`).join('')}</div>` : ''}
       </button>`).join('')
-    : '<div class="muted">还没有项目。</div>';
+    : ('<div class="muted">' + tr('还没有项目。') + '</div>');
   document.querySelectorAll('.project').forEach((button) => {
     button.addEventListener('click', () => selectProject(button.dataset.name).catch((error) => notify(error.message)));
   });
@@ -506,7 +820,7 @@ async function selectProject(name) {
   $('title').textContent = name;
   $('pin-project-btn').disabled = false;
   $('tag-project-btn').disabled = false;
-  $('pin-project-btn').textContent = detail.pinned ? '已置顶' : '置顶';
+  $('pin-project-btn').textContent = detail.pinned ? tr('已置顶') : tr('置顶');
   $('rebuild-btn').disabled = false;
   $('rerun-btn').disabled = false;
   $('export-btn').disabled = false;
@@ -531,10 +845,10 @@ async function selectProject(name) {
   syncRebuildInputMode();
   if (knowledgePayload.stale) {
     const busy = state.jobs.some((job) => job.name === state.current && ['queued','running'].includes(job.status));
-    const label = busy ? '笔记正在重新整理…'
+    const label = busy ? tr('笔记正在重新整理…')
       : (state.knowledge && state.knowledge.mode === 'enriched'
-        ? '语义整理版已过期：点「重新整理」会再次调用模型'
-        : '内容已过期，请重新整理');
+        ? tr('语义整理版已过期：点「重新整理」会再次调用模型')
+        : tr('内容已过期，请重新整理'));
     $('quality').insertAdjacentHTML('afterbegin', `<span class="badge warn">${esc(label)}</span> `);
   }
   renderReader();
@@ -547,7 +861,7 @@ async function selectProject(name) {
 function renderReader() {
   const pkg = state.knowledge;
   if (!pkg) {
-    $('reader').innerHTML = '<div class="empty">还没有知识内容。点“重新整理”生成学习手册。</div>';
+    $('reader').innerHTML = ('<div class="empty">' + tr('还没有知识内容。点“重新整理”生成学习手册。') + '</div>');
     return;
   }
   const segments = new Map((state.transcript.segments || []).map((segment) => [segment.id, segment]));
@@ -561,17 +875,17 @@ function renderReader() {
   const parts = [];
   if (pkg.coverage?.blocks_total) {
     const imgCount = pkg.usage?.images_sent || 0;
-    const modeNote = imgCount > 0 ? `图文多模态（${imgCount} 张图）` : '纯文本';
-    parts.push(`<p class="muted">正文引用证据块 ${pkg.coverage.blocks_used}/${pkg.coverage.blocks_total}（不代表重点完整率）
-      ${pkg.usage?.calls ? ` · ${esc(pkg.generator?.model || '')} · ${modeNote} · ${pkg.usage.calls} 次请求（含重试）` : ''}</p>`);
+    const modeNote = imgCount > 0 ? tr('图文多模态（{n} 张图）', { n: imgCount }) : tr('纯文本');
+    parts.push(`<p class="muted">${tr('正文引用证据块 {used}/{total}（不代表重点完整率）', { used: pkg.coverage.blocks_used, total: pkg.coverage.blocks_total })}
+      ${pkg.usage?.calls ? ` · ${esc(pkg.generator?.model || '')} · ${modeNote} · ${tr('{n} 次请求（含重试）', { n: pkg.usage.calls })}` : ''}</p>`);
   }
   if (pkg.overview) {
     const overview = pkg.overview;
-    parts.push(`<section class="chapter"><div class="chapter-head"><h2>总览</h2></div>
+    parts.push(`<section class="chapter"><div class="chapter-head"><h2>${tr('总览')}</h2></div>
       <div class="card"><p class="thesis" style="font-size:17px">${esc(overview.thesis)}</p>
-      ${overview.key_questions?.length ? `<h4>关键问题</h4><ul>${overview.key_questions.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-      ${overview.takeaways?.length ? `<h4>主要结论</h4><ul>${overview.takeaways.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-      ${overview.limits?.length ? `<h4>阅读时注意</h4><ul>${overview.limits.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${overview.key_questions?.length ? `<h4>${tr('关键问题')}</h4><ul>${overview.key_questions.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${overview.takeaways?.length ? `<h4>${tr('主要结论')}</h4><ul>${overview.takeaways.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${overview.limits?.length ? `<h4>${tr('阅读时注意')}</h4><ul>${overview.limits.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
       </div></section>`);
   }
   for (const chapter of pkg.chapters || []) {
@@ -581,11 +895,11 @@ function renderReader() {
       if (!unit) return '';
       const start = unit.evidence?.[0]?.start_ms ?? chapter.start_ms;
       const hasVisual = (unit.evidence || []).some((ref) => ref.note === 'visual');
-      const badge = (unit.user_edited ? '<span class="badge user">人工修订</span>'
-        : unit.origin === 'model' ? '<span class="badge model">模型归纳</span>' : '')
-        + (hasVisual ? '<span class="badge visual">画面读图</span>' : '');
-      const status = unit.status === 'uncertain' ? '<span class="badge warn">待核对</span>'
-        : unit.status === 'unsupported' ? '<span class="badge err">缺少支持</span>' : '';
+      const badge = (unit.user_edited ? ('<span class="badge user">' + tr('人工修订') + '</span>')
+        : unit.origin === 'model' ? ('<span class="badge model">' + tr('模型归纳') + '</span>') : '')
+        + (hasVisual ? ('<span class="badge visual">' + tr('画面读图') + '</span>') : '');
+      const status = unit.status === 'uncertain' ? ('<span class="badge warn">' + tr('待核对') + '</span>')
+        : unit.status === 'unsupported' ? ('<span class="badge err">' + tr('缺少支持') + '</span>') : '';
       const imageList = (unit.evidence || []).filter((ref) => ref.kind === 'slide')
         .filter((ref, index, refs) => refs.findIndex((r) => r.ref_id === ref.ref_id) === index)
         .map((ref) => ({slide: slides.get(ref.ref_id), ref})).filter(({slide}) => slide)
@@ -603,14 +917,14 @@ function renderReader() {
         return `<article class="card unit">
         <div class="row"><h3>${esc(unit.title)} ${badge} ${status}</h3>
           <div class="tools">
-            <button class="action edit-unit" data-id="${esc(unit.id)}" data-field="title">改标题</button>
-            <button class="action edit-unit" data-id="${esc(unit.id)}" data-field="summary">改摘要</button>
+            <button class="action edit-unit" data-id="${esc(unit.id)}" data-field="title">${tr('改标题')}</button>
+            <button class="action edit-unit" data-id="${esc(unit.id)}" data-field="summary">${tr('改摘要')}</button>
             ${timeLink(start)}
           </div></div>
         ${imageHtml}
-        ${ocrText ? `<p class="muted">画面文字（OCR）</p><pre>${esc(ocrText)}</pre>` : ''}
-        ${transcript ? `<details><summary>${esc(state.transcript?.source_label || '转写')}</summary><pre>${esc(transcript)}</pre></details>` : ''}
-        ${unit.conditions?.length ? `<div class="muted">适用条件：${unit.conditions.map(esc).join('；')}</div>` : ''}
+        ${ocrText ? `<p class="muted">${tr('画面文字（OCR）')}</p><pre>${esc(ocrText)}</pre>` : ''}
+        ${transcript ? `<details><summary>${esc(state.transcript?.source_label || tr('转写'))}</summary><pre>${esc(transcript)}</pre></details>` : ''}
+        ${unit.conditions?.length ? `<div class="muted">${tr('适用条件：')}${unit.conditions.map(esc).join(tr('；'))}</div>` : ''}
       </article>`;
       }
       const images = imageHtml;
@@ -620,30 +934,30 @@ function renderReader() {
       const ocr = [...new Set((unit.evidence || []).filter((ref) => ref.kind === 'slide').map((ref) => state.ocr[ref.ref_id]).filter(Boolean))].join('\n');
       const quotes = [...new Set((unit.evidence || []).filter((ref) => ref.quote && ref.note !== 'visual').map((ref) => ref.quote))];
       const visualNotes = [...new Set((unit.evidence || []).filter((ref) => ref.quote && ref.note === 'visual').map((ref) => `[${ref.ref_id}] ${ref.quote}`))];
-      const detail = [transcript ? `【演讲原文】\n${transcript}` : '', visualNotes.length ? `【画面读图】\n${visualNotes.join('\n')}` : '', ocr ? `【画面文字】\n${ocr}` : ''].filter(Boolean).join('\n\n');
+      const detail = [transcript ? `${tr('【演讲原文】')}\n${transcript}` : '', visualNotes.length ? `${tr('【画面读图】')}\n${visualNotes.join('\n')}` : '', ocr ? `${tr('【画面文字】')}\n${ocr}` : ''].filter(Boolean).join('\n\n');
       return `<article class="card unit">
         <div class="row"><h3>${esc(unit.title)} ${badge} ${status}</h3>
           <div class="tools">
-            <button class="action edit-unit" data-id="${esc(unit.id)}" data-field="title">改标题</button>
-            <button class="action edit-unit" data-id="${esc(unit.id)}" data-field="summary">改摘要</button>
+            <button class="action edit-unit" data-id="${esc(unit.id)}" data-field="title">${tr('改标题')}</button>
+            <button class="action edit-unit" data-id="${esc(unit.id)}" data-field="summary">${tr('改摘要')}</button>
             ${timeLink(start)}
           </div></div>
         <p>${esc(unit.summary)}</p>
         ${quotes.length ? `<blockquote class="quote">${esc(quotes.join('\n'))}</blockquote>` : ''}
         ${unit.detail ? `<p class="detail">${esc(unit.detail)}</p>` : ''}
-        ${unit.conditions?.length ? `<div class="muted">适用条件：${unit.conditions.map(esc).join('；')}</div>` : ''}
+        ${unit.conditions?.length ? `<div class="muted">${tr('适用条件：')}${unit.conditions.map(esc).join(tr('；'))}</div>` : ''}
         ${images}
-        ${detail ? `<details><summary>原文证据</summary><pre>${esc(detail)}</pre></details>` : ''}
+        ${detail ? `<details><summary>${tr('原文证据')}</summary><pre>${esc(detail)}</pre></details>` : ''}
       </article>`;
     }).join('');
     parts.push(`<section class="chapter"><div class="chapter-head"><h2>${esc(chapter.title)}
-      ${chapter.title_origin === 'user' ? '<span class="badge user">人工修订</span>' : ''}</h2>
+      ${chapter.title_origin === 'user' ? ('<span class="badge user">' + tr('人工修订') + '</span>') : ''}</h2>
       <div class="row"><span class="muted">${hms(chapter.start_ms)} – ${hms(chapter.end_ms)}</span>
-      <div class="tools"><button class="action edit-chapter" data-id="${esc(chapter.id)}">改标题</button>${timeLink(chapter.start_ms)}</div></div></div>
+      <div class="tools"><button class="action edit-chapter" data-id="${esc(chapter.id)}">${tr('改标题')}</button>${timeLink(chapter.start_ms)}</div></div></div>
       ${chapter.summary ? `<p class="muted">${esc(chapter.summary)}</p>` : ''}
       ${chapterVisuals}${cards}</section>`);
   }
-  $('reader').innerHTML = parts.join('') || '<div class="empty">还没有知识内容。运行“重新整理”。</div>';
+  $('reader').innerHTML = parts.join('') || ('<div class="empty">' + tr('还没有知识内容。运行“重新整理”。') + '</div>');
   if (typeof renderMath === 'function') renderMath($('reader'));
   document.querySelectorAll('#reader .seek').forEach((button) => {
     button.addEventListener('click', () => playAt(Number(button.dataset.ms || 0)));
@@ -666,8 +980,8 @@ function renderReader() {
 function segmentDetail(segment) {
   let text = `[${hms(segment.start_ms)}] ${segment.text}`;
   if (segment.original_text !== null && segment.original_text !== undefined) {
-    text += `\n原文：${segment.original_text}\n人工修订：${segment.text}`;
-    if (segment.revision_note) text += `\n修订说明：${segment.revision_note}`;
+    text += `\n${tr('原文：')}${segment.original_text}\n${tr('人工修订：')}${segment.text}`;
+    if (segment.revision_note) text += `\n${tr('修订说明：')}${segment.revision_note}`;
   }
   return text;
 }
@@ -687,7 +1001,7 @@ function renderVisual(visual) {
     body = `<table><thead><tr><th></th>${visual.columns.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>
       <tbody>${visual.rows.map((row) => `<tr><th>${esc(row.label)}</th>${row.values.map((v) => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   } else {
-    body = `<ul>${visual.edges.map((edge) => `<li>${esc(edge.source)} → ${esc(edge.target)}${edge.label ? `（${esc(edge.label)}）` : ''}</li>`).join('')}</ul>`;
+    body = `<ul>${visual.edges.map((edge) => `<li>${esc(edge.source)} → ${esc(edge.target)}${edge.label ? `${tr('（')}${esc(edge.label)}${tr('）')}` : ''}</li>`).join('')}</ul>`;
   }
   return `<figure class="visual"><figcaption>${esc(visual.title)}</figcaption>${body}</figure>`;
 }
@@ -699,19 +1013,19 @@ function renderTranscript() {
     <div class="seg ${segment.original_text !== null && segment.original_text !== undefined ? 'edited' : ''}" data-start="${segment.start_ms}" data-end="${segment.end_ms}">
       <div class="time">${hms(segment.start_ms)}</div>
       <div class="text">${esc(segment.text)}
-        ${segment.original_text !== null && segment.original_text !== undefined ? `<details><summary>原文与修订说明</summary><pre>${esc(segmentDetail(segment))}</pre></details>` : ''}
+        ${segment.original_text !== null && segment.original_text !== undefined ? `<details><summary>${tr('原文与修订说明')}</summary><pre>${esc(segmentDetail(segment))}</pre></details>` : ''}
       </div>
-      <button class="action edit-seg" data-id="${esc(segment.id)}">修订</button>
+      <button class="action edit-seg" data-id="${esc(segment.id)}">${tr('修订')}</button>
     </div>`).join('');
   $('transcript').innerHTML = `
     ${(payload.issues || []).map((issue) => `<div class="badge warn">${esc(issue.message)}</div>`).join('')}
-    <p class="muted">来源：${esc(payload.source_label || '转写')}。修订会按时间身份保存，重新转写或重新导入后仍会提示是否还能匹配。</p>
-    ${rows || '<div class="empty">还没有转写。</div>'}`;
+    <p class="muted">${tr('来源：')}${esc(payload.source_label || tr('转写'))}${tr('。修订会按时间身份保存，重新转写或重新导入后仍会提示是否还能匹配。')}</p>
+    ${rows || ('<div class="empty">' + tr('还没有转写。') + '</div>')}`;
   document.querySelectorAll('.edit-seg').forEach((button) => {
     button.addEventListener('click', () => {
       const segment = payload.segments.find((item) => item.id === button.dataset.id);
       openEdit('transcript', payload.keys[segment.id], 'text', segment.text,
-        `${hms(segment.start_ms)} 转写`,
+        `${hms(segment.start_ms)} ${tr('转写')}`,
         segment.original_text ?? segment.text);
     });
   });
@@ -735,30 +1049,30 @@ function renderSuggestions() {
       const afterCtx = text.slice(item.end_char, item.end_char + 8);
       return `
         <div class="suggest-item">
-          <input type="checkbox" class="suggest-check" value="${esc(item.id)}" data-risk="${esc(item.risk)}" aria-label="选择候选">
+          <input type="checkbox" class="suggest-check" value="${esc(item.id)}" data-risk="${esc(item.risk)}" aria-label="${tr('选择候选')}">
           <span class="suggest-text">${esc(beforeCtx)}<b>${esc(item.before)}</b> → <b>${esc(item.after)}</b>${esc(afterCtx)}</span>
           <span class="badge ${item.risk === 'high' ? 'warn' : 'user'}">${esc(item.risk)}</span>
           ${timeLink(item.at_ms, item.slide_id)}
-          <details class="suggest-ocr"><summary>OCR 原文</summary><pre>${esc(item.ocr_text)}</pre></details>
-          <button class="action suggest-reject" data-id="${esc(item.id)}" type="button">忽略</button>
+          <details class="suggest-ocr"><summary>${tr('OCR 原文')}</summary><pre>${esc(item.ocr_text)}</pre></details>
+          <button class="action suggest-reject" data-id="${esc(item.id)}" type="button">${tr('忽略')}</button>
         </div>`;
     }).join('');
     return `
       <div class="suggest-group" data-segment="${esc(segmentId)}">
         ${rows}
         <div class="row" style="justify-content:flex-start;gap:8px">
-          <button class="action suggest-select-safe" type="button">全选本段低风险</button>
-          <button class="action primary suggest-accept" data-segment="${esc(segmentId)}" type="button">采纳本片段的所选</button>
+          <button class="action suggest-select-safe" type="button">${tr('全选本段低风险')}</button>
+          <button class="action primary suggest-accept" data-segment="${esc(segmentId)}" type="button">${tr('采纳本片段的所选')}</button>
         </div>
       </div>`;
   }).join('');
   const empty = error
     ? `<div class="muted">${esc(error)}</div>`
-    : (items.length ? '' : '<div class="muted">没有待审的 OCR 术语候选。</div>');
+    : (items.length ? '' : ('<div class="muted">' + tr('没有待审的 OCR 术语候选。') + '</div>'));
   return `
     <div class="card" id="suggestion-card">
-      <div class="row"><h3 style="margin:0">OCR 术语建议</h3><button class="action" id="suggest-refresh" type="button">重新生成建议</button></div>
-      <p class="muted">依据同期画面 OCR 与转写整词拼音一致的候选；同片段逐项勾选后再确认，采纳前不会修改任何文字。</p>
+      <div class="row"><h3 style="margin:0">${tr('OCR 术语建议')}</h3><button class="action" id="suggest-refresh" type="button">${tr('重新生成建议')}</button></div>
+      <p class="muted">${tr('依据同期画面 OCR 与转写整词拼音一致的候选；同片段逐项勾选后再确认，采纳前不会修改任何文字。')}</p>
       ${empty}${groupsHtml}
     </div>`;
 }
@@ -786,8 +1100,8 @@ function wireSuggestions() {
     button.addEventListener('click', async () => {
       const group = button.closest('.suggest-group');
       const ids = [...group.querySelectorAll('.suggest-check:checked')].map((box) => box.value);
-      if (!ids.length) { notify('先勾选要采纳的候选项。', 'info'); return; }
-      if (!confirm(`采纳这 ${ids.length} 条候选？文字会按勾选项修订，可稍后删除修订恢复。`)) return;
+      if (!ids.length) { notify(tr('先勾选要采纳的候选项。'), 'info'); return; }
+      if (!confirm(tr('采纳这 {n} 条候选？文字会按勾选项修订，可稍后删除修订恢复。', { n: ids.length }))) return;
       try {
         const name = state.current;
         const seq = state.selectSeq;
@@ -814,7 +1128,7 @@ function renderReadingView() {
   const payload = state.reading;
   let content;
   if (!payload || !payload.reading) {
-    content = `<div class="empty">阅读版缺失或已过期，请点“重新整理”重建。<br><span class="muted">${esc(payload?.stale_reason || '')}</span></div>`;
+    content = `<div class="empty">${tr('阅读版缺失或已过期，请点“重新整理”重建。')}<br><span class="muted">${esc(payload?.stale_reason || '')}</span></div>`;
   } else {
     const doc = payload.reading;
     const slideSrc = (file) => `/media/slide?name=${encodeURIComponent(state.current)}&file=${encodeURIComponent(file)}&token=${encodeURIComponent(token)}${state.hdBust ? `&v=${state.hdBust}` : ''}`;
@@ -822,28 +1136,28 @@ function renderReadingView() {
       <figure><img loading="lazy" alt="${esc(image.slide_id)}" src="${slideSrc(image.file)}">
         <figcaption class="row">
           <span>${timeLink(image.at_ms)} ${esc(image.slide_id)}${image.hd ? ' <span class="badge user">HD</span>' : ''}</span>
-          <button class="action hd-ocr-btn" data-slide="${esc(image.slide_id)}" data-ms="${image.at_ms}" type="button">${image.hd ? '重新高清 OCR' : '高清 OCR'}</button>
+          <button class="action hd-ocr-btn" data-slide="${esc(image.slide_id)}" data-ms="${image.at_ms}" type="button">${image.hd ? tr('重新高清 OCR') : tr('高清 OCR')}</button>
         </figcaption>
-        ${image.ocr_text ? `<details${image.hd ? ' open' : ''}><summary>画面文字（OCR）</summary><pre>${esc(image.ocr_text)}</pre></details>` : ''}
+        ${image.ocr_text ? `<details${image.hd ? ' open' : ''}><summary>${tr('画面文字（OCR）')}</summary><pre>${esc(image.ocr_text)}</pre></details>` : ''}
       </figure>`;
     const member = (item) => `
-      <span class="member" data-start="${item.start_ms}" data-end="${item.end_ms}">${timeLink(item.start_ms)} ${esc(item.text)} <button class="bookmark-seg" data-id="${esc(item.id)}" data-starred="${item.starred ? '1' : '0'}" data-bm-id="${esc(item.bookmark_id || '')}" data-note="${esc(item.bookmark_note || '')}" title="标星/书签笔记" type="button">${item.starred ? '★' : '☆'}</button>${item.bookmark_note ? ` <span class="badge user">${esc(item.bookmark_note)}</span>` : ''} <button class="edit-reading-seg" data-id="${esc(item.id)}" type="button">修订</button>${item.original_text != null ? `
-        <details class="original"><summary>原文与修订</summary><pre>${esc(item.original_text)}${item.revision_note ? `\n修订说明：${esc(item.revision_note)}` : ''}</pre></details>` : ''}
+      <span class="member" data-start="${item.start_ms}" data-end="${item.end_ms}">${timeLink(item.start_ms)} ${esc(item.text)} <button class="bookmark-seg" data-id="${esc(item.id)}" data-starred="${item.starred ? '1' : '0'}" data-bm-id="${esc(item.bookmark_id || '')}" data-note="${esc(item.bookmark_note || '')}" title="${tr('标星/书签笔记')}" type="button">${item.starred ? '★' : '☆'}</button>${item.bookmark_note ? ` <span class="badge user">${esc(item.bookmark_note)}</span>` : ''} <button class="edit-reading-seg" data-id="${esc(item.id)}" type="button">${tr('修订')}</button>${item.original_text != null ? `
+        <details class="original"><summary>${tr('原文与修订')}</summary><pre>${esc(item.original_text)}${item.revision_note ? `\n${tr('修订说明：')}${esc(item.revision_note)}` : ''}</pre></details>` : ''}
       </span>`;
     const toc = doc.sections.length >= 2 ? `
-      <details class="toc card"><summary>节目录（${doc.sections.length} 节）</summary>
+      <details class="toc card"><summary>${tr('节目录（{n} 节）', { n: doc.sections.length })}</summary>
         <ol>${doc.sections.map((section, index) => `
           <li><a href="#reading-section-${index + 1}">${esc(hms(section.start_ms))} – ${esc(hms(section.end_ms))}</a></li>`).join('')}
         </ol>
       </details>` : '';
     const sugCount = ((state.suggestions && state.suggestions.suggestions) || []).length;
     const ocrCaps = (state.capabilities && state.capabilities.ocr) || {};
-    const visionNote = ocrCaps.vision_available === false ? ' (不可用)' : '';
-    const paddleNote = ocrCaps.paddleocr_available === false ? ' (未装)' : '';
+    const visionNote = ocrCaps.vision_available === false ? (' ' + tr('(不可用)')) : '';
+    const paddleNote = ocrCaps.paddleocr_available === false ? (' ' + tr('(未装)')) : '';
     const pkg = state.knowledge && state.knowledge.mode === 'enriched' ? state.knowledge : null;
     const semOverviewHtml = (pkg && pkg.overview) ? `
       <div class="card semantic-overview" id="semantic-overview">
-        <h3 style="margin:0 0 6px">语义总览</h3>
+        <h3 style="margin:0 0 6px">${tr('语义总览')}</h3>
         ${pkg.overview.thesis ? `<p class="thesis" style="margin:0 0 6px">${esc(pkg.overview.thesis)}</p>` : ''}
         ${(pkg.overview.takeaways || []).length ? `<ul style="margin:0;padding-left:18px">${pkg.overview.takeaways.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
       </div>` : '';
@@ -867,36 +1181,36 @@ function renderReadingView() {
     const sectionInsights = (idx) => {
       const list = unitsBySec.get(idx) || [];
       if (!list.length) return '';
-      return `<div class="section-insights"><strong>本节要点</strong><ul>${list.map((u) => {
-        const vis = (u.evidence || []).some((r) => r.note === 'visual') ? ' <span class="badge visual">画面读图</span>' : '';
-        const unc = u.status !== 'supported' ? ' <span class="badge warn">待核对</span>' : '';
-        return `<li><b>${esc(u.title)}</b>${vis}${unc}：${esc(u.summary)}</li>`;
+      return `<div class="section-insights"><strong>${tr('本节要点')}</strong><ul>${list.map((u) => {
+        const vis = (u.evidence || []).some((r) => r.note === 'visual') ? (' <span class="badge visual">' + tr('画面读图') + '</span>') : '';
+        const unc = u.status !== 'supported' ? (' <span class="badge warn">' + tr('待核对') + '</span>') : '';
+        return `<li><b>${esc(u.title)}</b>${vis}${unc}${tr('：')}${esc(u.summary)}</li>`;
       }).join('')}</ul></div>`;
     };
     content = `
       <div class="row" style="margin-bottom:10px;gap:8px;flex-wrap:wrap">
-        <p class="muted" style="margin:0">来源：${esc(doc.transcript_label)} · ${esc(hms(doc.duration_ms))}${doc.origin_url ? ` · <a href="${esc(doc.origin_url)}" target="_blank" rel="noopener">查看来源</a>` : ''}</p>
+        <p class="muted" style="margin:0">${tr('来源：')}${esc(doc.transcript_label)} · ${esc(hms(doc.duration_ms))}${doc.origin_url ? ` · <a href="${esc(doc.origin_url)}" target="_blank" rel="noopener">${tr('查看来源')}</a>` : ''}</p>
         <div class="tools" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-          ${sugCount ? `<a class="action" href="#suggestion-card" id="jump-suggestions" style="text-decoration:none;color:var(--accent)">待审建议 ${sugCount} 条</a>` : ''}
-          <select id="hd-ocr-provider" aria-label="高清 OCR 引擎" style="padding:4px 8px;border:1px solid var(--line);border-radius:999px;font:inherit;font-size:12px;background:#fff">
-            <option value="auto">自动 OCR</option>
-            <option value="vision">Apple Vision 极速${visionNote}</option>
-            <option value="paddleocr">PaddleOCR 高精${paddleNote}</option>
+          ${sugCount ? `<a class="action" href="#suggestion-card" id="jump-suggestions" style="text-decoration:none;color:var(--accent)">${tr('待审建议 {n} 条', { n: sugCount })}</a>` : ''}
+          <select id="hd-ocr-provider" aria-label="${tr('高清 OCR 引擎')}" style="padding:4px 8px;border:1px solid var(--line);border-radius:999px;font:inherit;font-size:12px;background:#fff">
+            <option value="auto">${tr('自动 OCR')}</option>
+            <option value="vision">${tr('Apple Vision 极速')}${visionNote}</option>
+            <option value="paddleocr">${tr('PaddleOCR 高精')}${paddleNote}</option>
           </select>
-          <select id="hd-ocr-scope" aria-label="批量高清范围" style="padding:4px 8px;border:1px solid var(--line);border-radius:999px;font:inherit;font-size:12px;background:#fff">
-            <option value="primary">仅主图</option>
-            <option value="shown">全部展示图</option>
+          <select id="hd-ocr-scope" aria-label="${tr('批量高清范围')}" style="padding:4px 8px;border:1px solid var(--line);border-radius:999px;font:inherit;font-size:12px;background:#fff">
+            <option value="primary">${tr('仅主图')}</option>
+            <option value="shown">${tr('全部展示图')}</option>
           </select>
-          <button class="action" id="reading-hd-all" type="button">批量高清 OCR</button>
-          <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:4px"><input type="checkbox" id="reading-starred-only"> 只看标星</label>
+          <button class="action" id="reading-hd-all" type="button">${tr('批量高清 OCR')}</button>
+          <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:4px"><input type="checkbox" id="reading-starred-only"> ${tr('只看标星')}</label>
         </div>
       </div>
       <div class="row" id="reading-batch-bar" style="margin-bottom:10px;gap:6px;flex-wrap:wrap;align-items:center">
-        <input id="batch-find" type="text" placeholder="全片查找（如 滑东）" style="padding:4px 8px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:12px;width:150px">
-        <input id="batch-replace" type="text" placeholder="替换为（如 华东）" style="padding:4px 8px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:12px;width:150px">
-        <button class="action" id="batch-preview-btn" type="button">预览命中</button>
-        <button class="action" id="batch-apply-btn" type="button">全片替换</button>
-        <button class="action hidden" id="batch-undo-btn" type="button">撤销本批</button>
+        <input id="batch-find" type="text" placeholder="${tr('全片查找（如 滑东）')}" style="padding:4px 8px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:12px;width:150px">
+        <input id="batch-replace" type="text" placeholder="${tr('替换为（如 华东）')}" style="padding:4px 8px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:12px;width:150px">
+        <button class="action" id="batch-preview-btn" type="button">${tr('预览命中')}</button>
+        <button class="action" id="batch-apply-btn" type="button">${tr('全片替换')}</button>
+        <button class="action hidden" id="batch-undo-btn" type="button">${tr('撤销本批')}</button>
         <span id="batch-status" class="muted" style="font-size:12px"></span>
       </div>
       <div id="reading-notice" class="hidden"></div>
@@ -904,12 +1218,12 @@ function renderReadingView() {
       ${toc}
       ${doc.sections.length ? doc.sections.map((section, index) => `
         <div class="card reading-section" id="reading-section-${index + 1}" data-start="${section.start_ms}" data-end="${section.end_ms}" data-section-idx="${index}">
-          <div class="row"><strong>${esc(hms(section.start_ms))} – ${esc(hms(section.end_ms))}</strong><div class="tools">${(section.primary || section.additional.length) ? `<button class="action section-hd-btn" data-section-idx="${index}" type="button">识别本节画面</button>` : ''}${timeLink(section.start_ms, '跳到本节')}</div></div>
+          <div class="row"><strong>${esc(hms(section.start_ms))} – ${esc(hms(section.end_ms))}</strong><div class="tools">${(section.primary || section.additional.length) ? `<button class="action section-hd-btn" data-section-idx="${index}" type="button">${tr('识别本节画面')}</button>` : ''}${timeLink(section.start_ms, tr('跳到本节'))}</div></div>
           ${sectionInsights(index)}
           ${section.primary ? figure(section.primary) : ''}
           ${section.paragraphs.map((paragraph) => `<p>${paragraph.segments.map(member).join(' ')}</p>`).join('')}
-          ${section.additional.length ? `<details><summary>同期画面（${section.additional.length}）</summary>${section.additional.map(figure).join('')}</details>` : ''}
-        </div>`).join('') : '<div class="empty">阅读版还没有内容。</div>'}`;
+          ${section.additional.length ? `<details><summary>${tr('同期画面（{n}）', { n: section.additional.length })}</summary>${section.additional.map(figure).join('')}</details>` : ''}
+        </div>`).join('') : ('<div class="empty">' + tr('阅读版还没有内容。') + '</div>')}`;
   }
   target.innerHTML = content + renderSuggestions();
   if (typeof renderMath === 'function') renderMath(target);
@@ -928,7 +1242,7 @@ function renderReadingView() {
       const seg = segs.find((item) => item.id === button.dataset.id);
       if (!seg || !keys[seg.id]) return;
       openEdit('transcript', keys[seg.id], 'text', seg.text,
-        `${hms(seg.start_ms)} 转写`, seg.original_text ?? seg.text, 'reading-view');
+        `${hms(seg.start_ms)} ${tr('转写')}`, seg.original_text ?? seg.text, 'reading-view');
     });
   });
   document.querySelectorAll('#reading-view .bookmark-seg').forEach((button) => {
@@ -945,7 +1259,7 @@ function renderReadingView() {
             body: JSON.stringify({ name: state.current, id: button.dataset.bmId }),
           });
         } else {
-          const note = window.prompt('书签笔记（可选，直接确定仅标星）', button.dataset.note || '');
+          const note = window.prompt(tr('书签笔记（可选，直接确定仅标星）'), button.dataset.note || '');
           if (note === null) return;
           await api('/api/revision', {
             method: 'POST',
@@ -992,7 +1306,7 @@ function renderReadingView() {
           method: 'POST',
           body: JSON.stringify({ name: state.current, find, replace }),
         });
-        if (batchStatus) batchStatus.textContent = `命中 ${res.count} 处`;
+        if (batchStatus) batchStatus.textContent = tr('命中 {n} 处', { n: res.count });
       } catch (error) { notify(error.message); }
     });
   }
@@ -1006,7 +1320,7 @@ function renderReadingView() {
           body: JSON.stringify({ name: state.current, find, replace }),
         });
         state.lastBatchId = (res.result && res.result.batch_id) || null;
-        if (batchStatus) batchStatus.textContent = `已替换 ${(res.result && res.result.applied) || 0} 处`;
+        if (batchStatus) batchStatus.textContent = tr('已替换 {n} 处', { n: (res.result && res.result.applied) || 0 });
         await refreshReading();
       } catch (error) { notify(error.message); }
     });
@@ -1021,7 +1335,7 @@ function renderReadingView() {
           body: JSON.stringify({ name: state.current, batch_id: bid }),
         });
         state.lastBatchId = null;
-        if (batchStatus) batchStatus.textContent = `已撤销 ${res.removed || 0} 处`;
+        if (batchStatus) batchStatus.textContent = tr('已撤销 {n} 处', { n: res.removed || 0 });
         await refreshReading();
       } catch (error) { notify(error.message); }
     });
@@ -1070,7 +1384,7 @@ function renderReadingView() {
       let lastOkTarget = null;
       try {
         for (let i = 0; i < targets.length; i++) {
-          button.textContent = `识别中 ${i + 1}/${targets.length}…`;
+          button.textContent = tr('识别中 {i}/{n}…', { i: i + 1, n: targets.length });
           const isLast = i === targets.length - 1;
           try {
             const res = await api('/api/ocr/frame', {
@@ -1118,8 +1432,8 @@ function renderReadingView() {
         const notice = $('reading-notice');
         if (notice) {
           notice.className = rejectedCount ? 'notice warn' : 'notice ok';
-          notice.textContent = `本节高清识别完成：成功 ${okCount}/${targets.length} 张` +
-            (rejectedCount ? `，跳过画面不一致 ${rejectedCount} 张（保留原缩略图）` : '');
+          notice.textContent = tr('本节高清识别完成：成功 {ok}/{n} 张', { ok: okCount, n: targets.length }) +
+            (rejectedCount ? tr('，跳过画面不一致 {n} 张（保留原缩略图）', { n: rejectedCount }) : '');
         }
       } catch (error) {
         button.disabled = false;
@@ -1132,7 +1446,7 @@ function renderReadingView() {
     button.addEventListener('click', async () => {
       const origLabel = button.textContent;
       button.disabled = true;
-      button.textContent = '识别中…';
+      button.textContent = tr('识别中…');
       try {
         const seq = state.selectSeq;
         const name = state.current;
@@ -1159,7 +1473,7 @@ function renderReadingView() {
         const notice = $('reading-notice');
         if (error.code === 'hd_frame_mismatch' && notice) {
           notice.className = 'notice warn';
-          notice.textContent = `高清帧未通过同一画面核对，已保留原缩略图：${error.message}`;
+          notice.textContent = `${tr('高清帧未通过同一画面核对，已保留原缩略图：')}${error.message}`;
         } else {
           notify(error.message);
         }
@@ -1174,23 +1488,23 @@ function renderRevisions() {
   if (!state.detail) return;
   const items = state.detail.revisions || [];
   $('revision-list').innerHTML = `
-    <div class="card"><h3>已保存的修订</h3>
+    <div class="card"><h3>${tr('已保存的修订')}</h3>
       ${items.length ? items.map((item) => `
         <div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)">
           <div><span class="badge ${item.status === 'active' ? 'user' : 'warn'}">${esc(item.status)}</span>
             <span class="muted">${esc(item.kind)}/${esc(item.field)}</span>
             ${item.status === 'stale' ? `<div class="muted" style="margin-top:4px">
-              旧底文：${esc(item.original_value ?? '')}<br>
-              新底文：${esc(item.current_base ?? '（时间键缺失或不唯一）')}<br>
-              旧候选：${esc(item.value)}</div>` : ` ${esc(item.value)}`}
+              ${tr('旧底文：')}${esc(item.original_value ?? '')}<br>
+              ${tr('新底文：')}${esc(item.current_base ?? tr('（时间键缺失或不唯一）'))}<br>
+              ${tr('旧候选：')}${esc(item.value)}</div>` : ` ${esc(item.value)}`}
           </div>
           <div>
-            ${item.status === 'stale' && item.current_base != null ? `<button class="action rebase-rev" data-id="${esc(item.id)}">基于新原文修订</button>` : ''}
-            <button class="action del-rev" data-id="${esc(item.id)}">删除</button>
+            ${item.status === 'stale' && item.current_base != null ? `<button class="action rebase-rev" data-id="${esc(item.id)}">${tr('基于新原文修订')}</button>` : ''}
+            <button class="action del-rev" data-id="${esc(item.id)}">${tr('删除')}</button>
           </div>
-        </div>`).join('') : '<div class="muted">还没有修订。</div>'}
-      <p class="muted">修改后需要点“重新整理”，知识页才会应用修订。</p>
-      <button class="action primary" id="rebuild-inline">重新整理</button>
+        </div>`).join('') : ('<div class="muted">' + tr('还没有修订。') + '</div>')}
+      <p class="muted">${tr('修改后需要点“重新整理”，知识页才会应用修订。')}</p>
+      <button class="action primary" id="rebuild-inline">${tr('重新整理')}</button>
     </div>`;
   document.querySelectorAll('.del-rev').forEach((button) => {
     button.addEventListener('click', async () => {
@@ -1203,7 +1517,7 @@ function renderRevisions() {
       const item = items.find((entry) => entry.id === button.dataset.id);
       if (!item || item.current_base == null) return;
       openEdit('transcript', item.target_key, 'text', item.current_base,
-        '基于新原文修订（保存时若原文再变会被拒绝）', item.current_base);
+        tr('基于新原文修订（保存时若原文再变会被拒绝）'), item.current_base);
     });
   });
   $('rebuild-inline').addEventListener('click', rebuild);
@@ -1216,13 +1530,13 @@ function renderJobs() {
   const jobs = state.jobs.length ? state.jobs : [];
   target.innerHTML = jobs.length ? jobs.map((job) => `
     <div class="job ${esc(job.status)}">
-      <div class="row"><strong>${esc(job.name || job.id)}</strong><span class="muted">${job.cancel_requested && ['queued','running'].includes(job.status) ? '正在取消，当前步骤结束后停止' : esc(job.status)} · ${esc(job.stage || '')}</span></div>
+      <div class="row"><strong>${esc(job.name || job.id)}</strong><span class="muted">${job.cancel_requested && ['queued','running'].includes(job.status) ? tr('正在取消，当前步骤结束后停止') : esc(job.status)} · ${esc(job.stage || '')}</span></div>
       ${job.summary ? `<div class="muted">${esc(job.summary)}</div>` : ''}
       ${job.error ? `<div class="badge err">${esc(job.error)}</div>` : ''}
-      ${['queued','running'].includes(job.status) ? `<button class="action cancel-job" data-id="${esc(job.id)}">取消</button>` : ''}
-      ${job.status === 'failed' && job.error_code === 'model_download_required' && job.download ? `<button class="action primary retry-job" data-id="${esc(job.id)}" data-download="1">下载 ${esc(job.download.model)}（${esc(job.download.size)}，来自 ${esc(job.download.source)}）并继续</button>` : ''}
-      ${['failed','cancelled'].includes(job.status) && job.error_code !== 'model_download_required' ? `<button class="action retry-job" data-id="${esc(job.id)}">重试</button>` : ''}
-    </div>`).join('') : '<div class="muted">没有处理任务。</div>';
+      ${['queued','running'].includes(job.status) ? `<button class="action cancel-job" data-id="${esc(job.id)}">${tr('取消')}</button>` : ''}
+      ${job.status === 'failed' && job.error_code === 'model_download_required' && job.download ? `<button class="action primary retry-job" data-id="${esc(job.id)}" data-download="1">${tr('下载 {model}（{size}，来自 {source}）并继续', { model: esc(job.download.model), size: esc(job.download.size), source: esc(job.download.source) })}</button>` : ''}
+      ${['failed','cancelled'].includes(job.status) && job.error_code !== 'model_download_required' ? `<button class="action retry-job" data-id="${esc(job.id)}">${tr('重试')}</button>` : ''}
+    </div>`).join('') : ('<div class="muted">' + tr('没有处理任务。') + '</div>');
   document.querySelectorAll('.retry-job').forEach((button) => {
     button.addEventListener('click', () => retryJob(button.dataset.id, button.dataset.download === '1').catch((error) => notify(error.message)));
   });
@@ -1255,7 +1569,7 @@ async function pollJobs() {
 let editing = null;
 function openEdit(kind, key, field, value, label, expectedBase, returnTab) {
   editing = { kind, key, field, expectedBase: expectedBase ?? null, returnTab: returnTab || 'jobs' };
-  $('modal-title').textContent = kind === 'transcript' ? '修订转写' : kind === 'chapter' ? '修订章节标题' : '修订知识单元';
+  $('modal-title').textContent = kind === 'transcript' ? tr('修订转写') : kind === 'chapter' ? tr('修订章节标题') : tr('修订知识单元');
   $('modal-sub').textContent = label || '';
   $('modal-value').value = value || '';
   $('modal-note').value = '';
@@ -1284,7 +1598,7 @@ async function saveEdit() {
     const notice = $('reading-notice');
     if (res && res.reading_error && notice) {
       notice.className = 'notice warn';
-      notice.textContent = `修订已保存，但阅读版重建失败：${res.reading_error}`;
+      notice.textContent = `${tr('修订已保存，但阅读版重建失败：')}${res.reading_error}`;
     }
   }
 }
@@ -1297,7 +1611,7 @@ function syncRebuildInputMode() {
 
 async function rebuild() {
   const mode = $('rebuild-mode').value;
-  if (state.knowledge && state.knowledge.mode !== mode && !confirm('这会切换当前项目的整理模式，确认继续？')) return;
+  if (state.knowledge && state.knowledge.mode !== mode && !confirm(tr('这会切换当前项目的整理模式，确认继续？'))) return;
   const enrich = mode === 'enriched';
   const body = { name: state.current, enrich };
   if (enrich) body.enrich_input_mode = $('enrich-input-mode').value;
@@ -1349,9 +1663,9 @@ async function loadCourse2mdNotes() {
   }
   box.classList.remove('hidden');
   const items = data.notes || [];
-  sel.innerHTML = '<option value="">选择笔记（或下方手填路径）</option>' + items.map((n) => {
+  sel.innerHTML = ('<option value="">' + tr('选择笔记（或下方手填路径）') + '</option>') + items.map((n) => {
     const dur = n.duration_ms ? ` · ${hms(n.duration_ms)}` : '';
-    return `<option value="${esc(n.note_dir)}">${esc(n.title)} (${n.speech_count}段${dur})</option>`;
+    return `<option value="${esc(n.note_dir)}">${esc(n.title)} (${tr('{n}段', { n: n.speech_count })}${dur})</option>`;
   }).join('');
 }
 
@@ -1410,14 +1724,14 @@ $('pin-project-btn').addEventListener('click', async () => {
       body: JSON.stringify({ name: state.current, pinned: !state.detail.pinned }),
     });
     state.detail.pinned = res.meta.pinned;
-    $('pin-project-btn').textContent = res.meta.pinned ? '已置顶' : '置顶';
+    $('pin-project-btn').textContent = res.meta.pinned ? tr('已置顶') : tr('置顶');
     await loadProjects();
   } catch (error) { notify(error.message); }
 });
 $('tag-project-btn').addEventListener('click', async () => {
   if (!state.current || !state.detail) return;
   const cur = (state.detail.tags || []).join(', ');
-  const raw = window.prompt('输入项目标签（用逗号分隔）', cur);
+  const raw = window.prompt(tr('输入项目标签（用逗号分隔）'), cur);
   if (raw === null) return;
   try {
     const tags = raw.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
@@ -1442,7 +1756,7 @@ async function runLibrarySearch() {
       <div style="padding:4px 0;border-bottom:1px solid var(--line)">
         <button class="action lib-hit-btn" data-proj="${esc(h.project)}" data-ms="${h.ms}" type="button" style="padding:1px 6px;font-size:11px">${esc(h.project)} · ${esc(h.time)}</button>
         <div>${esc(h.snippet)}</div>
-      </div>`).join('') : '<div class="muted">跨项目无命中</div>';
+      </div>`).join('') : ('<div class="muted">' + tr('跨项目无命中') + '</div>');
     box.querySelectorAll('.lib-hit-btn').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const proj = btn.dataset.proj;
@@ -1497,7 +1811,7 @@ $('rerun-asr-btn').addEventListener('click', () => {
   const body = source === 'subtitle'
     ? { subtitles: $('rerun-subtitles').value.trim() }
     : { asr_provider: source, asr_language: $('rerun-lang').value };
-  if (source === 'subtitle' && !body.subtitles) { notify('先填写字幕文件路径。', 'info'); return; }
+  if (source === 'subtitle' && !body.subtitles) { notify(tr('先填写字幕文件路径。'), 'info'); return; }
   submitRerun('/api/project/retranscribe', body).catch((error) => notify(error.message));
 });
 $('rerun-ocr-btn').addEventListener('click', () => {
@@ -1509,18 +1823,18 @@ $('export-btn').addEventListener('click', async () => {
     const payload = await api('/api/export', { method: 'POST', body: JSON.stringify({ name: state.current }) });
     const paths = payload.paths || {};
     const labels = [
-      ['html', '知识离线 HTML'],
-      ['markdown', '知识 Markdown'],
-      ['reading_html', '阅读版离线 HTML'],
-      ['reading_markdown', '阅读版 Markdown (Obsidian)'],
+      ['html', tr('知识离线 HTML')],
+      ['markdown', tr('知识 Markdown')],
+      ['reading_html', tr('阅读版离线 HTML')],
+      ['reading_markdown', tr('阅读版 Markdown (Obsidian)')],
     ];
     const panel = $('export-panel');
     panel.innerHTML = `
-      <div class="row"><h3 style="margin:0">导出已完成</h3><button class="action" id="close-export-panel" type="button">关闭</button></div>
+      <div class="row"><h3 style="margin:0">${tr('导出已完成')}</h3><button class="action" id="close-export-panel" type="button">${tr('关闭')}</button></div>
       ${labels.filter(([k]) => paths[k]).map(([k, label]) => `
         <div class="export-row">
           <div><div class="muted">${esc(label)}</div><code>${esc(paths[k])}</code></div>
-          <button class="action copy-path" data-path="${esc(paths[k])}" type="button">复制路径</button>
+          <button class="action copy-path" data-path="${esc(paths[k])}" type="button">${tr('复制路径')}</button>
         </div>`).join('')}`;
     panel.classList.remove('hidden');
     $('close-export-panel').addEventListener('click', () => panel.classList.add('hidden'));
@@ -1528,8 +1842,8 @@ $('export-btn').addEventListener('click', async () => {
       btn.addEventListener('click', async () => {
         try {
           if (navigator.clipboard) await navigator.clipboard.writeText(btn.dataset.path);
-          btn.textContent = '已复制';
-        } catch (_) { btn.textContent = '请手动复制'; }
+          btn.textContent = tr('已复制');
+        } catch (_) { btn.textContent = tr('请手动复制'); }
       });
     });
   } catch (error) { notify(error.message); }
@@ -1618,7 +1932,7 @@ function notify(message, kind = 'error') {
   const close = document.createElement('button');
   close.type = 'button';
   close.textContent = '×';
-  close.setAttribute('aria-label', '关闭');
+  close.setAttribute('aria-label', tr('关闭'));
   close.addEventListener('click', () => box.remove());
   box.append(text, close);
   $('toasts').append(box);
@@ -1632,16 +1946,16 @@ function applyCapabilities() {
   const c2m = document.querySelector('#text-source option[value="asr:course2md"]');
   if (c2m) {
     c2m.disabled = !asr.course2md_ready;
-    c2m.textContent = `语音识别 · course2md Qwen3（中文推荐）${asr.course2md_ready ? '' : '（未安装）'}`;
+    c2m.textContent = `${tr('语音识别 · course2md Qwen3（中文推荐）')}${asr.course2md_ready ? '' : tr('（未安装）')}`;
   }
   const whisper = document.querySelector('#text-source option[value="asr:whisper"]');
   if (whisper) {
     whisper.disabled = !asr.whisper_backend;
-    whisper.textContent = `语音识别 · Whisper turbo${asr.whisper_backend ? '' : '（未安装）'}`;
+    whisper.textContent = `${tr('语音识别 · Whisper turbo')}${asr.whisper_backend ? '' : tr('（未安装）')}`;
   }
-  if (!asr.course2md_ready) hints.push('中文推荐安装 course2md（Qwen3）：brew install mizorewww/tap/course2md，再运行 course2md models prepare。');
-  if (!asr.whisper_backend) hints.push("未安装 Whisper：python -m pip install 'mediagist[asr]'。");
-  else if (asr.whisper_model_cached === false) hints.push('Whisper 模型还没下载（约 1.6 GB），第一次使用时会先征求你的同意。');
+  if (!asr.course2md_ready) hints.push(tr('中文推荐安装 course2md（Qwen3）：brew install mizorewww/tap/course2md，再运行 course2md models prepare。'));
+  if (!asr.whisper_backend) hints.push(tr('未安装 Whisper：{cmd}。', { cmd: "python -m pip install 'mediagist[asr]'" }));
+  else if (asr.whisper_model_cached === false) hints.push(tr('Whisper 模型还没下载（约 1.6 GB），第一次使用时会先征求你的同意。'));
   $('asr-hint').textContent = hints.join(' ');
   $('asr-hint').classList.toggle('hidden', !hints.length);
 }
@@ -1650,7 +1964,7 @@ let settingsData = null;
 async function openSettings() {
   settingsData = await api('/api/settings');
   const v = settingsData.values;
-  $('settings-path').textContent = `保存到：${settingsData.config_path}（文件里的注释不会保留，原文件另存为 .bak）`;
+  $('settings-path').textContent = tr('保存到：{path}（文件里的注释不会保留，原文件另存为 .bak）', { path: settingsData.config_path });
   $('set-profile').value = v.general.profile;
   $('set-ocr-provider').value = v.ocr.provider;
   $('set-asr-provider').value = v.transcribe.provider;
@@ -1661,7 +1975,7 @@ async function openSettings() {
   $('set-c2m-backend').value = v.course2md.asr_provider;
   $('set-c2m-library').value = v.course2md.library_root;
   $('set-hf-endpoint').value = settingsData.choices['downloads.hf_endpoint'].includes(v.downloads.hf_endpoint) ? v.downloads.hf_endpoint : '';
-  $('set-hf-env').textContent = settingsData.hf_endpoint_env ? `环境变量 HF_ENDPOINT=${settingsData.hf_endpoint_env} 已设置，优先于这里的选择。` : '';
+  $('set-hf-env').textContent = settingsData.hf_endpoint_env ? tr('环境变量 HF_ENDPOINT={v} 已设置，优先于这里的选择。', { v: settingsData.hf_endpoint_env }) : '';
   $('set-allow-downloads').checked = !!v.downloads.allow_model_downloads;
   $('set-enrich-backend').value = v.enrich.backend;
   $('set-enrich-base-url').value = v.enrich.base_url;
@@ -1671,18 +1985,18 @@ async function openSettings() {
   $('set-api-key').value = '';
   $('set-clear-key').checked = false;
   const preset = $('set-enrich-preset');
-  preset.innerHTML = '<option value="">自定义（未测试）</option>' + settingsData.cloud_presets
+  preset.innerHTML = ('<option value="">' + tr('自定义（未测试）') + '</option>') + settingsData.cloud_presets
     .map((item) => `<option value="${esc(item.id)}">${esc(item.label)}</option>`).join('');
   const match = settingsData.cloud_presets.find((item) => item.base_url === v.enrich.base_url && item.model === v.enrich.model);
   preset.value = match ? match.id : '';
   const key = settingsData.api_key;
   $('set-key-status').textContent = key.saved
-    ? `已保存一个 API key（${key.store}）。`
-    : (key.env_set ? `将使用环境变量 ${key.env_name}。` : '还没有 API key。');
+    ? tr('已保存一个 API key（{path}）。', { path: key.store })
+    : (key.env_set ? tr('将使用环境变量 {name}。', { name: key.env_name }) : tr('还没有 API key。'));
   const asr = (state.capabilities && state.capabilities.asr) || {};
   $('set-asr-status').textContent = [
-    asr.course2md_ready ? `course2md ${asr.course2md_version} 可用` : `course2md 不可用${asr.course2md_error ? `：${asr.course2md_error}` : ''}`,
-    asr.whisper_backend ? `Whisper 后端：${asr.whisper_backend}` : 'Whisper 未安装',
+    asr.course2md_ready ? tr('course2md {v} 可用', { v: asr.course2md_version }) : `${tr('course2md 不可用')}${asr.course2md_error ? `${tr('：')}${asr.course2md_error}` : ''}`,
+    asr.whisper_backend ? `${tr('Whisper 后端：')}${asr.whisper_backend}` : tr('Whisper 未安装'),
   ].join(' · ');
   $('settings-modal').classList.add('open');
 }
@@ -1712,7 +2026,7 @@ async function saveSettings() {
   state.capabilities = await api('/api/capabilities').catch(() => state.capabilities);
   applyCapabilities();
   if (['slides','talk'].includes(values.general.profile)) $('profile').value = values.general.profile;
-  notify('设置已保存。', 'info');
+  notify(tr('设置已保存。'), 'info');
 }
 
 $('settings-btn').addEventListener('click', () => openSettings().catch((error) => notify(error.message)));
@@ -1726,20 +2040,20 @@ $('set-enrich-preset').addEventListener('change', () => {
   $('set-enrich-model').value = item.model;
 });
 
-const LEVEL_TEXT = { required: '必需', recommended: '推荐', optional: '可选' };
+const LEVEL_TEXT = { required: tr('必需'), recommended: tr('推荐'), optional: tr('可选') };
 function renderOnboarding(report) {
   const items = report.checks.map((item) => {
     const cls = item.ok ? 'ok' : (item.level === 'required' ? 'miss' : 'soft');
     const mark = item.ok ? '✓' : (item.level === 'required' ? '✗' : '–');
     return `<li><span class="${cls}">${mark}</span> <strong>${esc(item.label)}</strong>
-      <span class="muted">（${LEVEL_TEXT[item.level] || item.level}）${esc(item.detail)}</span>
+      <span class="muted">${tr('（')}${LEVEL_TEXT[item.level] || item.level}${tr('）')}${esc(item.detail)}</span>
       ${!item.ok && item.hint ? `<div class="sub">${esc(item.hint)}</div>` : ''}</li>`;
   }).join('');
   $('reader').innerHTML = `<div class="card onboarding">
-    <h2 style="margin-top:0">开始使用</h2>
-    <p>${report.ready ? '必需的工具都已就绪。在左侧填入本地视频路径并导入，就能得到可核对、可纠错的阅读版。' : '还缺少必需的工具，先按下面的提示安装，再刷新本页。'}</p>
+    <h2 style="margin-top:0">${tr('开始使用')}</h2>
+    <p>${report.ready ? tr('必需的工具都已就绪。在左侧填入本地视频路径并导入，就能得到可核对、可纠错的阅读版。') : tr('还缺少必需的工具，先按下面的提示安装，再刷新本页。')}</p>
     <ul style="list-style:none;padding-left:0">${items}</ul>
-    <p class="muted">模型不会自动下载：第一次需要时会先告诉你大小和来源。识别引擎、下载源和云端整理可以在「设置」里调整。命令行里运行 <code>mediagist doctor</code> 可以看到同样的检查。</p>
+    <p class="muted">${tr('模型不会自动下载：第一次需要时会先告诉你大小和来源。识别引擎、下载源和云端整理可以在「设置」里调整。命令行里运行')} <code>mediagist doctor</code> ${tr('可以看到同样的检查。')}</p>
   </div>`;
 }
 
@@ -1748,7 +2062,7 @@ async function loadDoctor() {
   state.doctor = report;
   const missing = report.checks.filter((item) => item.level === 'required' && !item.ok);
   $('setup-warning').textContent = missing.length
-    ? `缺少必需工具：${missing.map((item) => `${item.label}（${item.hint}）`).join('；')}`
+    ? `${tr('缺少必需工具：')}${missing.map((item) => `${item.label}${tr('（')}${item.hint}${tr('）')}`).join(tr('；'))}`
     : '';
   $('setup-warning').classList.toggle('hidden', !missing.length);
   if (!state.projects.length) renderOnboarding(report);
@@ -1769,7 +2083,7 @@ async function retryJob(id, allowDownload) {
     if (state.projects.length) await selectProject(state.projects[0].name);
     await pollJobs();
   } catch (error) {
-    $('reader').innerHTML = `<div class="empty">无法连接本地服务：${esc(error.message)}</div>`;
+    $('reader').innerHTML = `<div class="empty">${tr('无法连接本地服务：')}${esc(error.message)}</div>`;
   }
 })();
 </script>

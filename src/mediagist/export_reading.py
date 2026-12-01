@@ -12,6 +12,49 @@ from . import reading as reading_mod
 from .models import EvidenceManifest, KnowledgePackage, KnowledgeUnit
 from .timeutil import ms_to_hms
 
+# Interface labels of the offline reading page.  Keys are the Chinese text; the
+# page shows English when the browser prefers it (or the reader switches).
+# Transcripts, OCR text and notes are content and are never translated.
+READING_EN = {
+    "画面文字（OCR）": "Text on screen (OCR)",
+    "主要结论": "Main conclusions",
+    "语义总览": "Semantic overview",
+    "原文与修订": "Original and revision",
+    "修订说明：": "Note: ",
+    "同期画面（{n}）": "Other frames ({n})",
+    "画面读图": "Read from the image",
+    "待核对": "Check this",
+    "本节要点": "Key points in this section",
+    "跳到本节": "Jump to section",
+    "节目录（{n} 节）": "Sections ({n})",
+    "查看来源": "View source",
+    "这份材料还没有可展示的内容。": "Nothing to show for this material yet.",
+    "来源：": "Source: ",
+    "时长": "Duration",
+    "搜索本页讲稿或画面文字… (/ 聚焦)": "Search the transcript or on-screen text… (/ to focus)",
+    "跟随播放": "Follow playback",
+    "只看标星": "Starred only",
+    "这是阅读版离线页面：按画面分节，点击时间按钮跳到原片核对；若移动了视频或目录，原片链接会失效。":
+        "Offline reading view: sections follow the slides; click a time to check it in the video. "
+        "Moving the video or this folder breaks the video link.",
+    "阅读版": "Reading view",
+    "命中 {visible}/{total} 节": "{visible}/{total} sections match",
+}
+
+
+def _fill(text: str, values: dict[str, object]) -> str:
+    for name, value in values.items():
+        text = text.replace("{" + name + "}", str(value))
+    return text
+
+
+def _ui(key: str, **values: object) -> str:
+    """An interface label the page can switch to English; *key* is the Chinese text."""
+    attrs = f" data-k='{html.escape(key)}'"
+    if values:
+        attrs += f" data-v='{html.escape(json.dumps(values, ensure_ascii=False))}'"
+    return f"<span class='ui'{attrs}>{html.escape(_fill(key, values))}</span>"
+
 
 def _load_enriched_overlay(
     project_root: Path, source_hash: str
@@ -181,17 +224,17 @@ def _reading_html(
 
     video_src = _video_relative(evidence, export_dir)
 
-    def seek(ms: int, label: str | None = None) -> str:
+    def seek(ms: int, label_html: str | None = None) -> str:
         return (
             f"<button class='seek' data-ms='{ms}'>"
-            f"{html.escape(label or ms_to_hms(ms, with_ms=True))}</button>"
+            f"{label_html or html.escape(ms_to_hms(ms, with_ms=True))}</button>"
         )
 
     def figure(image: reading_mod.ReadingImage) -> str:
         ocr = ""
         if image.ocr_text:
             ocr = (
-                "<details><summary>画面文字（OCR）</summary>"
+                f"<details><summary>{_ui('画面文字（OCR）')}</summary>"
                 f"<pre>{html.escape(image.ocr_text)}</pre></details>"
             )
         return (
@@ -210,7 +253,7 @@ def _reading_html(
     if package is not None and package.overview is not None:
         ov = package.overview
         takeaways_html = (
-            "<h3>主要结论</h3><ul>"
+            f"<h3>{_ui('主要结论')}</h3><ul>"
             + "".join(f"<li>{html.escape(item)}</li>" for item in ov.takeaways)
             + "</ul>"
             if ov.takeaways
@@ -218,7 +261,7 @@ def _reading_html(
         )
         overview_html = (
             "<section class='chapter semantic-overview' id='semantic-overview'>"
-            "<h2>语义总览</h2>"
+            f"<h2>{_ui('语义总览')}</h2>"
             + (f"<p class='thesis'>{html.escape(ov.thesis)}</p>" if ov.thesis else "")
             + takeaways_html
             + "</section>"
@@ -236,7 +279,7 @@ def _reading_html(
                         f"\n修订说明：{member.revision_note}" if member.revision_note else ""
                     )
                     detail = (
-                        "<details class='original'><summary>原文与修订</summary>"
+                        f"<details class='original'><summary>{_ui('原文与修订')}</summary>"
                         f"<pre>{html.escape(member.original_text)}{html.escape(note)}</pre>"
                         "</details>"
                     )
@@ -260,7 +303,7 @@ def _reading_html(
         if section.additional:
             figures = "".join(figure(image) for image in section.additional)
             additional = (
-                f"<details class='fold'><summary>同期画面（{len(section.additional)}）</summary>"
+                f"<details class='fold'><summary>{_ui('同期画面（{n}）', n=len(section.additional))}</summary>"
                 f"{figures}</details>"
             )
         primary = figure(section.primary) if section.primary is not None else ""
@@ -271,14 +314,14 @@ def _reading_html(
             for unit in sec_units:
                 u_badges = ""
                 if any(ref.note == "visual" for ref in unit.evidence):
-                    u_badges += "<span class='bm-tag'>画面读图</span>"
+                    u_badges += f"<span class='bm-tag'>{_ui('画面读图')}</span>"
                 if unit.status != "supported":
-                    u_badges += "<span class='bm-tag'>待核对</span>"
+                    u_badges += f"<span class='bm-tag'>{_ui('待核对')}</span>"
                 items.append(
                     f"<li><b>{html.escape(unit.title)}</b> {u_badges}：{html.escape(unit.summary)}</li>"
                 )
             insights_html = (
-                "<div class='section-insights'><strong>本节要点</strong><ul>"
+                f"<div class='section-insights'><strong>{_ui('本节要点')}</strong><ul>"
                 + "".join(items)
                 + "</ul></div>"
             )
@@ -287,7 +330,7 @@ def _reading_html(
             f"data-start='{section.start_ms}' data-end='{section.end_ms}'>"
             f"<header class='chapter-head'><h2>{html.escape(ms_to_hms(section.start_ms))} – "
             f"{html.escape(ms_to_hms(section.end_ms))}</h2>"
-            f"<div class='meta'>{seek(section.start_ms, '跳到本节')}</div></header>"
+            f"<div class='meta'>{seek(section.start_ms, _ui('跳到本节'))}</div></header>"
             f"{insights_html}{primary}{''.join(paragraphs)}{additional}</section>"
         )
 
@@ -300,7 +343,7 @@ def _reading_html(
             for index, section in enumerate(document.sections, start=1)
         )
         toc = (
-            f"<details class='toc'><summary>节目录（{len(document.sections)} 节）</summary>"
+            f"<details class='toc'><summary>{_ui('节目录（{n} 节）', n=len(document.sections))}</summary>"
             f"<ol>{entries}</ol></details>"
         )
 
@@ -308,10 +351,11 @@ def _reading_html(
     if document.origin_url:
         origin = (
             f" · <a href='{html.escape(document.origin_url)}' "
-            f"target='_blank' rel='noopener'>查看来源</a>"
+            f"target='_blank' rel='noopener'>{_ui('查看来源')}</a>"
         )
     title = html.escape(document.title)
-    body = "".join(sections_html) or "<div class='empty'>这份材料还没有可展示的内容。</div>"
+    body = "".join(sections_html) or f"<div class='empty'>{_ui('这份材料还没有可展示的内容。')}</div>"
+    i18n_json = json.dumps(READING_EN, ensure_ascii=False).replace("</", "<\\/")
     return f"""<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -356,7 +400,7 @@ pre {{ white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:
 video {{ width:100%; max-height:42vh; background:#000; border-radius:10px; display:block; }}
 .reading-toolbar {{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px; }}
 .reading-toolbar input[type=search] {{ flex:1 1 200px; padding:6px 10px; border:1px solid var(--line); border-radius:8px; font:inherit; font-size:13px; background:#fff; }}
-.rate-btn {{ border:1px solid var(--line); background:#fff; border-radius:999px; padding:3px 9px; cursor:pointer; font:inherit; font-size:12px; }}
+.rate-btn, .lang-btn {{ border:1px solid var(--line); background:#fff; border-radius:999px; padding:3px 9px; cursor:pointer; font:inherit; font-size:12px; }}
 .rate-btn.active {{ background:var(--accent); color:#fff; border-color:var(--accent); }}
 .follow {{ display:flex; gap:5px; align-items:center; font-size:12px; color:var(--muted); }}
 .empty {{ color:var(--muted); padding:20px 0; }}
@@ -366,26 +410,57 @@ a {{ color:var(--accent); }}
 <body>
 <main>
   <h1>{title}</h1>
-  <div class="meta">来源：{html.escape(document.transcript_label)} · 时长 {html.escape(ms_to_hms(document.duration_ms))}{origin}</div>
+  <div class="meta">{_ui('来源：')}{html.escape(document.transcript_label)} · {_ui('时长')} {html.escape(ms_to_hms(document.duration_ms))}{origin}</div>
   <div class="video-wrap">
     <video id="player" controls preload="metadata" src="{html.escape(video_src)}"></video>
     <div class="reading-toolbar">
-      <input id="reading-search" type="search" placeholder="搜索本页讲稿或画面文字… (/ 聚焦)">
+      <input id="reading-search" type="search" placeholder="搜索本页讲稿或画面文字… (/ 聚焦)" data-k-placeholder="搜索本页讲稿或画面文字… (/ 聚焦)">
       <span id="reading-search-count" class="meta"></span>
       <button class="rate-btn active" data-rate="1" type="button">1x</button>
       <button class="rate-btn" data-rate="1.25" type="button">1.25x</button>
       <button class="rate-btn" data-rate="1.5" type="button">1.5x</button>
       <button class="rate-btn" data-rate="2" type="button">2x</button>
-      <label class="follow"><input type="checkbox" id="follow-play"> 跟随播放</label>
-      <label class="follow"><input type="checkbox" id="starred-only"> 只看标星</label>
+      <label class="follow"><input type="checkbox" id="follow-play"> {_ui('跟随播放')}</label>
+      <label class="follow"><input type="checkbox" id="starred-only"> {_ui('只看标星')}</label>
+      <button class="lang-btn" id="lang-btn" type="button" title="English / 中文">EN</button>
     </div>
   </div>
-  <div class="hint">这是阅读版离线页面：按画面分节，点击时间按钮跳到原片核对；若移动了视频或目录，原片链接会失效。</div>
+  <div class="hint">{_ui('这是阅读版离线页面：按画面分节，点击时间按钮跳到原片核对；若移动了视频或目录，原片链接会失效。')}</div>
   {overview_html}
   {toc}
   {body}
 </main>
 <script>
+const READING_EN = {i18n_json};
+const LANG = (() => {{
+  try {{
+    const saved = localStorage.getItem('mediagist.lang');
+    if (saved === 'zh' || saved === 'en') return saved;
+  }} catch (_) {{}}
+  return /^zh\\b/i.test(navigator.language || '') ? 'zh' : 'en';
+}})();
+function tr(key, vars) {{
+  let text = LANG === 'en' && Object.prototype.hasOwnProperty.call(READING_EN, key) ? READING_EN[key] : key;
+  if (vars) text = text.replace(/\\{{(\\w+)\\}}/g, (match, name) => (name in vars ? String(vars[name]) : match));
+  return text;
+}}
+(function applyLanguage() {{
+  const button = document.getElementById('lang-btn');
+  button.textContent = LANG === 'en' ? '中文' : 'EN';
+  button.addEventListener('click', () => {{
+    try {{ localStorage.setItem('mediagist.lang', LANG === 'en' ? 'zh' : 'en'); }} catch (_) {{}}
+    location.reload();
+  }});
+  if (LANG !== 'en') return;
+  document.documentElement.lang = 'en';
+  document.title = document.title.replace(/ · 阅读版$/, ' · ' + tr('阅读版'));
+  document.querySelectorAll('.ui').forEach((el) => {{
+    el.textContent = tr(el.dataset.k, el.dataset.v ? JSON.parse(el.dataset.v) : null);
+  }});
+  document.querySelectorAll('[data-k-placeholder]').forEach((el) => {{
+    el.placeholder = tr(el.dataset.kPlaceholder);
+  }});
+}})();
 const player = document.getElementById('player');
 const START_MS = {evidence.source.format_start_ms or 0};
 let pendingSeek = null;
@@ -440,7 +515,7 @@ function applyReadingSearch() {{
     sec.style.display = match ? '' : 'none';
     if (match) visible += 1;
   }});
-  searchCount.textContent = (query || onlyStarred) ? `命中 ${{visible}}/${{chapters.length}} 节` : '';
+  searchCount.textContent = (query || onlyStarred) ? tr('命中 {{visible}}/{{total}} 节', {{ visible, total: chapters.length }}) : '';
 }}
 searchInput.addEventListener('input', applyReadingSearch);
 if (starredOnly) starredOnly.addEventListener('change', applyReadingSearch);
