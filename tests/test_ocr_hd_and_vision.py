@@ -334,7 +334,7 @@ def test_ocr_reading_hd_and_cli_flags(tmp_path: Path, synthetic_video: Path, mon
 
     res_doc = runner.invoke(app, ["doctor"])
     assert res_doc.exit_code == 0
-    assert "Apple Vision (OCR)" in res_doc.output
+    assert "Slide text (OCR)" in res_doc.output
 
 
 def test_ocr_frame_edge_cases_and_cancel(tmp_path: Path, synthetic_video: Path) -> None:

@@ -55,7 +55,7 @@ step() {
 step ruff    "$PY" -m ruff check src tests
 step mypy    "$PY" -m mypy src/mediagist --ignore-missing-imports
 step pytest  "$PY" -m pytest -q --cov=mediagist --cov-report=term
-step chrome  "$CHROME_PY" tests/browser_workspace.py --browser chrome
+step chrome  env MEDIAGIST_SERVER_PY="$PY" "$CHROME_PY" tests/browser_workspace.py --browser chrome
 step replay  "$PY" -c "
 import json, subprocess, sys
 REPLAY_WINDOWS = ${REPLAY_WINDOWS}

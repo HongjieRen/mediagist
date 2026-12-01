@@ -3,8 +3,10 @@
     python3 tests/browser_workspace.py
     python3 tests/browser_workspace.py --browser firefox
     python3 tests/browser_workspace.py --browser webkit
+    python3 tests/browser_workspace.py --browser chromium   # Playwright's bundled build (CI)
 
-The server uses .venv, synthetic media and a fake model. No network model calls.
+The server runs under the same Python as this script (or MEDIAGIST_SERVER_PY),
+with synthetic media, a fake model and a fake OCR engine. No network model calls.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ import json
 import argparse
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -100,18 +103,39 @@ if mode == "empty":
     )
     cfg.course2md.library_root = str(note.parent)
 serve.resolve_provider = lambda cfg, **kwargs: BrowserProvider(quote="第一段正确文字", uncertain=True)
+class BrowserOcr:  # no real OCR engine: the test runs the same on every OS
+    name = "fake-ocr"
+    def read(self, path):
+        return [{"text": OCR_TEXT, "score": 0.99, "box": [[1, 1], [10, 1], [10, 10], [1, 10]]}]
+    def close(self):
+        pass
+from mediagist import ocr as ocr_mod
+ocr_mod.resolve_provider = lambda cfg: BrowserOcr()
 server = serve.Server(("127.0.0.1",0),serve.Handler,root,cfg,config_file=root.parent / f"{mode}-settings.toml")
 print(json.dumps({"url":f"http://127.0.0.1:{server.server_port}/?token={server.token}"}),flush=True)
 server.serve_forever()
 '''
 
 
+def server_python() -> str:
+    """The app's Python; MEDIAGIST_SERVER_PY when Playwright lives in another one."""
+    value = os.environ.get("MEDIAGIST_SERVER_PY")
+    if not value:
+        return sys.executable
+    path = Path(value)
+    return str(path if path.is_absolute() else ROOT / path)
+
+
 def launch(root: Path, video: Path, mode: str):
     proc = subprocess.Popen(
-        [str(ROOT / ".venv/bin/python"), "-B", "-u", "-c", SERVER, str(root), str(video), mode],
+        [server_python(), "-B", "-u", "-c", SERVER, str(root), str(video), mode],
         cwd=ROOT,
         env={
             **os.environ, "PYTHONDONTWRITEBYTECODE": "1",
+            # Works without an editable install: the checkout's src/ comes first.
+            "PYTHONPATH": os.pathsep.join(
+                [str(ROOT / "src"), str(ROOT), *filter(None, [os.environ.get("PYTHONPATH")])]
+            ),
             # A saved API key must land in the test's temp dir, never the user's.
             "XDG_CONFIG_HOME": str(root.parent / "user-config"),
             "APPDATA": str(root.parent / "user-config"),
@@ -158,7 +182,7 @@ def main(browser_name="chrome"):
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(long_video),
     ], check=True)
     with sync_playwright() as p:
-        engine = p.chromium if browser_name == "chrome" else getattr(p, browser_name)
+        engine = p.chromium if browser_name in {"chrome", "chromium"} else getattr(p, browser_name)
         options = {"channel": "chrome"} if browser_name == "chrome" else {}
         browser = engine.launch(headless=True, **options)
         server, url = launch(temp / "workspace", video, "demo")
@@ -231,7 +255,7 @@ def main(browser_name="chrome"):
             page.fill("#modal-note", "纠正术语")
             page.click("#modal-save")
             page.wait_for_selector('.tab.active[data-tab="jobs"]')
-            assert "内容已过期" in page.inner_text("#quality")
+            assert "语义整理版已过期" in page.inner_text("#quality")  # enriched: no automatic model call
             rebuild(page)
             evidence = page.locator("#reader details").first
             if evidence.get_attribute("open") is None:
@@ -530,5 +554,5 @@ def main(browser_name="chrome"):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--browser", choices=["chrome", "firefox", "webkit"], default="chrome")
+    parser.add_argument("--browser", choices=["chrome", "chromium", "firefox", "webkit"], default="chrome")
     main(parser.parse_args().browser)

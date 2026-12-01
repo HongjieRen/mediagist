@@ -268,10 +268,12 @@ class AppleVisionOcrProvider:
     def __init__(self, lang: str = "ch") -> None:
         self._proc: subprocess.Popen[str] | None = None
         self._lock = threading.Lock()
+        # Declared before the platform check: off macOS, mypy treats the rest as unreachable.
+        self.lang: str = lang
+        self.options: dict[str, object] = {}
+        self._binary: Path
         if sys.platform != "darwin":
             raise OcrError("Apple Vision OCR is only supported on macOS")
-        self.lang = lang
-        self.options: dict[str, object] = {}
         self._binary = ensure_vision_binary()
 
     def _ensure_worker(self) -> subprocess.Popen[str]:
