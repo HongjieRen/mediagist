@@ -1,8 +1,10 @@
 """Speech recognition adapters and transcript generation.
 
-The default provider is MLX Whisper on Apple Silicon.  A provider is never
-fabricated: if its dependency or model is unavailable, the command fails with
-actionable instructions and leaves existing evidence untouched.
+Engines: course2md (Qwen3-ASR, whole video, recommended for Chinese) and
+Whisper turbo (MLX on Apple Silicon, faster-whisper elsewhere); see
+``choose_provider`` for the ``auto`` rule.  A provider is never fabricated: if
+its dependency or model is unavailable, the command fails with actionable
+instructions and leaves existing evidence untouched.
 
 Each chunk's recognition result is saved under ``transcript/chunks/`` as soon
 as it returns.  A re-run after a failure, interruption or cancellation reuses a
@@ -16,10 +18,11 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import tempfile
 from pathlib import Path
 from typing import Callable, Protocol
 
-from . import asr_course2md, asr_sensevoice
+from . import asr_course2md
 from . import audio as audio_mod
 from . import checkpoint, manifest, revisions
 from .config import Config
@@ -99,6 +102,15 @@ class MlxWhisperProvider:
     def fingerprint_meta(self) -> dict[str, object]:
         return {"decode_options": self.options} if self.options else {}
 
+    def detect_language(self, sample: Path) -> str | None:
+        import mlx_whisper
+
+        result = mlx_whisper.transcribe(
+            str(sample), path_or_hf_repo=self.model,
+            word_timestamps=False, condition_on_previous_text=False,
+        )
+        return result.get("language")
+
     def transcribe(self, path: Path, language: str | None) -> tuple[list[dict], str | None]:
         import mlx_whisper
 
@@ -126,108 +138,239 @@ class MlxWhisperProvider:
         return segments, result.get("language")
 
 
-def _has_mlx_whisper() -> bool:
-    if "mlx_whisper" in sys.modules:
+def faster_whisper_model_name(model: str) -> str:
+    """Map an MLX Whisper repo id to the faster-whisper name of the same weights.
+
+    ``mlx-community/whisper-large-v3-turbo`` (the default) becomes
+    ``large-v3-turbo``; local paths and other repo ids pass through unchanged.
+    """
+    prefix = "mlx-community/whisper-"
+    if model.startswith(prefix):
+        name = model[len(prefix):]
+        for suffix in ("-mlx", "-4bit", "-8bit", "-fp16", "-q4"):
+            if name.endswith(suffix):
+                name = name[: -len(suffix)]
+        return name
+    return model
+
+
+class FasterWhisperProvider:
+    """Whisper on CTranslate2 for Linux and Windows (CPU or CUDA).
+
+    Uses the same weights as the MLX default and the same decoding options,
+    so Chinese gets the same anti-hallucination settings on every platform.
+    """
+
+    name = "faster-whisper"
+
+    def __init__(self, model: str, options: dict[str, object] | None = None) -> None:
+        try:
+            from faster_whisper import WhisperModel
+        except ImportError as exc:  # pragma: no cover - depends on host
+            raise TranscriptError(
+                "faster-whisper is not installed. Install the ASR extra with: "
+                "python -m pip install 'mediagist[asr]'"
+            ) from exc
+        self.model = faster_whisper_model_name(model)
+        self.options = dict(MLX_WHISPER_OPTIONS if options is None else options)
+        if (
+            self.options.get("hallucination_silence_threshold") is not None
+            and not self.options.get("word_timestamps")
+        ):
+            raise TranscriptError(
+                "hallucination_silence_threshold requires word_timestamps=True"
+            )
+        self._whisper = WhisperModel(self.model, device="auto", compute_type="default")
+
+    def fingerprint_meta(self) -> dict[str, object]:
+        meta: dict[str, object] = {"backend": "faster-whisper"}
+        if self.options:
+            meta["decode_options"] = self.options
+        return meta
+
+    def detect_language(self, sample: Path) -> str | None:
+        _, info = self._whisper.transcribe(str(sample), word_timestamps=False)
+        return getattr(info, "language", None)
+
+    def transcribe(self, path: Path, language: str | None) -> tuple[list[dict], str | None]:
+        kwargs: dict[str, object] = {"word_timestamps": False, **self.options}
+        if language:
+            kwargs["language"] = language
+        returned, info = self._whisper.transcribe(str(path), **kwargs)
+        segments: list[dict] = []
+        for segment in returned:
+            text = str(segment.text).strip()
+            if not text:
+                continue
+            segments.append(
+                {
+                    "start_ms": int(round(float(segment.start) * 1000)),
+                    "end_ms": int(round(float(segment.end) * 1000)),
+                    "text": text,
+                }
+            )
+        return segments, getattr(info, "language", None)
+
+
+def _has_module(name: str) -> bool:
+    if name in sys.modules:
         return True
     try:
-        return importlib.util.find_spec("mlx_whisper") is not None
+        return importlib.util.find_spec(name) is not None
     except ValueError:
         return True
 
 
+def _has_faster_whisper() -> bool:
+    return _has_module("faster_whisper")
+
+
+def _has_mlx_whisper() -> bool:
+    return _has_module("mlx_whisper")
+
+
 COURSE2MD_NAMES = {"course2md", "course2md-asr", "qwen3"}
+WHISPER_NAMES = {"whisper", "turbo"}
+REMOVED_NAMES = {"sensevoice", "sherpa-onnx", "sherpa_onnx"}
+# Where the language-detection sample starts: past a typical intro jingle.
+DETECT_OFFSET_SEC = 60.0
+DETECT_SECONDS = 30.0
 
 
-def _will_use_course2md(cfg: Config) -> bool:
-    return cfg.transcribe.provider.strip().lower() in COURSE2MD_NAMES
+def _is_zh(language: str | None) -> bool:
+    lang = (language or "").strip().lower()
+    return lang == "zh" or lang.startswith("zh-")
 
 
-def _course2md_meta(cfg: Config) -> dict[str, object]:
-    """Fingerprint keys of the course2md provider without starting it."""
-    binary = asr_course2md.find_binary(cfg)
-    version: str | None = None
-    if binary is not None:
-        try:
-            version = asr_course2md.probe_version(binary)
-        except asr_course2md.Course2mdError:
-            version = None
-    return {
-        "resolved_provider": asr_course2md.PROVIDER_NAME,
-        "course2md_version": version,
-        "asr_model": cfg.course2md.asr_model.strip() or asr_course2md.ASR_MODELS[0],
-        "asr_backend": cfg.course2md.asr_provider.strip() or "default",
-    }
+def whisper_backend() -> str | None:
+    """The local Whisper backend: MLX on Apple Silicon, else faster-whisper."""
+    if _has_mlx_whisper():
+        return "mlx-whisper"
+    if _has_faster_whisper():
+        return "faster-whisper"
+    return None
 
 
-def _will_use_sensevoice(cfg: Config) -> bool:
-    provider = cfg.transcribe.provider.strip().lower()
-    if provider in {"sensevoice", "sherpa-onnx", "sherpa_onnx"}:
-        return True
-    if provider in {"mlx-whisper", "mlx_whisper"}:
-        return False
-    if provider == "auto":
-        if _language(cfg) == "zh" and asr_sensevoice.sensevoice_ready(cfg.sensevoice.model_dir):
-            return True
-        if not _has_mlx_whisper() and asr_sensevoice.sensevoice_ready(cfg.sensevoice.model_dir):
-            return True
-    return False
-
-
-def resolve_provider(cfg: Config) -> AsrProvider:
-    provider = cfg.transcribe.provider.strip().lower()
-    if provider in COURSE2MD_NAMES:
-        try:
-            return asr_course2md.Course2mdAsr(cfg)
-        except asr_course2md.Course2mdError as exc:
-            raise TranscriptError(str(exc)) from exc
-    if provider in {"sensevoice", "sherpa-onnx", "sherpa_onnx"}:
-        return asr_sensevoice.SherpaSenseVoiceProvider(cfg)
-    if provider in {"mlx-whisper", "mlx_whisper"}:
-        return MlxWhisperProvider(
-            cfg.transcribe.model, options=default_mlx_whisper_options(_language(cfg))
-        )
-    if provider == "auto":
-        if _will_use_sensevoice(cfg):
-            return asr_sensevoice.SherpaSenseVoiceProvider(cfg)
-        return MlxWhisperProvider(
-            cfg.transcribe.model, options=default_mlx_whisper_options(_language(cfg))
-        )
+def _whisper(cfg: Config, language: str | None, backend: str | None = None) -> AsrProvider:
+    chosen = backend or whisper_backend()
+    options = default_mlx_whisper_options(language)
+    if chosen == "mlx-whisper":
+        return MlxWhisperProvider(cfg.transcribe.model, options=options)
+    if chosen == "faster-whisper":
+        return FasterWhisperProvider(cfg.transcribe.model, options=options)
     raise TranscriptError(
-        f"unsupported ASR provider {cfg.transcribe.provider!r}; "
-        "supported: auto, course2md, mlx-whisper, sensevoice"
+        "no local Whisper backend is installed. Install the ASR extra with: "
+        "python -m pip install 'mediagist[asr]' (MLX on Apple Silicon, faster-whisper elsewhere)"
     )
 
 
-def _stage_config_for_fingerprint(cfg: Config, provider: AsrProvider | None) -> dict:
-    """Keep legacy mlx-whisper fingerprint keys unchanged while tracking SenseVoice config."""
+def _course2md(cfg: Config) -> AsrProvider:
+    try:
+        return asr_course2md.Course2mdAsr(cfg)
+    except asr_course2md.Course2mdError as exc:
+        raise TranscriptError(str(exc)) from exc
+
+
+def _detect_window(duration_ms: int | None) -> tuple[float, float]:
+    total = (duration_ms or 0) / 1000
+    start = DETECT_OFFSET_SEC if total >= DETECT_OFFSET_SEC + DETECT_SECONDS else 0.0
+    return start, start + DETECT_SECONDS
+
+
+def choose_provider(
+    cfg: Config,
+    audio_path: Path | None = None,
+    duration_ms: int | None = None,
+    progress: Callable[[str], None] | None = None,
+) -> tuple[AsrProvider, str | None]:
+    """Pick the engine and the language passed to it.
+
+    ``auto``: Chinese goes to course2md (Qwen3-ASR) when it is installed, else
+    to Whisper with the Chinese anti-hallucination options; other languages go
+    to Whisper.  With ``language = "auto"`` Whisper first detects the language
+    on a 30 s sample.  When only course2md is installed it takes everything.
+    """
+    name = cfg.transcribe.provider.strip().lower()
+    language = _language(cfg)
+    if name in REMOVED_NAMES:
+        raise TranscriptError(
+            "SenseVoice was removed in mediagist 3.0; use provider = \"auto\", "
+            "\"course2md\" or \"whisper\""
+        )
+    if name in COURSE2MD_NAMES:
+        return _course2md(cfg), language
+    if name in WHISPER_NAMES:
+        return _whisper(cfg, language), language
+    if name in {"mlx-whisper", "mlx_whisper"}:
+        return _whisper(cfg, language, "mlx-whisper"), language
+    if name in {"faster-whisper", "faster_whisper"}:
+        return _whisper(cfg, language, "faster-whisper"), language
+    if name != "auto":
+        raise TranscriptError(
+            f"unsupported ASR provider {cfg.transcribe.provider!r}; "
+            "supported: auto, course2md, whisper, mlx-whisper, faster-whisper"
+        )
+
+    def c2m_ready() -> bool:
+        return bool(asr_course2md.status(cfg)["ready"])
+
+    backend = whisper_backend()
+    if language is not None:
+        if _is_zh(language) and c2m_ready():
+            return _course2md(cfg), language
+        if backend is not None:
+            return _whisper(cfg, language, backend), language
+        if c2m_ready():
+            return _course2md(cfg), language
+        return _whisper(cfg, language), language  # raises the install hint
+    if backend is None:
+        if c2m_ready():
+            return _course2md(cfg), None
+        return _whisper(cfg, None), None  # raises the install hint
+    detector = _whisper(cfg, None, backend)
+    detected: str | None = None
+    detect = getattr(detector, "detect_language", None)
+    if audio_path is not None and callable(detect):
+        if progress is not None:
+            progress("detecting the spoken language")
+        start, end = _detect_window(duration_ms)
+        try:
+            with tempfile.TemporaryDirectory(prefix="mediagist-lang-") as tmp:
+                sample = Path(tmp) / "sample.wav"
+                audio_mod.cut_sample(audio_path, sample, start, end - start)
+                detected = detect(sample)
+        except Exception as exc:
+            raise TranscriptError(f"language detection failed: {exc}") from exc
+    if _is_zh(detected):
+        if c2m_ready():
+            return _course2md(cfg), "zh"
+        return _whisper(cfg, "zh", backend), "zh"
+    return detector, None
+
+
+def resolve_provider(cfg: Config) -> AsrProvider:
+    """The provider for an explicit choice; ``auto`` without language detection."""
+    return choose_provider(cfg)[0]
+
+
+def _stage_config_for_fingerprint(
+    cfg: Config, provider: AsrProvider | None, language: str | None = None
+) -> dict:
+    """Keep legacy mlx-whisper fingerprint keys unchanged; add the rest from the provider."""
     base = {
         "provider": cfg.transcribe.provider,
         "model": cfg.transcribe.model,
         "language": cfg.transcribe.language,
         "chunk_minutes": cfg.audio.chunk_minutes,
     }
-    meta_fn = getattr(provider, "fingerprint_meta", None) if provider is not None else None
+    if language != _language(cfg):
+        base["detected_language"] = language
+    meta_fn = getattr(provider, "fingerprint_meta", None)
     if callable(meta_fn):
         meta = meta_fn()
         if isinstance(meta, dict):
             return {**base, **meta}
-    if provider is None and _will_use_course2md(cfg):
-        return {**base, **_course2md_meta(cfg)}
-    if provider is None and _will_use_sensevoice(cfg):
-        extra: dict[str, object] = {
-            "resolved_provider": "sensevoice",
-            "threads": max(1, int(cfg.sensevoice.threads)),
-            "vad_threshold": float(cfg.sensevoice.vad_threshold),
-            "vad_min_silence_sec": float(cfg.sensevoice.vad_min_silence_sec),
-            "vad_min_speech_sec": float(cfg.sensevoice.vad_min_speech_sec),
-            "vad_max_speech_sec": float(cfg.sensevoice.vad_max_speech_sec),
-        }
-        files = asr_sensevoice.find_sensevoice_files(cfg.sensevoice.model_dir)
-        if files is not None:
-            extra["model_sha256"] = file_hash(files[0])
-            extra["vad_sha256"] = file_hash(files[2])
-        return {**base, **extra}
-    default_opts = default_mlx_whisper_options(_language(cfg))
+    default_opts = default_mlx_whisper_options(language)
     if default_opts:
         return {**base, "decode_options": default_opts}
     return base
@@ -352,6 +495,32 @@ def _write_transcript_files(project_root: Path, transcript: Transcript) -> tuple
     return transcript_path, plain_text_path
 
 
+_UNSAVED_EDITS = (
+    "transcript contains manual edits that are not stored as revisions; "
+    "save them as revisions, or use --force to back up and replace them."
+)
+
+
+def _refuse_unsaved_edits(project_root: Path, transcript_path: Path) -> None:
+    """Fail before any engine starts (or language detection runs) when edits would be lost."""
+    if not transcript_path.is_file():
+        return
+    existing = Transcript.model_validate_json(transcript_path.read_text(encoding="utf-8"))
+    store = revisions.load(project_root, existing.source_hash)
+    edited = {
+        revisions.transcript_key(existing.source_hash, segment.start_ms, segment.end_ms)
+        for segment in existing.segments
+        if segment.original_text is not None or segment.revision_note is not None
+    }
+    covered = {
+        revision.target.key
+        for revision in store.revisions
+        if revision.target.kind == "transcript" and revision.target.field == "text"
+    }
+    if edited - covered:
+        raise TranscriptError(_UNSAVED_EDITS)
+
+
 def _protect_manual_edits(
     project_root: Path,
     transcript_path: Path,
@@ -376,10 +545,7 @@ def _protect_manual_edits(
         if revision.target.kind == "transcript" and revision.target.field == "text"
     }
     if not force and stored - covered:
-        raise TranscriptError(
-            "transcript contains manual edits that are not stored as revisions; "
-            "save them as revisions, or use --force to back up and replace them."
-        )
+        raise TranscriptError(_UNSAVED_EDITS)
     if force or stored:
         checkpoint.backup(project_root, transcript_path, "transcript")
 
@@ -402,9 +568,18 @@ def transcribe_project(
     if not audio_path.is_file():
         raise TranscriptError(f"audio file missing: {audio_path}")
 
+    transcript_path = project_root / "transcript" / "transcript.json"
+    if not force:
+        _refuse_unsaved_edits(project_root, transcript_path)
+    if provider is not None:
+        active, language = provider, _language(cfg)
+    else:
+        active, language = choose_provider(
+            cfg, audio_path, evidence.audio.duration_ms, progress=progress
+        )
     fingerprint = stage_fingerprint(
         source=evidence.source,
-        stage_config=_stage_config_for_fingerprint(cfg, provider),
+        stage_config=_stage_config_for_fingerprint(cfg, active, language),
         extra={"audio": file_hash(audio_path), "audio_info": evidence.audio.model_dump(mode="json")},
     )
     transcript_path = project_root / "transcript" / "transcript.json"
@@ -423,11 +598,10 @@ def transcribe_project(
     checkpoint.begin(project_root, state, "transcribe", fingerprint)
 
     try:
-        active = provider or resolve_provider(cfg)
-        language = _language(cfg)
         if getattr(active, "whole_file", False):
             transcript, outputs = _transcribe_whole_file(
-                project_root, evidence, cfg, active, cancelled=cancelled, progress=progress
+                project_root, evidence, cfg, active, language,
+                cancelled=cancelled, progress=progress,
             )
             transcript_path, plain_text_path = _write_transcript_files(project_root, transcript)
             outputs = [transcript_path, plain_text_path, *outputs]
@@ -521,7 +695,7 @@ def transcribe_project(
             )
         request_config = {
             "provider": cfg.transcribe.provider,
-            "model": active.model if active.name == "sensevoice" else cfg.transcribe.model,
+            "model": cfg.transcribe.model,
             "language": cfg.transcribe.language,
         }
         transcript = Transcript(
@@ -562,6 +736,7 @@ def _transcribe_whole_file(
     evidence: EvidenceManifest,
     cfg: Config,
     active: AsrProvider,
+    language: str | None,
     *,
     cancelled: Callable[[], bool] | None,
     progress: Callable[[str], None] | None,
@@ -608,7 +783,7 @@ def _transcribe_whole_file(
         source_hash=evidence.source.content_hash,
         provider=active.name,
         model=active.model,
-        language=_language(cfg),
+        language=language,
         request_config=request_config,
         segments=segments,
         quality=[tail_issue] if tail_issue is not None else [],

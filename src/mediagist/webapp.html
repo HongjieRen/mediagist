@@ -132,9 +132,9 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
       </select>
       <div class="sub">选择路演预设时最多识别 120 张，选择课程预设时不限张数；要保留配置文件中的识别上限，请选「按配置文件」。</div>
       <select id="text-source" aria-label="文字来源">
-        <option value="asr:auto" selected>语音识别 · 自动选择</option>
-        <option value="asr:sensevoice">语音识别 · SenseVoice（极速中文）</option>
-        <option value="asr:mlx-whisper">语音识别 · MLX Whisper</option>
+        <option value="asr:auto" selected>语音识别 · 自动（中文优先 course2md Qwen3）</option>
+        <option value="asr:course2md">语音识别 · course2md Qwen3（中文推荐）</option>
+        <option value="asr:whisper">语音识别 · Whisper turbo</option>
         <option value="subtitle">导入本地 VTT/SRT 字幕</option>
         <option value="none">不生成文字（仅提取画面）</option>
       </select>

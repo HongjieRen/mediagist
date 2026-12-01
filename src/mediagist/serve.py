@@ -23,7 +23,7 @@ from pathlib import Path
 from queue import Queue
 from typing import Any, BinaryIO
 
-from . import __version__, asr_sensevoice, export, knowledge, library, manifest, math_render, ocr as ocr_mod, project
+from . import __version__, asr_course2md, export, knowledge, library, manifest, math_render, ocr as ocr_mod, project
 from . import reading as reading_mod
 from . import revisions, subtitles as subtitles_mod, transcribe as transcribe_mod, verify as verify_mod
 from .config import Config
@@ -498,7 +498,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/capabilities":
                 from . import ocr_vision
 
-                sv_status = asr_sensevoice.sensevoice_status(self.server.cfg.sensevoice.model_dir)
+                c2m_status = asr_course2md.status(self.server.cfg)
                 paddle_ok = importlib.util.find_spec("paddleocr") is not None
                 vision_ok = ocr_vision.vision_available()
                 default_ocr = "paddleocr" if paddle_ok else ("vision" if vision_ok else "paddleocr")
@@ -511,8 +511,11 @@ class Handler(BaseHTTPRequestHandler):
                         ),
                         "asr": {
                             "mlx_whisper": transcribe_mod._has_mlx_whisper(),
-                            "sensevoice_package": sv_status["package_installed"],
-                            "sensevoice_ready": sv_status["ready"],
+                            "faster_whisper": transcribe_mod._has_faster_whisper(),
+                            "whisper_backend": transcribe_mod.whisper_backend(),
+                            "course2md_ready": c2m_status["ready"],
+                            "course2md_version": c2m_status["version"],
+                            "course2md_error": c2m_status["error"],
                         },
                         "ocr": {
                             "vision_available": vision_ok,

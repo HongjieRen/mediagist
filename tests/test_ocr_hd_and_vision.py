@@ -437,7 +437,7 @@ def test_mlx_whisper_decode_options_and_fingerprint(monkeypatch) -> None:
     zh_prov = transcribe.resolve_provider(cfg_zh)
     assert zh_prov.fingerprint_meta() == {"decode_options": transcribe.MLX_WHISPER_ZH_OPTIONS}
     assert (
-        transcribe._stage_config_for_fingerprint(cfg_zh, None)["decode_options"]
+        transcribe._stage_config_for_fingerprint(cfg_zh, zh_prov, "zh")["decode_options"]
         == transcribe.MLX_WHISPER_ZH_OPTIONS
     )
     zh_prov.transcribe(Path("/tmp/a.wav"), "zh")

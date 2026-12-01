@@ -31,8 +31,8 @@ source .venv/bin/activate
 python -m pip install -e '.[dev]'
 
 # 可选：真实语音识别与 OCR
-# python -m pip install -e '.[asr-zh]'  # 本地快速中文 SenseVoiceSmall (sherpa-onnx)
-# python -m pip install -e '.[asr]'     # MLX Whisper
+# python -m pip install -e '.[asr]'     # Whisper turbo：Apple Silicon 用 MLX，其他平台用 faster-whisper
+# 中文推荐另装 course2md（Qwen3-ASR）：brew install mizorewww/tap/course2md，再运行 course2md models prepare
 # python -m pip install -e '.[ocr]'     # 同时安装 PaddleOCR 和 PaddlePaddle
 
 mediagist doctor
@@ -46,7 +46,7 @@ mediagist serve --root "/path/to/learning-projects" --course2md-root "/path/to/c
 
 浏览器会打开 `http://127.0.0.1:8765/?token=...`。页面里可以：
 
-1. 导入本地视频（可选 `auto` / `sensevoice` / `mlx-whisper` 转写与语言，或直接导入本地 `.vtt`/`.srt` 字幕与 `--rolling-vtt` 滚动去重），或切换到「course2md 笔记」标签浏览并一键导入已处理的 `course2md` 笔记目录。默认 `talk`（OCR 上限 120 张）；`slides` 不限张数。要保留配置文件中的上限，选择「按配置文件」。
+1. 导入本地视频（可选 `auto` / `course2md` Qwen3 / Whisper turbo 转写与语言，或直接导入本地 `.vtt`/`.srt` 字幕与 `--rolling-vtt` 滚动去重），或切换到「course2md 笔记」标签浏览并一键导入已处理的 `course2md` 笔记目录。默认 `talk`（OCR 上限 120 张）；`slides` 不限张数。要保留配置文件中的上限，选择「按配置文件」。
 2. 勾选转写、OCR、模型整理。
 3. 查看阶段进度、请求取消；失败后可用同一路径重新导入，CLI 会复用有效阶段。
 4. 阅读总览、章节、单元、图示与「阅读版」（支持全局三 Tab 搜索命中计数、播放实时高亮与跟随、快捷倍速 `1x`–`2x`、`Space`/`←`/`→`/`[`/`]`/`/` 快捷键、阅读版内直接修订转写）。
@@ -61,9 +61,10 @@ mediagist serve --root "/path/to/learning-projects" --course2md-root "/path/to/c
 
 ```bash
 mediagist process video.mp4 -o out --profile talk
-mediagist models download sensevoice         # 显式下载 SenseVoiceSmall INT8 与 Silero VAD
-mediagist transcribe out/ --provider sensevoice --language zh
-mediagist transcribe out/ --model mlx-community/whisper-small-mlx --language zh
+mediagist models status                      # 查看可用的识别引擎（不下载任何模型）
+mediagist transcribe out/                    # auto：中文优先 course2md Qwen3，其他语言 Whisper turbo
+mediagist transcribe out/ --provider course2md --language zh
+mediagist transcribe out/ --provider whisper --language en
 mediagist transcribe out/ --from-subtitles captions.vtt   # 本地 VTT/SRT 导入，不跑 ASR
 mediagist transcribe out/ --from-subtitles captions.vtt --rolling-vtt
 # 滚动自动字幕（YouTube 风格）：去掉与上一 cue 末行重复的首行；默认仅清理行内时间标记
@@ -277,7 +278,7 @@ python3 tests/browser_workspace.py --browser webkit
 ## 当前限制
 
 1. **语义整理版（`--enrich`）仍为实验功能**：Qwen2.5-7B 4bit、Qwen2.5-14B-Instruct-4bit（宽松最多 3/9 与 3/6）以及 Qwen2.5-32B-Instruct-4bit（`pitch-raw` 仍未过 8/9 门禁，且 32B 单次推理在 300s 预算下触发超时）均未通过内容质量闸门。云端后端（2.0 起）链路可用，但 2.x 的内容验收不成立：参考清单是在运行之后写的，且由 agent 自评，也没有做人工抽查，因此**云端语义整理同样未验收**。阅读版里内嵌的「语义总览」「本节要点」也在同样的限制之内。2026-12-01 由 agent 对现有三份云端输出逐条核对了 33 条，全部忠实、无关键错误，但这不能替代人工抽查。详见 `docs/ACCEPTANCE.md` 顶部的复核更正汇总和文末「云端语义整理第二次验收」。
-2. **中文 ASR 与防幻觉边界**：默认 `whisper-large-v3-turbo` 仅在显式 `--language zh` 时启用 M2 防幻觉解码参数（长讲座幻觉循环由 `276.2s` 降至 `0.0s`，耗时增加约 23%，18 窗盲评出现 1 处局部漏词）；非中文与 `auto` 保持原默认参数与指纹不变。极速离线可选内置 `SenseVoiceSmall`（RTF 0.0228）；最高精度中文可经 `course2md` 导入 `Qwen3-ASR-1.7B`。
+2. **中文 ASR 与防幻觉边界**：`whisper-large-v3-turbo` 在中文（显式 `--language zh`，或 `auto` 检测为中文）时启用 M2 防幻觉解码参数（长讲座幻觉循环由 `276.2s` 降至 `0.0s`，耗时增加约 23%，18 窗盲评出现 1 处局部漏词）；其他语言保持原默认参数与指纹不变。`auto` 语言检测只取约 30 秒样本，片头很长或开头不说话的素材请显式指定语言。3.0 起移除 SenseVoice；中文默认改由 `course2md` 的 `Qwen3-ASR-1.7B` 识别（需单独安装 course2md 并准备模型），其时间戳精度仍在核对中。
 3. **阅读版已知限制（M1–M3 与 1.1.0 优化后）**：
    - **独立素材验收只部分完成**：M3 三段里只有 `lecture-seal` 真正通过；`slides-xiyan` 在 1.0 时回跳未过（1.1.0 针对它调整了场景检测，待按冻结参考重跑），`mixed-roadshow2` 不是独立来源。还缺一段真正留出的混合类素材；
    - 冻结回放存在 34 张已知漏图（由 `scripts/release_gate.sh` 硬限值 `<=34` 守护）；

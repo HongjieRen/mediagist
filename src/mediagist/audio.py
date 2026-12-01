@@ -222,6 +222,16 @@ def _choose_boundary(
     return best if best is not None else min(target_ms, duration_ms)
 
 
+def cut_sample(source: Path, dest: Path, start_sec: float, seconds: float) -> Path:
+    """Write a short 16 kHz mono WAV excerpt of *source* (used for language detection)."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    _ffmpeg([
+        "-ss", f"{max(0.0, start_sec):.3f}", "-t", f"{seconds:.3f}",
+        "-i", str(source), "-vn", "-ac", "1", "-ar", "16000", str(dest),
+    ])
+    return dest
+
+
 def make_chunks(
     project_root: Path,
     audio: AudioInfo,
