@@ -148,6 +148,8 @@ def _check_knowledge(
     transcript: Transcript | None,
     root: Path,
     report: VerifyReport,
+    *,
+    allow_stale_knowledge: bool = False,
 ) -> KnowledgePackage | None:
     path = root / "knowledge" / "knowledge.json"
     if not path.is_file():
@@ -155,12 +157,19 @@ def _check_knowledge(
         return None
     try:
         package = knowledge_mod.load(root)
-        knowledge_mod.validate_current(root, package, evidence, transcript)
     except Exception as exc:
         report.errors.append(f"knowledge: {exc}")
         return None
     if package.source_hash != evidence.source.content_hash:
         report.errors.append("knowledge package belongs to a different source")
+    try:
+        knowledge_mod.validate_current(root, package, evidence, transcript)
+    except knowledge_mod.KnowledgeError as exc:
+        if allow_stale_knowledge and package.mode == "enriched":
+            report.checks.append("knowledge (kept stale semantic notes)")
+            return None
+        report.errors.append(f"knowledge: {exc}")
+        return None
     if not package.units:
         report.warnings.append("knowledge package contains no units")
     report.checks.append(
@@ -226,7 +235,7 @@ def _check_run(root: Path, report: VerifyReport):
     return state
 
 
-def verify(project_root: Path) -> VerifyReport:
+def verify(project_root: Path, *, allow_stale_knowledge: bool = False) -> VerifyReport:
     report = VerifyReport()
     project_root = project_root.expanduser().resolve()
     if not project_root.is_dir():
@@ -260,7 +269,10 @@ def verify(project_root: Path) -> VerifyReport:
             report.checks.append(f"HD frame OCR ({len(frame_pages)} frames)")
         except Exception as exc:
             report.errors.append(f"HD frame OCR: {exc}")
-    package = _check_knowledge(evidence, transcript, project_root, report)
+    package = _check_knowledge(
+        evidence, transcript, project_root, report,
+        allow_stale_knowledge=allow_stale_knowledge,
+    )
 
     if package is not None:
         for name in ("notes.md", "index.html"):

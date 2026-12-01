@@ -11,6 +11,7 @@ import mimetypes
 import os
 import re
 import secrets
+import sys
 import threading
 import time
 import traceback
@@ -119,6 +120,19 @@ class JobManager:
                 job.get("project") == key and job.get("status") in {"queued", "running"}
                 for job in self.jobs.values()
             )
+
+    def has_queued_rebuild(self, project_dir: Path) -> bool:
+        target = project_dir.resolve()
+        with self.lock:
+            for job in self.jobs.values():
+                if job.get("kind") != "rebuild" or job.get("status") != "queued":
+                    continue
+                raw = job.get("project")
+                if not raw:
+                    continue
+                if Path(str(raw)).resolve() == target:
+                    return True
+            return False
 
     def retry(self, job_id: str, *, allow_download: bool = False) -> dict:
         """Submit a finished-but-unsuccessful job again with the same request."""
@@ -306,7 +320,11 @@ class JobManager:
         else:
             self._finish(project_dir, cfg, provider)
         self._update(job, stage="verifying")
-        report = verify_mod.verify(project_dir)
+        report = (
+            verify_mod.verify(project_dir, allow_stale_knowledge=True)
+            if job.get("keep_semantic")
+            else verify_mod.verify(project_dir)
+        )
         if not report.ok:
             raise RuntimeError("verification failed: " + "; ".join(report.errors[:5]))
         self._update(job, stage="done", warnings=[*job.get("warnings", []), *report.warnings])
@@ -493,7 +511,7 @@ def _auto_refresh(server: "Server", project_dir: Path) -> dict | None:
         if not (project_dir / "knowledge/knowledge.json").is_file():
             return None
         package = knowledge.load(project_dir)
-        if package.mode != "skeleton" or server.jobs.has_active(project_dir):
+        if package.mode != "skeleton" or server.jobs.has_queued_rebuild(project_dir):
             return None
         try:
             knowledge.validate_current(
@@ -641,6 +659,7 @@ class Handler(BaseHTTPRequestHandler):
                         },
                         "profiles": ["slides", "talk"],
                         "default_profile": self.server.cfg.profile,
+                        "platform": sys.platform,
                         "ocr_ignore_lines": sorted(self.server.cfg.ocr.ignored_lines()),
                     }
                 )

@@ -270,3 +270,24 @@ def test_cli_correction_rebuilds_evidence_notes(evidence_project: Path) -> None:
     assert "[改]" in (root / "knowledge/reading.md").read_text(encoding="utf-8")
     listed = runner.invoke(cli.app, ["revisions", "list", str(root)], env={"COLUMNS": "300"})
     assert "[改]" in listed.output  # user text is printed literally, not as markup
+
+
+def test_cli_revisions_prune_rebuilds_evidence_notes(evidence_project: Path) -> None:
+    from mediagist import revisions
+
+    root = evidence_project
+    assert runner.invoke(cli.app, ["knowledge", str(root)]).exit_code == 0
+    assert runner.invoke(cli.app, ["export", str(root)]).exit_code == 0
+    store = revisions.load(root)
+    store.revisions.append(revisions.Revision(
+        id="rev_orphan",
+        target=revisions.RevisionTarget(kind="transcript", key="missing@0", field="text"),
+        value="orphaned correction",
+        original_value="old",
+    ))
+    revisions.save(root, store)
+    result = runner.invoke(cli.app, ["revisions", "prune", str(root), "--yes"])
+    assert result.exit_code == 0, result.output
+    assert "removed 1 orphaned corrections" in result.output
+    assert runner.invoke(cli.app, ["export", str(root)]).exit_code == 0
+    assert runner.invoke(cli.app, ["verify", str(root)]).exit_code == 0

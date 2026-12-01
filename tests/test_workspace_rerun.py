@@ -59,6 +59,7 @@ def test_retranscribe_and_reocr_jobs_keep_the_notes_mode(workspace) -> None:
 def test_rerun_keeps_semantic_notes_instead_of_calling_the_model(
     workspace, monkeypatch
 ) -> None:
+    from mediagist import verify as verify_mod
     from tests.test_enrich import FakeProvider, _cfg
 
     server, base, project, _ = workspace
@@ -73,7 +74,28 @@ def test_rerun_keeps_semantic_notes_instead_of_calling_the_model(
     assert payload["job"]["enrich"] is True and payload["job"]["keep_semantic"] is False
 
     manager = serve.JobManager(project.parent, Config())
-    monkeypatch.setattr(ocr_mod, "ocr_project", lambda root, cfg, force=False: None)
+
+    def fake_ocr(root, cfg, force=False):
+        from mediagist import manifest
+        from mediagist.fingerprint import file_hash
+
+        evidence = manifest.load(root)
+        slide = evidence.slides[0]
+        ocr_dir = root / "ocr"
+        ocr_dir.mkdir(parents=True, exist_ok=True)
+        (ocr_dir / f"{slide.slide_id}.json").write_text(json.dumps({
+            "source_hash": evidence.source.content_hash,
+            "slide_id": slide.slide_id,
+            "file": slide.file,
+            "image_hash": file_hash(root / slide.file),
+            "text": "updated OCR text",
+        }), encoding="utf-8")
+        (ocr_dir / "index.json").write_text(json.dumps({
+            "source_hash": evidence.source.content_hash,
+            "slides": {slide.slide_id: f"ocr/{slide.slide_id}.json"},
+        }), encoding="utf-8")
+
+    monkeypatch.setattr(ocr_mod, "ocr_project", fake_ocr)
     monkeypatch.setattr(manager, "_finish", lambda *args: pytest.fail("notes must not be rebuilt"))
     before = (project / "knowledge/knowledge.json").read_bytes()
     job = {"kind": "reocr", "project": str(project), "name": project.name,
@@ -81,6 +103,12 @@ def test_rerun_keeps_semantic_notes_instead_of_calling_the_model(
     manager._run(job)
     assert (project / "knowledge/knowledge.json").read_bytes() == before
     assert "out of date" in job["warnings"][0]
+    assert not verify_mod.verify(project).ok
+    assert verify_mod.verify(project, allow_stale_knowledge=True).ok
+
+    # Corrupt knowledge.json must still fail even when allow_stale_knowledge=True.
+    (project / "knowledge/knowledge.json").write_text("{corrupt", encoding="utf-8")
+    assert not verify_mod.verify(project, allow_stale_knowledge=True).ok
 
 
 def test_retranscribe_job_keeps_project_chunking_and_switches_engine(
@@ -123,8 +151,22 @@ def test_edits_rebuild_skeleton_notes_but_never_call_the_model_again(workspace) 
     _transcript(project, ["改过的原文"])
     job = serve._auto_refresh(server, project)
     assert job is not None and job["auto"] is True and job["enrich"] is False
-    with server.jobs.lock:  # a job already running for this project: never queue a second
-        server.jobs.jobs["busy"] = {"id": "busy", "project": str(project), "status": "running"}
+    # A running rebuild still allows one follow-up rebuild to be queued,
+    # while an already-queued rebuild coalesces further edits.
+    with server.jobs.lock:
+        for item in server.jobs.jobs.values():
+            item["status"] = "done"
+        server.jobs.jobs["running_rebuild"] = {
+            "id": "running_rebuild", "kind": "rebuild",
+            "project": str(project), "status": "running",
+        }
+    follow_up = serve._auto_refresh(server, project)
+    assert follow_up is not None and follow_up["id"] != "running_rebuild"
+    with server.jobs.lock:
+        server.jobs.jobs["queued_rebuild"] = {
+            "id": "queued_rebuild", "kind": "rebuild",
+            "project": str(project), "status": "queued",
+        }
     assert serve._auto_refresh(server, project) is None
 
     package = knowledge.load(project)

@@ -91,7 +91,7 @@ def import_subtitles(
 def _ocr_engine(cfg: Config) -> Any | None:
     try:
         return ocr_mod.resolve_provider(cfg)
-    except Exception:
+    except ocr_mod.OcrError:
         return None
 
 
@@ -155,10 +155,13 @@ def run_pipeline(
 
     visible = [slide for slide in evidence.slides if slide.status != "filtered"]
     if options.ocr is not False and visible:
-        engine = _ocr_engine(cfg)
+        explicit_ocr = (
+            bool(options.ocr)
+            or options.ocr_provider is not None
+            or cfg.ocr.provider.strip().lower() != "auto"
+        )
+        engine = ocr_mod.resolve_provider(cfg) if explicit_ocr else _ocr_engine(cfg)
         if engine is None:
-            if options.ocr:
-                ocr_mod.resolve_provider(cfg)  # raises the install hint
             warnings.append(
                 "no OCR engine installed; slide text was not read "
                 "(install the ocr extra, or use Apple Vision on macOS)"

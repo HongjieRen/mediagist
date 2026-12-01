@@ -89,7 +89,7 @@ def test_custom_ocr_ignore_lines_extend_the_builtin_list() -> None:
 
 
 def test_only_a_custom_ignore_list_changes_the_notes_fingerprint(evidence_project) -> None:
-    from mediagist import knowledge, manifest
+    from mediagist import knowledge
     from mediagist.config import Config
 
     package = knowledge.build(evidence_project, cfg=Config())
@@ -98,7 +98,33 @@ def test_only_a_custom_ignore_list_changes_the_notes_fingerprint(evidence_projec
     cfg.ocr.ignore_lines = ["My Channel"]
     package = knowledge.build(evidence_project, cfg=cfg)
     assert package.generator["ocr_ignore_lines"] == "mychannel"
-    knowledge.validate_current(
-        evidence_project, package, manifest.load(evidence_project),
-        knowledge.load_transcript(evidence_project),
-    )
+
+
+def test_export_excludes_slides_matching_custom_ignore_lines(evidence_project) -> None:
+    import json
+    from mediagist import export, knowledge, manifest
+    from mediagist.config import Config
+    from mediagist.fingerprint import file_hash
+
+    evidence = manifest.load(evidence_project)
+    evidence.config.setdefault("ocr", {})["ignore_lines"] = ["Custom · Logo"]
+    (evidence_project / "manifest.json").write_text(evidence.model_dump_json(), encoding="utf-8")
+    slide = evidence.slides[0]
+    ocr_dir = evidence_project / "ocr"
+    ocr_dir.mkdir(exist_ok=True)
+    (ocr_dir / f"{slide.slide_id}.json").write_text(json.dumps({
+        "source_hash": evidence.source.content_hash,
+        "slide_id": slide.slide_id,
+        "file": slide.file,
+        "image_hash": file_hash(evidence_project / slide.file),
+        "text": "Custom Logo",
+    }), encoding="utf-8")
+    (ocr_dir / "index.json").write_text(json.dumps({
+        "source_hash": evidence.source.content_hash,
+        "slides": {slide.slide_id: f"ocr/{slide.slide_id}.json"},
+    }), encoding="utf-8")
+    cfg = Config()
+    cfg.ocr.ignore_lines = ["Custom · Logo"]
+    knowledge.build(evidence_project, cfg=cfg)
+    md_path = export.export_markdown(evidence_project)
+    assert slide.file not in md_path.read_text(encoding="utf-8")

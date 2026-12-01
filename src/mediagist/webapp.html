@@ -323,7 +323,7 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
 <div class="modal" id="rerun-modal">
   <div class="box wide">
     <h3 style="margin-top:0">重新识别</h3>
-    <div class="muted">已保存的修订会保留，并按稳定身份重新对齐；重新识别后笔记会按当前模式重新整理。</div>
+    <div class="muted">已保存的修订会保留，并按稳定身份重新对齐；证据整理版会自动重建，语义整理版会保留并标为过期（不会自动再次调用模型）。</div>
     <div class="settings-group">
       <h4>语音</h4>
       <label for="rerun-source">文字来源</label>
@@ -425,6 +425,7 @@ const I18N_EN = {
   "保存修订": "Save revision",
   "保存到：{path}（文件里的注释不会保留，原文件另存为 .bak）": "Saved to {path} (comments in the file are not kept; the old file is saved as .bak)",
   "修改后需要点“重新整理”，知识页才会应用修订。": "After editing, click Rebuild to apply revisions to the notes.",
+  "证据整理版会在修订后自动重新整理；语义整理版需要点「重新整理」才会再次调用模型。": "Evidence notes rebuild automatically after an edit; semantic notes only call the model again when you click Rebuild.",
   "修订": "Revise",
   "修订已保存，但阅读版重建失败：": "Revision saved, but rebuilding the reading view failed: ",
   "修订知识单元": "Revise note",
@@ -475,7 +476,7 @@ const I18N_EN = {
   "将使用环境变量 {name}。": "The environment variable {name} will be used.",
   "已保存一个 API key（{path}）。": "An API key is saved ({path}).",
   "已保存的修订": "Saved revisions",
-  "已保存的修订会保留，并按稳定身份重新对齐；重新识别后笔记会按当前模式重新整理。": "Saved revisions are kept and realigned by their stable identity; afterwards the notes are rebuilt in the current mode.",
+  "已保存的修订会保留，并按稳定身份重新对齐；证据整理版会自动重建，语义整理版会保留并标为过期（不会自动再次调用模型）。": "Saved revisions are kept and realigned by their stable identity; evidence notes are rebuilt automatically, while semantic notes are kept and marked out of date (without calling the model again).",
   "已复制": "Copied",
   "已撤销 {n} 处": "{n} undone",
   "已替换 {n} 处": "{n} replaced",
@@ -1509,7 +1510,7 @@ function renderRevisions() {
             <button class="action del-rev" data-id="${esc(item.id)}">${tr('删除')}</button>
           </div>
         </div>`).join('') : ('<div class="muted">' + tr('还没有修订。') + '</div>')}
-      <p class="muted">${tr('修改后需要点“重新整理”，知识页才会应用修订。')}</p>
+      <p class="muted">${tr('证据整理版会在修订后自动重新整理；语义整理版需要点「重新整理」才会再次调用模型。')}</p>
       <button class="action primary" id="rebuild-inline">${tr('重新整理')}</button>
     </div>`;
   document.querySelectorAll('.del-rev').forEach((button) => {
@@ -1912,6 +1913,14 @@ document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') { $('modal').classList.remove('open'); editing = null; }
     return;
   }
+  if ($('settings-modal').classList.contains('open')) {
+    if (event.key === 'Escape') { $('set-api-key').value = ''; $('settings-modal').classList.remove('open'); }
+    return;
+  }
+  if ($('rerun-modal').classList.contains('open')) {
+    if (event.key === 'Escape') { $('rerun-modal').classList.remove('open'); }
+    return;
+  }
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
     if (event.key === 'Escape' && event.target === $('search')) {
       $('search').value = '';
@@ -1960,7 +1969,12 @@ function notify(message, kind = 'error') {
 }
 
 function applyCapabilities() {
-  const asr = (state.capabilities && state.capabilities.asr) || null;
+  const caps = state.capabilities;
+  if (caps && ['slides', 'talk'].includes(caps.default_profile)) {
+    $('profile').value = caps.default_profile;
+    $('c2m-profile').value = caps.default_profile;
+  }
+  const asr = (caps && caps.asr) || null;
   if (!asr) return;
   const hints = [];
   const c2m = document.querySelector('#text-source option[value="asr:course2md"]');
@@ -1973,11 +1987,26 @@ function applyCapabilities() {
     whisper.disabled = !asr.whisper_backend;
     whisper.textContent = `${tr('语音识别 · Whisper turbo')}${asr.whisper_backend ? '' : tr('（未安装）')}`;
   }
-  if (!asr.course2md_ready) hints.push(tr('中文推荐安装 course2md（Qwen3）：brew install mizorewww/tap/course2md，再运行 course2md models prepare。'));
+  if (!asr.course2md_ready && (!caps.platform || caps.platform === 'darwin')) {
+    hints.push(tr('中文推荐安装 course2md（Qwen3）：brew install mizorewww/tap/course2md，再运行 course2md models prepare。'));
+  }
   if (!asr.whisper_backend) hints.push(tr('未安装 Whisper：{cmd}。', { cmd: "python -m pip install 'mediagist[asr]'" }));
   else if (asr.whisper_model_cached === false) hints.push(tr('Whisper 模型还没下载（约 1.6 GB），第一次使用时会先征求你的同意。'));
   $('asr-hint').textContent = hints.join(' ');
   $('asr-hint').classList.toggle('hidden', !hints.length);
+}
+
+function setSelectPreservingCustom(selectEl, value) {
+  selectEl.querySelectorAll('option[data-custom="1"]').forEach((opt) => opt.remove());
+  const raw = String(value ?? '');
+  if (raw && !Array.from(selectEl.options).some((opt) => opt.value === raw)) {
+    const opt = document.createElement('option');
+    opt.value = raw;
+    opt.textContent = raw;
+    opt.dataset.custom = '1';
+    selectEl.append(opt);
+  }
+  selectEl.value = raw;
 }
 
 let settingsData = null;
@@ -1988,13 +2017,13 @@ async function openSettings() {
   $('set-profile').value = v.general.profile;
   $('set-ocr-provider').value = v.ocr.provider;
   $('set-asr-provider').value = v.transcribe.provider;
-  $('set-asr-language').value = ['auto','zh','en'].includes(v.transcribe.language) ? v.transcribe.language : 'auto';
+  setSelectPreservingCustom($('set-asr-language'), v.transcribe.language || 'auto');
   $('set-whisper-model').value = v.transcribe.model;
   $('set-c2m-binary').value = v.course2md.binary;
   $('set-c2m-model').value = v.course2md.asr_model;
   $('set-c2m-backend').value = v.course2md.asr_provider;
   $('set-c2m-library').value = v.course2md.library_root;
-  $('set-hf-endpoint').value = settingsData.choices['downloads.hf_endpoint'].includes(v.downloads.hf_endpoint) ? v.downloads.hf_endpoint : '';
+  setSelectPreservingCustom($('set-hf-endpoint'), v.downloads.hf_endpoint || '');
   $('set-hf-env').textContent = settingsData.hf_endpoint_env ? tr('环境变量 HF_ENDPOINT={v} 已设置，优先于这里的选择。', { v: settingsData.hf_endpoint_env }) : '';
   $('set-allow-downloads').checked = !!v.downloads.allow_model_downloads;
   $('set-enrich-backend').value = v.enrich.backend;
@@ -2045,6 +2074,7 @@ async function saveSettings() {
   $('settings-modal').classList.remove('open');
   state.capabilities = await api('/api/capabilities').catch(() => state.capabilities);
   applyCapabilities();
+  await loadDoctor().catch(() => null);
   if (['slides','talk'].includes(values.general.profile)) $('profile').value = values.general.profile;
   notify(tr('设置已保存。'), 'info');
 }

@@ -78,8 +78,17 @@ def faster_whisper_repo(name: str) -> str:
     return name if "/" in name else f"Systran/faster-whisper-{name}"
 
 
+def _looks_like_local_path(model: str) -> bool:
+    return (
+        Path(model).is_absolute()
+        or model.startswith((".", "~"))
+        or os.sep in model
+        or (os.altsep is not None and os.altsep in model)
+    )
+
+
 def whisper_cached(backend: str, model: str) -> bool:
-    if Path(model).expanduser().exists():
+    if _looks_like_local_path(model) and Path(model).expanduser().exists():
         return True
     repo = model if backend == "mlx-whisper" else faster_whisper_repo(model)
     return hf_repo_cached(repo)

@@ -99,6 +99,8 @@ def _check_serve(runner: Runner, mediagist: Path, root: Path) -> None:
         deadline = time.time() + 60
         while time.time() < deadline and token is None and proc.stdout is not None:
             line = proc.stdout.readline()
+            if not line:
+                break
             if "token=" in line:
                 token = line.strip().split("token=", 1)[1]
         if token is None:

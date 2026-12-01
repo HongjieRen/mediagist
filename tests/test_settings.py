@@ -127,6 +127,9 @@ def test_whisper_download_needs_consent(tmp_path: Path, monkeypatch) -> None:
     cfg.downloads.allow_model_downloads = True
     downloads.require_whisper(cfg, "faster-whisper", "large-v3-turbo")  # allowed: no check
     assert REAL_WHISPER_CACHED("faster-whisper", str(tmp_path))  # a local model path
+    (tmp_path / "turbo").mkdir()
+    monkeypatch.chdir(tmp_path)
+    assert not REAL_WHISPER_CACHED("faster-whisper", "turbo")  # bare name ignores cwd
 
 
 @pytest.fixture()

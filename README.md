@@ -122,7 +122,9 @@ mediagist does not collect usage data and makes no network requests except:
    on first use (Whisper turbo is about 1.6 GB). The CLI asks first (`--yes` skips the
    question); the workspace shows the size and source and waits for you to click
    "download and continue". You can choose hf-mirror.com in Settings; the
-   `HF_ENDPOINT` environment variable takes precedence.
+   `HF_ENDPOINT` environment variable takes precedence. (If you install the optional
+   `ocr` extra, PaddleOCR downloads its own OCR models on first run without this
+   prompt.)
 2. **Cloud notes, if you turn them on.** With a cloud backend configured and
    `--enrich` (or "Model builds chapters") selected, the transcript and on-screen
    text are sent to the provider you entered; in `multimodal` mode, key-frame

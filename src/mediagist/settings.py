@@ -17,6 +17,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -96,16 +97,19 @@ def save_api_key(value: str | None) -> None:
         path.unlink(missing_ok=True)
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
-    temporary.unlink(missing_ok=True)
-    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(f"api_key = {_toml_value(value.strip())}\n")
-    os.replace(temporary, path)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    temporary = Path(tmp_name)
     try:
-        os.chmod(path, 0o600)
-    except OSError:  # pragma: no cover - Windows ignores POSIX modes
-        pass
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(f"api_key = {_toml_value(value.strip())}\n")
+        os.replace(temporary, path)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:  # pragma: no cover - Windows ignores POSIX modes
+            pass
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def target_path(config_file: Path | None = None) -> Path:
@@ -184,11 +188,25 @@ def save(changes: dict, config_file: Path | None = None) -> Path:
     text = dumps(data)
     tomllib.loads(text)  # never write a file `Config.load` cannot read back
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.is_file():
+    had_existing = path.is_file()
+    if had_existing:
         shutil.copy2(path, path.with_name(path.name + ".bak"))
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(text, encoding="utf-8")
-    os.replace(temporary, path)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    temporary = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        try:
+            if had_existing:
+                shutil.copymode(path, temporary)
+            else:
+                os.chmod(temporary, 0o644)
+        except OSError:  # pragma: no cover - Windows ignores POSIX modes
+            pass
+        os.replace(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
     return path
 
 

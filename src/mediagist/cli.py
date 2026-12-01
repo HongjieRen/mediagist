@@ -57,8 +57,8 @@ def _with_download_consent(action: Callable[[], T], cfg: Config, yes: bool) -> T
     except ModelDownloadRequired as exc:
         info = exc.as_dict()
         console.print(
-            f"[yellow]{info['engine']} needs the model {info['model']} "
-            f"({info['size']}) from {info['source']}.[/yellow]"
+            f"[yellow]{escape(info['engine'])} needs the model {escape(info['model'])} "
+            f"({escape(info['size'])}) from {escape(info['source'])}.[/yellow]"
         )
         if not yes:
             if not sys.stdin.isatty():
@@ -723,6 +723,7 @@ def revisions_prune(
         revisions.remove(store, item.id)
     revisions.save(project_dir, store)
     console.print(f"[green]✓[/green] removed {len(orphans)} orphaned corrections")
+    _after_edit(project_dir)
 
 
 @revisions_app.command("replace")

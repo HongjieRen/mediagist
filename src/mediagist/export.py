@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 from . import knowledge as knowledge_mod
 from . import manifest, math_render, revisions
-from .config import BUILTIN_OCR_IGNORE_LINES, normalize_ocr_line
+from .config import BUILTIN_OCR_IGNORE_LINES, OcrConfig, normalize_ocr_line
 from .export_reading import (
     _reading_html as _reading_html,
     _reading_markdown as _reading_markdown,
@@ -65,7 +65,18 @@ def _effective_segments(project_root: Path) -> dict:
     return {segment.id: segment for segment in effective.segments}
 
 
-def _is_noise(text: str) -> bool:
+def _ignored_ocr_lines(evidence: EvidenceManifest) -> frozenset[str]:
+    raw = evidence.config.get("ocr", {})
+    lines = raw.get("ignore_lines") if isinstance(raw, dict) else None
+    if isinstance(lines, list) and all(isinstance(item, str) for item in lines):
+        return OcrConfig(ignore_lines=lines).ignored_lines()
+    return frozenset(BUILTIN_OCR_IGNORE_LINES)
+
+
+def _is_noise(
+    text: str,
+    ignored: frozenset[str] = frozenset(BUILTIN_OCR_IGNORE_LINES),
+) -> bool:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     if not lines:
         return False
@@ -73,7 +84,7 @@ def _is_noise(text: str) -> bool:
         line
         for line in lines
         if len(line) >= 4
-        and normalize_ocr_line(line) not in BUILTIN_OCR_IGNORE_LINES
+        and normalize_ocr_line(line) not in ignored
         and len(set(line)) > 2
     ]
     return not meaningful
@@ -88,7 +99,9 @@ def _unit_images(
     evidence: EvidenceManifest,
     ocr: dict[str, str],
     limit: int = 2,
+    ignored: frozenset[str] | None = None,
 ) -> list[tuple[EvidenceRef, SlideInfo]]:
+    ignore_set = ignored if ignored is not None else _ignored_ocr_lines(evidence)
     seen: list[tuple[EvidenceRef, SlideInfo]] = []
     for ref in _slide_refs(unit):
         slide = next(
@@ -96,7 +109,7 @@ def _unit_images(
         )
         if slide is None or any(existing.slide_id == slide.slide_id for _, existing in seen):
             continue
-        if ref.note != "visual" and _is_noise(ocr.get(slide.slide_id, "")):
+        if ref.note != "visual" and _is_noise(ocr.get(slide.slide_id, ""), ignore_set):
             continue
         seen.append((ref, slide))
         if len(seen) >= limit:

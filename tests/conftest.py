@@ -16,7 +16,10 @@ def _run(args: list[str]) -> None:
 @pytest.fixture(autouse=True)
 def _isolated_user_state(tmp_path_factory, monkeypatch):
     """Keep the developer's saved API key, download host and model cache out of tests."""
+    fake_home = tmp_path_factory.mktemp("user-home")
     config_home = tmp_path_factory.mktemp("user-config")
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
     monkeypatch.setenv("APPDATA", str(config_home))
     monkeypatch.delenv("HF_ENDPOINT", raising=False)

@@ -86,6 +86,11 @@ def test_missing_ocr_engine_is_a_warning_unless_ocr_was_asked_for(
         pipeline.run_pipeline(
             synthetic_video, tmp_path / "b", _cfg(), pipeline.PipelineOptions(asr="none", ocr=True)
         )
+    with pytest.raises(ocr_mod.OcrError):
+        pipeline.run_pipeline(
+            synthetic_video, tmp_path / "c", _cfg(),
+            pipeline.PipelineOptions(asr="none", ocr_provider="invalid"),
+        )
 
 
 def test_cancel_after_extraction_stops_before_exports(
