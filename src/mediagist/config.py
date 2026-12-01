@@ -29,9 +29,9 @@ class AudioConfig(Section):
 
 
 class SceneConfig(Section):
-    threshold: float = 0.3
+    threshold: float = 0.12
     scale: int = 360
-    min_gap_ms: int = 800
+    min_gap_ms: int = 500
     include_start: bool = True
     periodic_sec: int = 3
     # Legacy key.
@@ -138,8 +138,8 @@ class Config(BaseModel):
         if normalized == "slides":
             self.profile = "slides"
             self.scenes.periodic_sec = 3
-            self.scenes.threshold = 0.3
-            self.scenes.min_gap_ms = 800
+            self.scenes.threshold = 0.12
+            self.scenes.min_gap_ms = 500
             self.dedup.changed_pixel_ratio = 0.005
             self.dedup.color_tolerance = 24.0
             self.ocr.max_slides = 0

@@ -11,8 +11,19 @@ from mediagist.ocr import _select_slides
 def test_talk_profile_reduces_sampling_and_caps_ocr() -> None:
     cfg = Config().apply_profile("talk")
     assert cfg.scenes.periodic_sec == 20
+    assert cfg.scenes.threshold == 0.45
+    assert cfg.scenes.min_gap_ms == 1500
     assert cfg.ocr.max_slides == 120
     assert cfg.dedup.changed_pixel_ratio == 0.02
+
+
+def test_slides_profile_sensitive_scene_threshold_for_fast_flips() -> None:
+    cfg = Config().apply_profile("slides")
+    assert cfg.scenes.periodic_sec == 3
+    assert cfg.scenes.threshold == 0.12
+    assert cfg.scenes.min_gap_ms == 500
+    assert Config().scenes.threshold == 0.12
+    assert Config().scenes.min_gap_ms == 500
 
 
 def test_unknown_profile_rejected() -> None:

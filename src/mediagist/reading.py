@@ -29,7 +29,7 @@ from .models import (
     TranscriptSegment,
 )
 
-RULES_VERSION = "reading-4"
+RULES_VERSION = "reading-5"
 SCHEMA_VERSION = 1
 READING_FILE = Path("knowledge") / "reading.json"
 
@@ -51,8 +51,11 @@ OVERLAP_MIN_FRACTION = 0.5  # section must cover >=half the segment
 VETO_MIN_PERIODIC_MS = 20_000
 VETO_MAX_TEXT_LINE_SCORE = 2
 # Long text-only sections become navigation windows of at most one chapter
-# (knowledge.MAX_CHAPTER_MS); the cut prefers a pause near the deadline.
+# (knowledge.MAX_CHAPTER_MS); dense contemporaneous-image stretches use a
+# shorter 2-minute window so readers do not scan dozens of images in one card.
 WINDOW_LOOKBACK_MS = 60_000
+TEXT_SECTION_MAX_IMAGES = 6
+TEXT_SECTION_IMAGE_WINDOW_MS = 120_000
 
 _ROI_RE = re.compile(
     r"^(\d+(?:\.\d+)?)%,(\d+(?:\.\d+)?)%-(\d+(?:\.\d+)?)%,(\d+(?:\.\d+)?)%$"
@@ -267,12 +270,19 @@ def _build_runs(
         base = signature(run.samples[0])
         assert base is not None  # filtered above
         unchanged = [run.samples[0]]
+        last_alt_sig: np.ndarray | None = None
         for sample in run.samples[1:]:
             current = signature(sample)
             assert current is not None
             ratio = dedup.changed_pixel_ratio(base, current)
             if ratio > changed_ratio or _has_changed_tile(base, current):
-                run.alternates.append(sample)
+                if (
+                    last_alt_sig is None
+                    or dedup.changed_pixel_ratio(last_alt_sig, current) > changed_ratio
+                    or _has_changed_tile(last_alt_sig, current)
+                ):
+                    run.alternates.append(sample)
+                    last_alt_sig = current
             else:
                 unchanged.append(sample)
         if (
@@ -477,7 +487,13 @@ def _text_sections(
     A section within the limit is returned unchanged.
     """
     end_ms = max(end_ms, start_ms)
-    if end_ms - start_ms <= knowledge.MAX_CHAPTER_MS:
+    window_span = (
+        TEXT_SECTION_IMAGE_WINDOW_MS
+        if len(additional) > TEXT_SECTION_MAX_IMAGES
+        else knowledge.MAX_CHAPTER_MS
+    )
+    lookback = min(WINDOW_LOOKBACK_MS, window_span // 4)
+    if end_ms - start_ms <= window_span:
         return [
             ReadingSection(
                 start_ms=start_ms,
@@ -493,7 +509,7 @@ def _text_sections(
     img_cursor = 0
     window_start = start_ms
     while True:
-        deadline = window_start + knowledge.MAX_CHAPTER_MS
+        deadline = window_start + window_span
         if deadline >= end_ms:
             window_segments = segments[seg_cursor:]
             window_images = additional[img_cursor:]
@@ -531,7 +547,7 @@ def _text_sections(
         cut: int | None = None
         for offset in range(seg_limit - 1, seg_cursor - 1, -1):
             candidate = segments[offset]
-            if candidate.start_ms < deadline - WINDOW_LOOKBACK_MS:
+            if candidate.start_ms < deadline - lookback:
                 break
             if offset == seg_cursor:
                 break  # cutting here would leave the window without speech

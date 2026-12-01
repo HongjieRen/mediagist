@@ -844,6 +844,70 @@ def test_reading_3_cache_is_stale(tmp_path: Path, monkeypatch) -> None:
         reading.load_current(root)
 
 
+def test_reading_4_cache_is_stale(tmp_path: Path, monkeypatch) -> None:
+    root = _write_project(tmp_path, segments=[("s1", 0, 1000, "你好")])
+    with monkeypatch.context() as patch:
+        patch.setattr(reading, "RULES_VERSION", "reading-4")
+        reading.build(root)
+    with pytest.raises(reading.ReadingError, match="out of date"):
+        reading.load_current(root)
+
+
+def test_static_alternates_deduplicated_against_previous_alternate(tmp_path: Path) -> None:
+    # sample[0] & [1] are identical (stable primary), sample[2..5] are identical
+    # toolbar-moved frames (should collapse to 1 alternate), sample[6] adds a new mark.
+    _png(tmp_path / "base.jpg", marks=((20, 20, 50, 50),))
+    _png(tmp_path / "alt1.jpg", marks=((20, 20, 50, 50), (200, 100, 240, 140)))
+    _png(tmp_path / "alt2.jpg", marks=((20, 20, 50, 50), (200, 100, 240, 140), (80, 120, 120, 150)))
+    root = _write_project(
+        tmp_path,
+        slides=[
+            {
+                "slide_id": "slide_0001",
+                "file": "base.jpg",
+                "ts_ms": 0,
+                "occurrences": [
+                    (0, "base.jpg"),
+                    (3000, "base.jpg"),
+                    (6000, "alt1.jpg"),
+                    (9000, "alt1.jpg"),
+                    (12000, "alt1.jpg"),
+                    (15000, "alt1.jpg"),
+                    (18000, "alt2.jpg"),
+                ],
+            }
+        ],
+        segments=[("s1", 0, 20_000, "讲解")],
+    )
+    doc = reading.build(root)
+    assert len(doc.sections) == 1
+    sec = doc.sections[0]
+    assert sec.primary is not None and sec.primary.at_ms == 0
+    assert [img.at_ms for img in sec.additional] == [6000, 18000]
+
+
+def test_text_section_with_many_images_windows_to_two_minutes(tmp_path: Path) -> None:
+    _png(tmp_path / "f.jpg")
+    # 12 non-primary 20s-spaced slides across 260s -> > 6 images => split into ~120s windows
+    imgs = [
+        reading.ReadingImage(slide_id=f"s{i}", file="f.jpg", at_ms=i * 20_000)
+        for i in range(13)
+    ]
+    segs = [
+        reading.TranscriptSegment(id=f"seg_{i}", start_ms=i * 20_000, end_ms=i * 20_000 + 5_000, text=f"段{i}")
+        for i in range(13)
+    ]
+    windows = reading._text_sections(0, 260_000, segs, imgs)
+    assert len(windows) >= 2
+    assert all(w.end_ms - w.start_ms <= 120_000 for w in windows)
+    assert sum(len(w.additional) for w in windows) == len(imgs)
+    assert sum(len(p.segments) for w in windows for p in w.paragraphs) == len(segs)
+
+    # <= 6 images within MAX_CHAPTER_MS stays a single section
+    small_windows = reading._text_sections(0, 260_000, segs[:6], imgs[:6])
+    assert len(small_windows) == 1
+
+
 def _text_lines_png(path: Path, rows: tuple[int, ...]) -> None:
     """Fixed spec-P fixture: 320x180 white, rows of 3x5 black blocks at
     x=48,56,...,144; two rows (y=36,74) score 2, three rows score 3."""
