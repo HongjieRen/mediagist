@@ -69,6 +69,16 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
 .seg.edited .text { background:#eef7f1; border-radius:6px; padding:2px 6px; }
 .job { border:1px solid var(--line); border-radius:9px; padding:8px 10px; margin-bottom:8px; font-size:13px; background:#fff; }
 .job.failed { border-color:#e7b4b4; }
+#toasts { position:fixed; right:16px; bottom:16px; z-index:50; display:flex; flex-direction:column; gap:8px; max-width:min(420px, calc(100vw - 32px)); }
+.toast { background:#fff; border:1px solid var(--line); border-left:4px solid #c0392b; border-radius:10px; padding:10px 12px; font-size:13px; box-shadow:0 6px 18px rgba(20,30,36,.12); display:flex; gap:8px; align-items:flex-start; word-break:break-word; }
+.toast.info { border-left-color:var(--accent); }
+.toast button { border:0; background:none; cursor:pointer; font-size:15px; line-height:1; padding:0 2px; margin-left:auto; color:var(--muted, #666); }
+.modal .box.wide { width:min(640px,100%); max-height:calc(100vh - 32px); overflow:auto; }
+.settings-group { border-top:1px solid var(--line); padding-top:10px; margin-top:10px; }
+.settings-group h4 { margin:0 0 6px; font-size:14px; }
+.settings-group label { display:block; font-size:12px; margin:6px 0 2px; color:#46524d; }
+.settings-group select { width:100%; font:inherit; padding:7px 9px; border:1px solid var(--line); border-radius:8px; }
+.settings-note { font-size:12px; color:#6a5a2a; background:#fbf6e6; border-radius:8px; padding:6px 9px; margin-top:6px; }
 .job.done { border-color:#b9d9cb; }
 .modal { position:fixed; inset:0; background:rgba(20,30,36,.45); display:none; align-items:center; justify-content:center; z-index:30; padding:16px; }
 .modal.open { display:flex; }
@@ -108,7 +118,10 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
 <body>
 <div class="layout">
   <aside>
-    <h1>mediagist</h1>
+    <div class="row" style="justify-content:space-between;align-items:center">
+      <h1 style="margin:0">mediagist</h1>
+      <button class="action" id="settings-btn" type="button" title="识别引擎、云端整理、模型下载">设置</button>
+    </div>
     <div class="sub">长视频 → 可核对的图文学习手册</div>
     <input id="search" type="text" placeholder="搜索当前材料… (/ 聚焦)">
     <div id="search-meta" class="sub" style="margin:-4px 0 8px"></div>
@@ -127,10 +140,10 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
       <input id="video" type="text" placeholder="/绝对路径/video.mp4">
       <select id="profile" aria-label="画面提取预设">
         <option value="">按配置文件</option>
-        <option value="talk" selected>talk · 路演/访谈/电视</option>
-        <option value="slides">slides · 讲座/课程/PPT</option>
+        <option value="slides" selected>slides · 讲座/课程/PPT</option>
+        <option value="talk">talk · 路演/访谈/电视</option>
       </select>
-      <div class="sub">选择路演预设时最多识别 120 张，选择课程预设时不限张数；要保留配置文件中的识别上限，请选「按配置文件」。</div>
+      <div class="sub">课程预设（默认）不限识别张数，路演预设最多识别 120 张；要保留配置文件中的识别上限，请选「按配置文件」。</div>
       <select id="text-source" aria-label="文字来源">
         <option value="asr:auto" selected>语音识别 · 自动（中文优先 course2md Qwen3）</option>
         <option value="asr:course2md">语音识别 · course2md Qwen3（中文推荐）</option>
@@ -138,6 +151,7 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
         <option value="subtitle">导入本地 VTT/SRT 字幕</option>
         <option value="none">不生成文字（仅提取画面）</option>
       </select>
+      <div id="asr-hint" class="sub hidden"></div>
       <div id="asr-opts">
         <select id="asr-lang" aria-label="转写语言">
           <option value="auto" selected>语言 · 自动</option>
@@ -223,6 +237,77 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
       <div id="revision-list"></div>
     </div>
   </main>
+</div>
+
+<div id="toasts" aria-live="polite"></div>
+
+<div class="modal" id="settings-modal">
+  <div class="box wide">
+    <h3 style="margin-top:0">设置</h3>
+    <div class="muted" id="settings-path"></div>
+    <div class="settings-group">
+      <h4>处理默认值</h4>
+      <label for="set-profile">画面预设</label>
+      <select id="set-profile"><option value="slides">slides · 讲座/课程/PPT</option><option value="talk">talk · 路演/访谈/电视</option></select>
+      <label for="set-ocr-provider">画面文字识别（OCR）</label>
+      <select id="set-ocr-provider"><option value="auto">自动</option><option value="vision">Apple Vision（macOS）</option><option value="paddleocr">PaddleOCR</option></select>
+    </div>
+    <div class="settings-group">
+      <h4>语音识别</h4>
+      <label for="set-asr-provider">引擎</label>
+      <select id="set-asr-provider">
+        <option value="auto">自动：中文用 course2md Qwen3，其他语言用 Whisper turbo</option>
+        <option value="course2md">course2md Qwen3</option>
+        <option value="whisper">Whisper turbo（本机可用的后端）</option>
+        <option value="mlx-whisper">Whisper · MLX（Apple Silicon）</option>
+        <option value="faster-whisper">Whisper · faster-whisper</option>
+      </select>
+      <label for="set-asr-language">语言</label>
+      <select id="set-asr-language"><option value="auto">自动检测</option><option value="zh">中文（zh）</option><option value="en">英文（en）</option></select>
+      <label for="set-whisper-model">Whisper 模型</label>
+      <input id="set-whisper-model" type="text">
+      <label for="set-c2m-binary">course2md 可执行文件（留空：从 PATH 查找）</label>
+      <input id="set-c2m-binary" type="text" placeholder="/opt/homebrew/bin/course2md">
+      <label for="set-c2m-model">course2md 识别模型</label>
+      <select id="set-c2m-model"><option value="qwen3-1.7b">qwen3-1.7b（推荐）</option><option value="qwen3-0.6b">qwen3-0.6b（更快）</option></select>
+      <label for="set-c2m-backend">course2md --provider（留空：平台默认）</label>
+      <input id="set-c2m-backend" type="text" placeholder="coreml / gpu / cpu">
+      <label for="set-c2m-library">course2md 笔记目录（可选）</label>
+      <input id="set-c2m-library" type="text">
+      <div class="muted" id="set-asr-status" style="margin-top:6px"></div>
+    </div>
+    <div class="settings-group">
+      <h4>模型下载</h4>
+      <label for="set-hf-endpoint">下载源</label>
+      <select id="set-hf-endpoint"><option value="">Hugging Face（huggingface.co）</option><option value="https://hf-mirror.com">hf-mirror.com（国内镜像）</option></select>
+      <div class="muted" id="set-hf-env"></div>
+      <label class="check"><input type="checkbox" id="set-allow-downloads">缺少模型时直接下载，不再询问</label>
+    </div>
+    <div class="settings-group">
+      <h4>云端语义整理（实验功能）</h4>
+      <div class="settings-note">开启后，转写和画面文字（多模态模式下还有截图）会发送给你填写的服务商。默认关闭；只在导入或重新整理时勾选「模型整理」才会使用。</div>
+      <label for="set-enrich-backend">后端</label>
+      <select id="set-enrich-backend"><option value="none">不使用</option><option value="cloud">云端（OpenAI 兼容接口）</option><option value="local">本机服务（OpenAI 兼容接口）</option></select>
+      <label for="set-enrich-preset">预设</label>
+      <select id="set-enrich-preset"><option value="">自定义（未测试）</option></select>
+      <label for="set-enrich-base-url">base_url</label>
+      <input id="set-enrich-base-url" type="text" placeholder="https://…/v1">
+      <label for="set-enrich-model">模型</label>
+      <input id="set-enrich-model" type="text">
+      <label for="set-enrich-mode">输入</label>
+      <select id="set-enrich-mode"><option value="text">纯文本（转写+OCR）</option><option value="multimodal">图文多模态（含关键帧）</option></select>
+      <label for="set-key-env">API key 环境变量名</label>
+      <input id="set-key-env" type="text">
+      <label for="set-api-key">或直接粘贴 API key（只保存在本机，不会显示或写进项目）</label>
+      <input id="set-api-key" type="password" autocomplete="off" placeholder="留空则不修改">
+      <label class="check"><input type="checkbox" id="set-clear-key">删除已保存的 API key</label>
+      <div class="muted" id="set-key-status"></div>
+    </div>
+    <div class="actions">
+      <button class="action" id="settings-cancel" type="button">取消</button>
+      <button class="action primary" id="settings-save" type="button">保存</button>
+    </div>
+  </div>
 </div>
 
 <div class="modal" id="modal">
@@ -361,7 +446,7 @@ async function loadProjects() {
       </button>`).join('')
     : '<div class="muted">还没有项目。</div>';
   document.querySelectorAll('.project').forEach((button) => {
-    button.addEventListener('click', () => selectProject(button.dataset.name).catch((error) => alert(error.message)));
+    button.addEventListener('click', () => selectProject(button.dataset.name).catch((error) => notify(error.message)));
   });
 }
 
@@ -644,7 +729,7 @@ function wireSuggestions() {
         if (seq !== state.selectSeq) return;
         state.suggestions = payload;
         renderReadingView();
-      } catch (error) { alert(error.message); }
+      } catch (error) { notify(error.message); }
     });
   }
   document.querySelectorAll('#reading-view .suggest-select-safe').forEach((button) => {
@@ -657,14 +742,14 @@ function wireSuggestions() {
     button.addEventListener('click', async () => {
       const group = button.closest('.suggest-group');
       const ids = [...group.querySelectorAll('.suggest-check:checked')].map((box) => box.value);
-      if (!ids.length) { alert('先勾选要采纳的候选项。'); return; }
+      if (!ids.length) { notify('先勾选要采纳的候选项。', 'info'); return; }
       if (!confirm(`采纳这 ${ids.length} 条候选？文字会按勾选项修订，可稍后删除修订恢复。`)) return;
       try {
         const name = state.current;
         const seq = state.selectSeq;
         await api('/api/suggestions/accept', { method: 'POST', body: JSON.stringify({ name, ids }) });
         if (seq === state.selectSeq && await selectProject(name)) setTab('reading-view');
-      } catch (error) { alert(error.message); }
+      } catch (error) { notify(error.message); }
     });
   });
   document.querySelectorAll('#reading-view .suggest-reject').forEach((button) => {
@@ -675,7 +760,7 @@ function wireSuggestions() {
         if (seq !== state.selectSeq) return;
         state.suggestions = payload;
         renderReadingView();
-      } catch (error) { alert(error.message); }
+      } catch (error) { notify(error.message); }
     });
   });
 }
@@ -830,7 +915,7 @@ function renderReadingView() {
           });
         }
         await refreshReading();
-      } catch (error) { alert(error.message); }
+      } catch (error) { notify(error.message); }
     });
   });
   const starOnlyBox = $('reading-starred-only');
@@ -864,7 +949,7 @@ function renderReadingView() {
           body: JSON.stringify({ name: state.current, find, replace }),
         });
         if (batchStatus) batchStatus.textContent = `命中 ${res.count} 处`;
-      } catch (error) { alert(error.message); }
+      } catch (error) { notify(error.message); }
     });
   }
   if (batchApply) {
@@ -879,7 +964,7 @@ function renderReadingView() {
         state.lastBatchId = (res.result && res.result.batch_id) || null;
         if (batchStatus) batchStatus.textContent = `已替换 ${(res.result && res.result.applied) || 0} 处`;
         await refreshReading();
-      } catch (error) { alert(error.message); }
+      } catch (error) { notify(error.message); }
     });
   }
   if (batchUndo) {
@@ -894,7 +979,7 @@ function renderReadingView() {
         state.lastBatchId = null;
         if (batchStatus) batchStatus.textContent = `已撤销 ${res.removed || 0} 处`;
         await refreshReading();
-      } catch (error) { alert(error.message); }
+      } catch (error) { notify(error.message); }
     });
   }
   const scopeSelect = $('hd-ocr-scope');
@@ -915,7 +1000,7 @@ function renderReadingView() {
         state.jobs.unshift(payload.job);
         setTab('jobs');
         await pollJobs();
-      } catch (error) { alert(error.message); }
+      } catch (error) { notify(error.message); }
     });
   }
   document.querySelectorAll('#reading-view .section-hd-btn').forEach((button) => {
@@ -995,7 +1080,7 @@ function renderReadingView() {
       } catch (error) {
         button.disabled = false;
         button.textContent = origLabel;
-        alert(error.message);
+        notify(error.message);
       }
     });
   });
@@ -1032,7 +1117,7 @@ function renderReadingView() {
           notice.className = 'notice warn';
           notice.textContent = `高清帧未通过同一画面核对，已保留原缩略图：${error.message}`;
         } else {
-          alert(error.message);
+          notify(error.message);
         }
       }
     });
@@ -1091,7 +1176,12 @@ function renderJobs() {
       ${job.summary ? `<div class="muted">${esc(job.summary)}</div>` : ''}
       ${job.error ? `<div class="badge err">${esc(job.error)}</div>` : ''}
       ${['queued','running'].includes(job.status) ? `<button class="action cancel-job" data-id="${esc(job.id)}">取消</button>` : ''}
+      ${job.status === 'failed' && job.error_code === 'model_download_required' && job.download ? `<button class="action primary retry-job" data-id="${esc(job.id)}" data-download="1">下载 ${esc(job.download.model)}（${esc(job.download.size)}，来自 ${esc(job.download.source)}）并继续</button>` : ''}
+      ${['failed','cancelled'].includes(job.status) && job.error_code !== 'model_download_required' ? `<button class="action retry-job" data-id="${esc(job.id)}">重试</button>` : ''}
     </div>`).join('') : '<div class="muted">没有处理任务。</div>';
+  document.querySelectorAll('.retry-job').forEach((button) => {
+    button.addEventListener('click', () => retryJob(button.dataset.id, button.dataset.download === '1').catch((error) => notify(error.message)));
+  });
   document.querySelectorAll('.cancel-job').forEach((button) => {
     button.addEventListener('click', async () => {
       await api('/api/jobs/cancel', { method: 'POST', body: JSON.stringify({ id: button.dataset.id }) });
@@ -1261,7 +1351,7 @@ $('pin-project-btn').addEventListener('click', async () => {
     state.detail.pinned = res.meta.pinned;
     $('pin-project-btn').textContent = res.meta.pinned ? '已置顶' : '置顶';
     await loadProjects();
-  } catch (error) { alert(error.message); }
+  } catch (error) { notify(error.message); }
 });
 $('tag-project-btn').addEventListener('click', async () => {
   if (!state.current || !state.detail) return;
@@ -1276,7 +1366,7 @@ $('tag-project-btn').addEventListener('click', async () => {
     });
     state.detail.tags = res.meta.tags;
     await loadProjects();
-  } catch (error) { alert(error.message); }
+  } catch (error) { notify(error.message); }
 });
 async function runLibrarySearch() {
   const box = $('library-hits');
@@ -1315,12 +1405,12 @@ $('player').addEventListener('durationchange', () => {
     landSeek($('player'), target);
   }
 });
-$('modal-save').addEventListener('click', () => saveEdit().catch((error) => alert(error.message)));
-$('import-btn').addEventListener('click', () => importVideo().catch((error) => alert(error.message)));
-$('import-c2m-btn').addEventListener('click', () => importCourse2md().catch((error) => alert(error.message)));
+$('modal-save').addEventListener('click', () => saveEdit().catch((error) => notify(error.message)));
+$('import-btn').addEventListener('click', () => importVideo().catch((error) => notify(error.message)));
+$('import-c2m-btn').addEventListener('click', () => importCourse2md().catch((error) => notify(error.message)));
 $('mode-video-tab').addEventListener('click', () => setImportMode('video'));
-$('mode-c2m-tab').addEventListener('click', () => { setImportMode('c2m'); loadCourse2mdNotes().catch((error) => alert(error.message)); });
-$('c2m-refresh-btn').addEventListener('click', () => loadCourse2mdNotes().catch((error) => alert(error.message)));
+$('mode-c2m-tab').addEventListener('click', () => { setImportMode('c2m'); loadCourse2mdNotes().catch((error) => notify(error.message)); });
+$('c2m-refresh-btn').addEventListener('click', () => loadCourse2mdNotes().catch((error) => notify(error.message)));
 $('c2m-select').addEventListener('change', () => { if ($('c2m-select').value) $('c2m-note-dir').value = $('c2m-select').value; });
 $('text-source').addEventListener('change', syncTextSourceUI);
 $('do-transcribe').addEventListener('change', () => {
@@ -1333,8 +1423,8 @@ $('do-transcribe').addEventListener('change', () => {
   }
 });
 syncTextSourceUI();
-$('rebuild-btn').addEventListener('click', () => rebuild().catch((error) => alert(error.message)));
-$('refresh-btn').addEventListener('click', () => loadProjects().catch((error) => alert(error.message)));
+$('rebuild-btn').addEventListener('click', () => rebuild().catch((error) => notify(error.message)));
+$('refresh-btn').addEventListener('click', () => loadProjects().catch((error) => notify(error.message)));
 $('export-btn').addEventListener('click', async () => {
   try {
     const payload = await api('/api/export', { method: 'POST', body: JSON.stringify({ name: state.current }) });
@@ -1363,7 +1453,7 @@ $('export-btn').addEventListener('click', async () => {
         } catch (_) { btn.textContent = '请手动复制'; }
       });
     });
-  } catch (error) { alert(error.message); }
+  } catch (error) { notify(error.message); }
 });
 $('search').addEventListener('input', applySearch);
 document.querySelectorAll('.tab').forEach((tab) => tab.addEventListener('click', () => setTab(tab.dataset.tab)));
@@ -1440,9 +1530,132 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
+function notify(message, kind = 'error') {
+  const box = document.createElement('div');
+  box.className = `toast ${kind}`;
+  box.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+  const text = document.createElement('div');
+  text.textContent = message;
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.textContent = '×';
+  close.setAttribute('aria-label', '关闭');
+  close.addEventListener('click', () => box.remove());
+  box.append(text, close);
+  $('toasts').append(box);
+  setTimeout(() => box.remove(), kind === 'error' ? 12000 : 4000);
+}
+
+function applyCapabilities() {
+  const asr = (state.capabilities && state.capabilities.asr) || null;
+  if (!asr) return;
+  const hints = [];
+  const c2m = document.querySelector('#text-source option[value="asr:course2md"]');
+  if (c2m) {
+    c2m.disabled = !asr.course2md_ready;
+    c2m.textContent = `语音识别 · course2md Qwen3（中文推荐）${asr.course2md_ready ? '' : '（未安装）'}`;
+  }
+  const whisper = document.querySelector('#text-source option[value="asr:whisper"]');
+  if (whisper) {
+    whisper.disabled = !asr.whisper_backend;
+    whisper.textContent = `语音识别 · Whisper turbo${asr.whisper_backend ? '' : '（未安装）'}`;
+  }
+  if (!asr.course2md_ready) hints.push('中文推荐安装 course2md（Qwen3）：brew install mizorewww/tap/course2md，再运行 course2md models prepare。');
+  if (!asr.whisper_backend) hints.push("未安装 Whisper：python -m pip install 'mediagist[asr]'。");
+  else if (asr.whisper_model_cached === false) hints.push('Whisper 模型还没下载（约 1.6 GB），第一次使用时会先征求你的同意。');
+  $('asr-hint').textContent = hints.join(' ');
+  $('asr-hint').classList.toggle('hidden', !hints.length);
+}
+
+let settingsData = null;
+async function openSettings() {
+  settingsData = await api('/api/settings');
+  const v = settingsData.values;
+  $('settings-path').textContent = `保存到：${settingsData.config_path}（文件里的注释不会保留，原文件另存为 .bak）`;
+  $('set-profile').value = v.general.profile;
+  $('set-ocr-provider').value = v.ocr.provider;
+  $('set-asr-provider').value = v.transcribe.provider;
+  $('set-asr-language').value = ['auto','zh','en'].includes(v.transcribe.language) ? v.transcribe.language : 'auto';
+  $('set-whisper-model').value = v.transcribe.model;
+  $('set-c2m-binary').value = v.course2md.binary;
+  $('set-c2m-model').value = v.course2md.asr_model;
+  $('set-c2m-backend').value = v.course2md.asr_provider;
+  $('set-c2m-library').value = v.course2md.library_root;
+  $('set-hf-endpoint').value = settingsData.choices['downloads.hf_endpoint'].includes(v.downloads.hf_endpoint) ? v.downloads.hf_endpoint : '';
+  $('set-hf-env').textContent = settingsData.hf_endpoint_env ? `环境变量 HF_ENDPOINT=${settingsData.hf_endpoint_env} 已设置，优先于这里的选择。` : '';
+  $('set-allow-downloads').checked = !!v.downloads.allow_model_downloads;
+  $('set-enrich-backend').value = v.enrich.backend;
+  $('set-enrich-base-url').value = v.enrich.base_url;
+  $('set-enrich-model').value = v.enrich.model;
+  $('set-enrich-mode').value = v.enrich.input_mode;
+  $('set-key-env').value = v.enrich.api_key_env;
+  $('set-api-key').value = '';
+  $('set-clear-key').checked = false;
+  const preset = $('set-enrich-preset');
+  preset.innerHTML = '<option value="">自定义（未测试）</option>' + settingsData.cloud_presets
+    .map((item) => `<option value="${esc(item.id)}">${esc(item.label)}</option>`).join('');
+  const match = settingsData.cloud_presets.find((item) => item.base_url === v.enrich.base_url && item.model === v.enrich.model);
+  preset.value = match ? match.id : '';
+  const key = settingsData.api_key;
+  $('set-key-status').textContent = key.saved
+    ? `已保存一个 API key（${key.store}）。`
+    : (key.env_set ? `将使用环境变量 ${key.env_name}。` : '还没有 API key。');
+  const asr = (state.capabilities && state.capabilities.asr) || {};
+  $('set-asr-status').textContent = [
+    asr.course2md_ready ? `course2md ${asr.course2md_version} 可用` : `course2md 不可用${asr.course2md_error ? `：${asr.course2md_error}` : ''}`,
+    asr.whisper_backend ? `Whisper 后端：${asr.whisper_backend}` : 'Whisper 未安装',
+  ].join(' · ');
+  $('settings-modal').classList.add('open');
+}
+
+async function saveSettings() {
+  const values = {
+    general: { profile: $('set-profile').value },
+    ocr: { provider: $('set-ocr-provider').value },
+    transcribe: { provider: $('set-asr-provider').value, language: $('set-asr-language').value, model: $('set-whisper-model').value.trim() },
+    course2md: {
+      binary: $('set-c2m-binary').value.trim(), asr_model: $('set-c2m-model').value,
+      asr_provider: $('set-c2m-backend').value.trim(), library_root: $('set-c2m-library').value.trim(),
+    },
+    downloads: { hf_endpoint: $('set-hf-endpoint').value, allow_model_downloads: $('set-allow-downloads').checked },
+    enrich: {
+      backend: $('set-enrich-backend').value, base_url: $('set-enrich-base-url').value.trim(),
+      model: $('set-enrich-model').value.trim(), input_mode: $('set-enrich-mode').value,
+      api_key_env: $('set-key-env').value.trim() || 'MEDIAGIST_API_KEY',
+    },
+  };
+  const body = { values };
+  if ($('set-clear-key').checked) body.clear_api_key = true;
+  else if ($('set-api-key').value.trim()) body.api_key = $('set-api-key').value.trim();
+  await api('/api/settings', { method: 'POST', body: JSON.stringify(body) });
+  $('set-api-key').value = '';
+  $('settings-modal').classList.remove('open');
+  state.capabilities = await api('/api/capabilities').catch(() => state.capabilities);
+  applyCapabilities();
+  if (['slides','talk'].includes(values.general.profile)) $('profile').value = values.general.profile;
+  notify('设置已保存。', 'info');
+}
+
+$('settings-btn').addEventListener('click', () => openSettings().catch((error) => notify(error.message)));
+$('settings-cancel').addEventListener('click', () => { $('set-api-key').value = ''; $('settings-modal').classList.remove('open'); });
+$('settings-save').addEventListener('click', () => saveSettings().catch((error) => notify(error.message)));
+$('set-enrich-preset').addEventListener('change', () => {
+  const item = (settingsData && settingsData.cloud_presets || []).find((entry) => entry.id === $('set-enrich-preset').value);
+  if (!item) return;
+  $('set-enrich-backend').value = 'cloud';
+  $('set-enrich-base-url').value = item.base_url;
+  $('set-enrich-model').value = item.model;
+});
+
+async function retryJob(id, allowDownload) {
+  await api('/api/jobs/retry', { method: 'POST', body: JSON.stringify({ id, allow_download: allowDownload }) });
+  await pollJobs();
+}
+
 (async function init() {
   try {
     state.capabilities = await api('/api/capabilities').catch(() => null);
+    applyCapabilities();
     await loadProjects();
     if (state.projects.length) await selectProject(state.projects[0].name);
     await pollJobs();

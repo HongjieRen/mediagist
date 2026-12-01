@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
-from typing import Optional, cast
+from typing import Callable, Optional, TypeVar, cast
 
 import typer
 from rich.console import Console
@@ -50,6 +51,31 @@ def _project_config(project_dir: Path, path: Optional[Path]) -> Config:
             if hasattr(current, key):
                 setattr(current, key, value)
     return cfg
+
+
+T = TypeVar("T")
+YES_OPTION = typer.Option(False, "--yes", "-y", help="Download missing models without asking")
+
+
+def _with_download_consent(action: Callable[[], T], cfg: Config, yes: bool) -> T:
+    """Run *action*; if it needs a model download, ask once and run it again."""
+    from .downloads import ModelDownloadRequired
+
+    try:
+        return action()
+    except ModelDownloadRequired as exc:
+        info = exc.as_dict()
+        console.print(
+            f"[yellow]{info['engine']} needs the model {info['model']} "
+            f"({info['size']}) from {info['source']}.[/yellow]"
+        )
+        if not yes:
+            if not sys.stdin.isatty():
+                raise RuntimeError("not downloading without consent; re-run with --yes") from exc
+            if not typer.confirm("Download it now?", default=False):
+                raise RuntimeError("model download declined") from exc
+        cfg.downloads.allow_model_downloads = True
+        return action()
 
 
 def _handle(exc: Exception) -> None:
@@ -114,6 +140,9 @@ def models_status(
     from . import asr_course2md
 
     cfg = Config.load(config_file)
+    from .settings import apply_download_source
+
+    apply_download_source(cfg)
     c2m = asr_course2md.status(cfg)
     backend = transcribe_mod.whisper_backend()
     table = Table(title="Speech recognition engines")
@@ -125,12 +154,22 @@ def models_status(
         if c2m["ready"]
         else f"[yellow]unavailable[/yellow] ({c2m['error']})",
     )
-    table.add_row(
-        "Whisper turbo (other languages)",
-        f"[green]ready[/green] ({backend}, {cfg.transcribe.model})"
-        if backend
-        else "[yellow]not installed[/yellow] (python -m pip install 'mediagist[asr]')",
-    )
+    if backend:
+        from . import downloads
+
+        name = (
+            cfg.transcribe.model if backend == "mlx-whisper"
+            else transcribe_mod.faster_whisper_model_name(cfg.transcribe.model)
+        )
+        cached = downloads.whisper_cached(backend, name)
+        whisper_status = f"[green]ready[/green] ({backend}, {name}" + (
+            ", model cached)" if cached
+            else f", model not downloaded yet: {downloads.KNOWN_SIZES.get(name, 'size unknown')} "
+            f"from {downloads.hf_source()}, asked before first use)"
+        )
+    else:
+        whisper_status = "[yellow]not installed[/yellow] (python -m pip install 'mediagist[asr]')"
+    table.add_row("Whisper turbo (other languages)", whisper_status)
     console.print(table)
     console.print(
         "[dim]course2md downloads its model only with `course2md models prepare` "
@@ -213,6 +252,7 @@ def run(
     ),
     profile: Optional[str] = typer.Option(None, "--profile", help="slides (default) or talk"),
     force: bool = typer.Option(False, "--force", help="Allow rebuilding a directory made from another source"),
+    yes: bool = YES_OPTION,
 ) -> None:
     """Run every stage: evidence, transcript, OCR, notes, reading view, verify."""
     if subtitles is not None and asr not in {"auto", "none"}:
@@ -235,9 +275,12 @@ def run(
         ocr=ocr_flag, ocr_provider=ocr_provider, profile=profile, force=force,
     )
     try:
-        result = pipeline.run_pipeline(
-            video, out, cfg, options, enrich_provider=provider,
-            progress=lambda message: console.print(f"[cyan]▶[/cyan] {message}"),
+        result = _with_download_consent(
+            lambda: pipeline.run_pipeline(
+                video, out, cfg, options, enrich_provider=provider,
+                progress=lambda message: console.print(f"[cyan]▶[/cyan] {message}"),
+            ),
+            cfg, yes,
         )
     except Exception as exc:
         _handle(exc)
@@ -363,6 +406,7 @@ def transcribe(
     ),
     force: bool = typer.Option(False, "--force"),
     resume: bool = typer.Option(True, "--resume/--no-resume"),
+    yes: bool = YES_OPTION,
 ) -> None:
     """Transcribe the continuous audio into timestamped segments."""
     if from_subtitles is not None:
@@ -415,9 +459,12 @@ def transcribe(
     if language:
         cfg.transcribe.language = language
     try:
-        transcript = transcribe_mod.transcribe_project(
-            project_dir, cfg, force=force, resume=resume,
-            progress=lambda message: console.print(f"[dim]{message}[/dim]"),
+        transcript = _with_download_consent(
+            lambda: transcribe_mod.transcribe_project(
+                project_dir, cfg, force=force, resume=resume,
+                progress=lambda message: console.print(f"[dim]{message}[/dim]"),
+            ),
+            cfg, yes,
         )
     except Exception as exc:
         _handle(exc)

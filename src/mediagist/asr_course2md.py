@@ -6,8 +6,10 @@ original video, reads only the speech events from that timeline, and stores
 them as an ordinary ASR transcript.  Notes, summaries and screenshots made by
 course2md are discarded; the LLM stage is disabled with ``--no-llm``.
 
-Models are never downloaded unless ``[course2md].download_models`` is true; a
-missing model fails with the command that prepares it.
+Models are never downloaded until the user agrees: a ``model_required``
+exit becomes ``downloads.ModelDownloadRequired``, and ``--download-models`` is
+passed only after consent (or with ``[course2md].download_models`` /
+``[downloads].allow_model_downloads`` set).
 """
 
 from __future__ import annotations
@@ -144,7 +146,9 @@ class Course2mdAsr:
         self.version = probe_version(binary)
         self.model = model
         self.backend = cfg.course2md.asr_provider.strip()
-        self.download_models = bool(cfg.course2md.download_models)
+        self.download_models = bool(
+            cfg.course2md.download_models or cfg.downloads.allow_model_downloads
+        )
 
     def fingerprint_meta(self) -> dict[str, object]:
         return {
@@ -213,10 +217,14 @@ class Course2mdAsr:
             stderr = stderr_path.read_text(encoding="utf-8", errors="replace")
             if proc.returncode != 0:
                 missing = _model_required(stdout)
+                if missing is not None and not self.download_models:
+                    from .downloads import ModelDownloadRequired, hf_source
+
+                    raise ModelDownloadRequired("course2md", self.model, hf_source())
                 if missing is not None:
                     raise Course2mdError(
-                        f"course2md needs the {self.model} model ({missing}). Prepare it with "
-                        "`course2md models prepare`, or set [course2md].download_models = true"
+                        f"course2md could not get the {self.model} model ({missing}); "
+                        "try `course2md models prepare` to see why"
                     )
                 raise Course2mdError(
                     f"course2md exited {proc.returncode}: {_tail(stderr) or _tail(stdout)}"

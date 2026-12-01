@@ -22,7 +22,7 @@ import tempfile
 from pathlib import Path
 from typing import Callable, Protocol
 
-from . import asr_course2md
+from . import asr_course2md, downloads
 from . import audio as audio_mod
 from . import checkpoint, manifest, revisions
 from .config import Config
@@ -255,8 +255,10 @@ def _whisper(cfg: Config, language: str | None, backend: str | None = None) -> A
     chosen = backend or whisper_backend()
     options = default_mlx_whisper_options(language)
     if chosen == "mlx-whisper":
+        downloads.require_whisper(cfg, chosen, cfg.transcribe.model)
         return MlxWhisperProvider(cfg.transcribe.model, options=options)
     if chosen == "faster-whisper":
+        downloads.require_whisper(cfg, chosen, faster_whisper_model_name(cfg.transcribe.model))
         return FasterWhisperProvider(cfg.transcribe.model, options=options)
     raise TranscriptError(
         "no local Whisper backend is installed. Install the ASR extra with: "
@@ -563,6 +565,9 @@ def transcribe_project(
     evidence: EvidenceManifest = manifest.load(project_root)
     if evidence.audio is None:
         raise TranscriptError("manifest has no audio track; run `mediagist process` first")
+    from .settings import apply_download_source
+
+    apply_download_source(cfg)
 
     audio_path = project_root / evidence.audio.file
     if not audio_path.is_file():

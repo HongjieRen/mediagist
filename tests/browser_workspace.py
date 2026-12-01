@@ -100,7 +100,7 @@ if mode == "empty":
     )
     cfg.course2md.library_root = str(note.parent)
 serve.resolve_provider = lambda cfg, **kwargs: BrowserProvider(quote="第一段正确文字", uncertain=True)
-server = serve.Server(("127.0.0.1",0),serve.Handler,root,cfg)
+server = serve.Server(("127.0.0.1",0),serve.Handler,root,cfg,config_file=root.parent / f"{mode}-settings.toml")
 print(json.dumps({"url":f"http://127.0.0.1:{server.server_port}/?token={server.token}"}),flush=True)
 server.serve_forever()
 '''
@@ -109,7 +109,13 @@ server.serve_forever()
 def launch(root: Path, video: Path, mode: str):
     proc = subprocess.Popen(
         [str(ROOT / ".venv/bin/python"), "-B", "-u", "-c", SERVER, str(root), str(video), mode],
-        cwd=ROOT, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+        cwd=ROOT,
+        env={
+            **os.environ, "PYTHONDONTWRITEBYTECODE": "1",
+            # A saved API key must land in the test's temp dir, never the user's.
+            "XDG_CONFIG_HOME": str(root.parent / "user-config"),
+            "APPDATA": str(root.parent / "user-config"),
+        },
         stdout=subprocess.PIPE, text=True,
     )
     assert proc.stdout is not None
@@ -456,7 +462,7 @@ def main(browser_name="chrome"):
             page = browser.new_page(viewport={"width": 1280, "height": 900})
             page.goto(url)
             page.wait_for_function('document.getElementById("projects").textContent.includes("还没有项目")')
-            assert page.input_value("#profile") == "talk"
+            assert page.input_value("#profile") == "slides"
             page.fill("#video", str(video))
             page.select_option("#profile", "")
             page.select_option("#text-source", "subtitle")
@@ -497,6 +503,24 @@ def main(browser_name="chrome"):
             page.locator('.project[data-name="sample_2"]').click()
             page.wait_for_function('name => state.current === name && state.manifest && state.manifest.config.ocr.max_slides === 120', arg="sample_2")
             assert page.evaluate("state.manifest.config.ocr.max_slides") == 120
+
+            # Settings page: saved to the server's own config file, key never echoed back.
+            page.click("#settings-btn")
+            page.wait_for_function('document.getElementById("settings-modal").classList.contains("open")')
+            assert page.input_value("#set-profile") == "slides"
+            page.select_option("#set-hf-endpoint", "https://hf-mirror.com")
+            page.select_option("#set-enrich-preset", "kimi")
+            assert page.input_value("#set-enrich-backend") == "cloud"
+            page.fill("#set-api-key", "sk-browser-test")
+            page.click("#settings-save")
+            page.wait_for_function('document.getElementById("toasts").textContent.includes("设置已保存")')
+            saved = page.evaluate("api('/api/settings')")
+            assert saved["values"]["downloads"]["hf_endpoint"] == "https://hf-mirror.com"
+            assert saved["values"]["enrich"]["model"] == "Kimi Latest"
+            assert saved["api_key"]["saved"] is True and "sk-browser-test" not in json.dumps(saved)
+            settings_file = temp / "empty-settings.toml"
+            assert "hf-mirror.com" in settings_file.read_text(encoding="utf-8")
+            assert "sk-browser-test" not in settings_file.read_text(encoding="utf-8")
         finally:
             server.terminate()
             server.wait(timeout=5)

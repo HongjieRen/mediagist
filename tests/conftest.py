@@ -13,6 +13,19 @@ def _run(args: list[str]) -> None:
         raise RuntimeError(result.stderr[-2000:])
 
 
+@pytest.fixture(autouse=True)
+def _isolated_user_state(tmp_path_factory, monkeypatch):
+    """Keep the developer's saved API key, download host and model cache out of tests."""
+    config_home = tmp_path_factory.mktemp("user-config")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    monkeypatch.setenv("APPDATA", str(config_home))
+    monkeypatch.delenv("HF_ENDPOINT", raising=False)
+    from mediagist import downloads
+
+    # Tests never download; treat every Whisper model as already cached.
+    monkeypatch.setattr(downloads, "whisper_cached", lambda backend, model: True)
+
+
 @pytest.fixture(scope="session")
 def ffmpeg_available() -> bool:
     return shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None

@@ -290,9 +290,14 @@ def resolve_provider(
     if not cfg.enrich.model.strip():
         raise EnrichmentError("[enrich].model is required")
     api_key = os.environ.get(cfg.enrich.api_key_env) or None
+    if api_key is None:
+        from .settings import load_api_key
+
+        api_key = load_api_key()
     if backend == "cloud" and not api_key:
         raise EnrichmentError(
-            f"cloud backend needs an API key in ${cfg.enrich.api_key_env}"
+            f"cloud backend needs an API key in ${cfg.enrich.api_key_env} "
+            "or saved on the workspace settings page"
         )
     return OpenAICompatibleProvider(
         base_url=base_url,

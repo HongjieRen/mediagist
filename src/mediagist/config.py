@@ -112,6 +112,15 @@ class Course2mdConfig(Section):
     download_models: bool = False  # pass --download-models (fetches models on first use)
 
 
+class DownloadsConfig(Section):
+    # Model host for Hugging Face downloads (Whisper; course2md reads HF_ENDPOINT too).
+    # Empty = huggingface.co, or HF_ENDPOINT when it is already set; an
+    # existing HF_ENDPOINT always wins.  e.g. "https://hf-mirror.com".
+    hf_endpoint: str = ""
+    # true = download missing ASR models without asking first.
+    allow_model_downloads: bool = False
+
+
 class Config(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -125,6 +134,7 @@ class Config(BaseModel):
     reading: ReadingConfig = ReadingConfig()
     course2md: Course2mdConfig = Course2mdConfig()
     enrich: EnrichConfig = EnrichConfig()
+    downloads: DownloadsConfig = DownloadsConfig()
 
     def apply_profile(self, name: str) -> "Config":
         """Apply a preset for slide-heavy or talk/camera-heavy video.
@@ -153,16 +163,28 @@ class Config(BaseModel):
             return self
         raise ValueError(f"unknown profile {name!r}; expected slides or talk")
 
-    @classmethod
-    def load(cls, config_path: Path | None = None) -> "Config":
-        """Load config from TOML, falling back to defaults."""
+    @staticmethod
+    def search_paths(config_path: Path | None = None) -> list[Path]:
+        """Files `load` tries, in order; the first existing one is used."""
         paths: list[Path] = []
         if config_path:
             paths.append(config_path)
         paths.append(Path.home() / ".mediagist.toml")
         paths.append(Path("config.toml"))
+        return paths
 
-        for path in paths:
+    @classmethod
+    def source_path(cls, config_path: Path | None = None) -> Path | None:
+        """The file `load` reads, or None when it falls back to defaults."""
+        for path in cls.search_paths(config_path):
+            if path.exists():
+                return path
+        return None
+
+    @classmethod
+    def load(cls, config_path: Path | None = None) -> "Config":
+        """Load config from TOML, falling back to defaults."""
+        for path in cls.search_paths(config_path):
             if path.exists():
                 with path.open("rb") as handle:
                     data = tomllib.load(handle)

@@ -54,6 +54,8 @@ mediagist serve --root "/path/to/learning-projects" --course2md-root "/path/to/c
 6. 修订标题、摘要或转写；重新整理后修订仍在。支持项目置顶、标签筛选、跨项目全局搜索（含单元/转写/书签笔记），以及离线轻量 LaTeX 数学公式渲染（点击复制源码）。
 7. 导出带 Obsidian YAML frontmatter 的 Markdown 与支持页内搜索/倍速/高亮的离线 HTML（结果卡片展示全部 4 个文件并支持一键复制路径）。
 
+右上角「设置」可以改默认档位、识别引擎、course2md 路径、OCR 引擎、模型下载源（Hugging Face / hf-mirror.com）和云端整理（实验功能）。设置写入 `~/.mediagist.toml`（用 `-c` 启动时写入该文件）。直接粘贴的 API key 单独保存在 `~/.config/mediagist/secrets.toml`（权限 0600），不会写进项目或导出文件。缺少识别模型时不会自动下载：CLI 会先询问（`--yes` 跳过），工作台会显示「下载并继续」按钮。
+
 服务只监听本机，写操作需要本次启动生成的令牌。令牌不要发给别人。
 重新整理默认保留当前项目的模式，切换模式需确认。取消不会强杀正在执行的 ASR/OCR 或 HTTP 请求，但会在当前步骤/请求返回后停止后续调用与导出。
 

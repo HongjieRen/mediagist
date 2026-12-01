@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from mediagist import asr_course2md, checkpoint, transcribe
+from mediagist import asr_course2md, checkpoint, downloads, transcribe
 from mediagist.config import Config
 from mediagist.models import AudioInfo
 
@@ -165,14 +165,22 @@ def test_transcribe_project_runs_course2md_once_on_the_original_video(
     assert again.segments == transcript.segments
 
 
-def test_missing_model_names_the_prepare_command(
-    project: Path, fake_c2m: Path, monkeypatch
+def test_missing_model_asks_before_downloading(
+    project: Path, fake_c2m: Path, monkeypatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("FAKE_C2M_MODE", "model_required")
-    with pytest.raises(transcribe.TranscriptError, match="course2md models prepare"):
+    with pytest.raises(downloads.ModelDownloadRequired) as caught:
         transcribe.transcribe_project(project, _cfg(fake_c2m))
+    assert caught.value.as_dict()["model"] == "qwen3-1.7b"
+    assert "--download-models" not in _calls(tmp_path)[-1]
     assert checkpoint.load(project).stages["transcribe"].status == "failed"
     assert not (project / "transcript" / "transcript.json").exists()
+
+    cfg = _cfg(fake_c2m)
+    cfg.downloads.allow_model_downloads = True  # the user said yes
+    with pytest.raises(transcribe.TranscriptError, match="could not get the qwen3-1.7b model"):
+        transcribe.transcribe_project(project, cfg)
+    assert "--download-models" in _calls(tmp_path)[-1]
 
 
 def test_crash_reports_stderr(project: Path, fake_c2m: Path, monkeypatch) -> None:

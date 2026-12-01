@@ -24,7 +24,8 @@ from queue import Queue
 from typing import Any, BinaryIO
 
 from . import __version__, asr_course2md, export, knowledge, library, manifest, math_render, ocr as ocr_mod
-from . import pipeline
+from . import pipeline, settings as settings_mod
+from .downloads import ModelDownloadRequired
 from . import reading as reading_mod
 from . import revisions, transcribe as transcribe_mod, verify as verify_mod
 from .config import Config
@@ -33,6 +34,12 @@ from .importers import course2md as course2md_importer
 from .timeutil import ms_to_hms
 
 TOKEN_HEADER = "X-Mediagist-Token"
+# Keys the job runner adds; everything else is the job's original request.
+RUNTIME_KEYS = frozenset({
+    "id", "status", "stage", "created_at", "started_at", "finished_at", "error",
+    "error_code", "download", "traceback", "warnings", "summary", "cancel_requested",
+    "retry_of",
+})
 MAX_BODY = 1_000_000
 
 
@@ -104,6 +111,20 @@ class JobManager:
             self._save()
             return True
 
+    def retry(self, job_id: str, *, allow_download: bool = False) -> dict:
+        """Submit a finished-but-unsuccessful job again with the same request."""
+        with self.lock:
+            old = self.jobs.get(job_id)
+            if old is None:
+                raise ValueError(f"unknown job: {job_id}")
+            if old["status"] not in {"failed", "cancelled"}:
+                raise ValueError("only failed or cancelled jobs can be retried")
+            spec = {key: value for key, value in old.items() if key not in RUNTIME_KEYS}
+        spec["retry_of"] = job_id
+        if allow_download:
+            spec["allow_download"] = True
+        return self.submit(spec)
+
     def _update(self, job: dict, **changes: Any) -> None:
         with self.lock:
             job.update(changes)
@@ -140,6 +161,9 @@ class JobManager:
             ):
                 self._update(job, status="cancelled", stage="cancelled", finished_at=time.strftime("%Y-%m-%dT%H:%M:%S"))
             except Exception as exc:  # the job boundary must report, not crash
+                extra: dict[str, Any] = {}
+                if isinstance(exc, ModelDownloadRequired):
+                    extra = {"error_code": exc.code, "download": exc.as_dict()}
                 self._update(
                     job,
                     status="failed",
@@ -147,6 +171,7 @@ class JobManager:
                     stage=job.get("stage", "failed"),
                     finished_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
                     traceback=traceback.format_exc()[-2000:],
+                    **extra,
                 )
             finally:
                 self._active = None
@@ -154,6 +179,8 @@ class JobManager:
     def _run(self, job: dict) -> None:
         project_dir = Path(job["project"]).resolve()
         cfg = self.cfg.model_copy(deep=True)
+        if job.get("allow_download"):
+            cfg.downloads.allow_model_downloads = True
         if job.get("enrich_input_mode"):
             cfg.enrich.input_mode = job["enrich_input_mode"]
         provider = None
@@ -262,6 +289,19 @@ class JobManager:
             self._update(current, **changes)
 
 
+def _whisper_model_cached(cfg: Config) -> bool | None:
+    from . import downloads
+
+    backend = transcribe_mod.whisper_backend()
+    if backend is None:
+        return None
+    name = (
+        cfg.transcribe.model if backend == "mlx-whisper"
+        else transcribe_mod.faster_whisper_model_name(cfg.transcribe.model)
+    )
+    return downloads.whisper_cached(backend, name)
+
+
 def _validate_input_mode(value: Any) -> str | None:
     if value is None or value == "":
         return None
@@ -306,16 +346,14 @@ class Server(ThreadingHTTPServer):
         cfg: Config,
         *,
         course2md_root: Path | None = None,
+        config_file: Path | None = None,
     ) -> None:
         super().__init__(address, handler)
         self.root = root
         self.cfg = cfg
-        configured = course2md_root or (
-            Path(cfg.course2md.library_root).expanduser()
-            if cfg.course2md.library_root.strip()
-            else None
-        )
-        self.course2md_root = configured.resolve() if configured else None
+        self.config_file = config_file
+        self._course2md_flag = course2md_root
+        self.course2md_root = self._course2md_root(cfg)
         self.token = secrets.token_urlsafe(18)
         self.jobs = JobManager(root, cfg)
         webapp_text = (
@@ -327,6 +365,22 @@ class Server(ThreadingHTTPServer):
         self.webapp = webapp_text.encode("utf-8")
         self._locks_guard = threading.Lock()
         self._project_locks: dict[str, threading.Lock] = {}
+
+    def _course2md_root(self, cfg: Config) -> Path | None:
+        configured = self._course2md_flag or (
+            Path(cfg.course2md.library_root).expanduser()
+            if cfg.course2md.library_root.strip()
+            else None
+        )
+        return configured.resolve() if configured else None
+
+    def reload_config(self) -> None:
+        """Pick up saved settings; queued jobs copy the config when they start."""
+        cfg = Config.load(self.config_file)
+        settings_mod.apply_download_source(cfg)
+        self.cfg = cfg
+        self.jobs.cfg = cfg
+        self.course2md_root = self._course2md_root(cfg)
 
     def project_lock(self, project_dir: Path) -> threading.Lock:
         """One serial lock per project for suggestion/revision writes."""
@@ -476,13 +530,15 @@ class Handler(BaseHTTPRequestHandler):
                             "course2md_ready": c2m_status["ready"],
                             "course2md_version": c2m_status["version"],
                             "course2md_error": c2m_status["error"],
+                            "whisper_model_cached": _whisper_model_cached(self.server.cfg),
                         },
                         "ocr": {
                             "vision_available": vision_ok,
                             "paddleocr_available": paddle_ok,
                             "default_provider": default_ocr,
                         },
-                        "profiles": ["talk", "slides"],
+                        "profiles": ["slides", "talk"],
+                        "default_profile": self.server.cfg.profile,
                     }
                 )
                 return
@@ -609,6 +665,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/jobs":
                 self._json({"jobs": self.server.jobs.list()})
+                return
+            if path == "/api/settings":
+                self._json(settings_mod.read(self.server.cfg, self.server.config_file))
                 return
             if path == "/media/video":
                 self._serve_video(self._project(query.get("name", [""])[0]))
@@ -783,6 +842,26 @@ class Handler(BaseHTTPRequestHandler):
             if path in {"/api/jobs/cancel"}:
                 ok = self.server.jobs.cancel(str(payload.get("id", "")))
                 self._json({"cancelled": ok})
+                return
+            if path == "/api/jobs/retry":
+                job = self.server.jobs.retry(
+                    str(payload.get("id", "")),
+                    allow_download=payload.get("allow_download") is True,
+                )
+                self._json({"job": job})
+                return
+            if path == "/api/settings":
+                values = payload.get("values")
+                if values is not None:
+                    if not isinstance(values, dict):
+                        raise ValueError("values must be an object")
+                    settings_mod.save(values, self.server.config_file)
+                if payload.get("clear_api_key") is True:
+                    settings_mod.save_api_key(None)
+                elif isinstance(payload.get("api_key"), str) and payload["api_key"].strip():
+                    settings_mod.save_api_key(payload["api_key"])
+                self.server.reload_config()
+                self._json(settings_mod.read(self.server.cfg, self.server.config_file))
                 return
             if path == "/api/project/meta":
                 project_dir = self._project(payload.get("name", ""))
@@ -1013,7 +1092,11 @@ def run(
     root = root.expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
     cfg = Config.load(config_file)
-    server = Server((host, port), Handler, root, cfg, course2md_root=course2md_root)
+    settings_mod.apply_download_source(cfg)
+    server = Server(
+        (host, port), Handler, root, cfg,
+        course2md_root=course2md_root, config_file=config_file,
+    )
     url = f"http://{host}:{port}/?token={server.token}"
     print(f"mediagist workspace: {url}")
     print("keep this token private; the server stops when this process exits")

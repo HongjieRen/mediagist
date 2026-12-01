@@ -67,3 +67,11 @@ max_calls = 40             # request budget, includes HTTP retries; partial runs
 language = "zh"
 context_seconds = 15       # neighbor transcript shown per block so the model keeps the topic
 neighbor_chars = 1200      # quote checks still only accept text inside the block itself
+
+# Model downloads (Whisper from Hugging Face; course2md's Qwen3 model).
+# Nothing is downloaded until you agree: the CLI asks (--yes skips the
+# question), the workspace shows a "download and continue" button.
+# [downloads]
+# hf_endpoint = ""                 # "" = huggingface.co; "https://hf-mirror.com" for mainland China.
+#                                  # An HF_ENDPOINT environment variable always wins.
+# allow_model_downloads = false    # true = download missing models without asking
