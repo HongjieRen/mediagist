@@ -12,7 +12,7 @@
   - Windows；
   - GitHub Actions（CI 和发布工作流）；
   - 冻结回放（需要 Mac 上的原片路径）；
-  - 任何平台上的无缓存首装。
+  - 带模型的无缓存首装，以及 macOS、Windows 上的无缓存首装。Linux 上不带模型的部分已通过（见 ACCEPTANCE）。
 
 ## 1. 改写提交历史中的邮箱（公开之前，只做一次）
 
