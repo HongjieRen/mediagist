@@ -40,6 +40,7 @@ language = "auto"
 provider = "auto"          # auto | vision | paddleocr (auto uses paddleocr, falling back to vision on macOS)
 lang = "ch"
 max_slides = 0             # 0 = all; talk profile caps this at 120
+# ignore_lines = ["My Channel"]  # your own watermarks/logos; CCTV, "Thank you", "Contents" etc. are built in
 
 # [course2md]
 # library_root = ""        # optional published course2md notes folder for `mediagist serve`

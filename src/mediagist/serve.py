@@ -616,6 +616,7 @@ class Handler(BaseHTTPRequestHandler):
                         },
                         "profiles": ["slides", "talk"],
                         "default_profile": self.server.cfg.profile,
+                        "ocr_ignore_lines": sorted(self.server.cfg.ocr.ignored_lines()),
                     }
                 )
                 return

@@ -17,6 +17,7 @@ from typing import Callable, Literal
 
 from . import checkpoint, manifest, revisions
 from . import enrich as enrich_mod
+from .config import BUILTIN_OCR_IGNORE_LINES, normalize_ocr_line
 from .fingerprint import file_hash, stable_hash, stage_fingerprint
 from .models import (
     Chapter,
@@ -110,41 +111,16 @@ def _split_chapters(segments: list[TranscriptSegment]) -> list[list[TranscriptSe
     return chapters
 
 
-_NON_TITLE = {
-    "cmg",
-    "cctv",
-    "cctv1",
-    "央视",
-    "央视频",
-    "中央广播电视总台",
-    "中央广电",
-    "赢在ai",
-    "赢在ai+",
-    "赢在a+",
-    "大优须",
-    "致谢",
-    "感谢聆听",
-    "感谢观看",
-    "谢谢聆听",
-    "谢谢观看",
-    "thankyou",
-    "thankyouq&a",
-    "q&a",
-    "qa",
-    "目录",
-    "contents",
-    "agenda",
-}
+_NON_TITLE = frozenset(BUILTIN_OCR_IGNORE_LINES)
 
 
-def _title_candidate(text: str, limit: int = 40) -> str:
+def _title_candidate(text: str, limit: int = 40, ignore: frozenset[str] = _NON_TITLE) -> str:
     """Pick a plausible heading from OCR lines, rejecting station logos/labels."""
     for line in text.splitlines():
         cleaned = " ".join(line.split())
         if len(cleaned) < 4:
             continue
-        normalized = cleaned.lower().replace(" ", "").replace("·", "").replace("•", "")
-        if normalized in _NON_TITLE:
+        if normalize_ocr_line(cleaned) in ignore:
             continue
         if len(set(cleaned)) <= 2:
             continue
@@ -218,6 +194,7 @@ def _build_with_transcript(
     ocr: dict[str, dict],
     *,
     use_ocr_titles: bool,
+    ignore: frozenset[str] = _NON_TITLE,
 ) -> tuple[list[Chapter], list[KnowledgeUnit], list[Relation], list[QualityIssue]]:
     chapters: list[Chapter] = []
     units: list[KnowledgeUnit] = []
@@ -259,7 +236,7 @@ def _build_with_transcript(
                 slide = boundary_slide
                 slide_ocr = ocr.get(slide.slide_id, {})
                 ocr_text = str(slide_ocr.get("text", "")).strip()
-                ocr_title = _title_candidate(ocr_text) if use_ocr_titles else ""
+                ocr_title = _title_candidate(ocr_text, ignore=ignore) if use_ocr_titles else ""
                 title = ocr_title or f"画面 {ms_to_hms(block_start)}"
                 if title_origin == "time_range" and ocr_title:
                     chapter_title = ocr_title
@@ -470,6 +447,7 @@ def _build_without_transcript(
     ocr: dict[str, dict],
     *,
     use_ocr_titles: bool,
+    ignore: frozenset[str] = _NON_TITLE,
 ) -> tuple[list[Chapter], list[KnowledgeUnit], list[Relation], list[QualityIssue]]:
     quality = [
         QualityIssue(
@@ -497,7 +475,7 @@ def _build_without_transcript(
         )
 
         first_ocr = str(ocr.get(group[0].slide_id, {}).get("text", "")).strip()
-        first_title = _title_candidate(first_ocr) if use_ocr_titles else ""
+        first_title = _title_candidate(first_ocr, ignore=ignore) if use_ocr_titles else ""
         chapter_title = first_title or (
             f"{ms_to_hms(chapter_start)}–{ms_to_hms(chapter_end)}"
         )
@@ -516,7 +494,7 @@ def _build_without_transcript(
             ocr_payload = ocr.get(slide.slide_id, {})
             ocr_text = str(ocr_payload.get("text", "")).strip()
             title = (
-                _title_candidate(ocr_text) if use_ocr_titles else ""
+                _title_candidate(ocr_text, ignore=ignore) if use_ocr_titles else ""
             ) or f"画面 {ms_to_hms(slide.ts_ms)}"
             unit = KnowledgeUnit(
                 id=unit_id,
@@ -650,6 +628,9 @@ def build(
         "model": getattr(provider, "model", "") if provider is not None else "",
         "prompt": enrich_mod.PROMPT_VERSION if provider is not None else "skeleton-v4",
     }
+    ignore = cfg.ocr.ignored_lines()
+    if cfg.ocr.ignore_lines:  # only custom lists change the fingerprint
+        generator["ocr_ignore_lines"] = ", ".join(sorted(ignore - _NON_TITLE))
     if provider is not None:
         generator["matcher"] = enrich_mod.QUOTE_MATCHER
         generator["input_mode"] = cfg.enrich.input_mode
@@ -762,19 +743,19 @@ def build(
             # Chapters come from the deterministic evidence skeleton; the model
             # only supplies quote-verified knowledge points, attached by time.
             skeleton_chapters, _sk_units, _sk_relations, _sk_quality = _build_with_transcript(
-                evidence, transcript, ocr, use_ocr_titles=use_ocr_titles
+                evidence, transcript, ocr, use_ocr_titles=use_ocr_titles, ignore=ignore
             )
             chapters, relations = _attach_units_to_chapters(
                 skeleton_chapters, units, quality
             )
         elif transcript and transcript.segments:
             chapters, units, relations, structural = _build_with_transcript(
-                evidence, transcript, ocr, use_ocr_titles=use_ocr_titles
+                evidence, transcript, ocr, use_ocr_titles=use_ocr_titles, ignore=ignore
             )
             quality.extend(structural)
         else:
             chapters, units, relations, structural = _build_without_transcript(
-                evidence, ocr, use_ocr_titles=use_ocr_titles
+                evidence, ocr, use_ocr_titles=use_ocr_titles, ignore=ignore
             )
             quality.extend(structural)
         quality = [*ocr_quality, *quality]

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 try:
     import tomllib
@@ -60,10 +60,30 @@ class TranscribeConfig(Section):
     language: str = "auto"
 
 
+# OCR lines that never become a section title or count as slide content:
+# broadcaster watermarks and thank-you/contents pages.  Compared lowercased,
+# without spaces or "·"/"•".  [ocr].ignore_lines adds to these.
+BUILTIN_OCR_IGNORE_LINES = (
+    "cmg", "cctv", "cctv1", "央视", "央视频", "中央广播电视总台", "中央广电",
+    "致谢", "感谢聆听", "感谢观看", "谢谢聆听", "谢谢观看",
+    "thankyou", "thankyouq&a", "q&a", "qa", "目录", "contents", "agenda",
+)
+
+
+def normalize_ocr_line(text: str) -> str:
+    return "".join(text.split()).lower().replace("·", "").replace("•", "")
+
+
 class OcrConfig(Section):
     provider: str = "auto"
     lang: str = "ch"
     max_slides: int = 0  # 0 = all; talk profile caps expensive OCR
+    # Your own watermarks or program logos to skip, e.g. ["my channel"].
+    ignore_lines: list[str] = Field(default_factory=list)
+
+    def ignored_lines(self) -> frozenset[str]:
+        extra = (normalize_ocr_line(line) for line in self.ignore_lines)
+        return frozenset(BUILTIN_OCR_IGNORE_LINES) | frozenset(item for item in extra if item)
 
 
 class ReadingConfig(Section):

@@ -989,8 +989,10 @@ function segmentDetail(segment) {
 function isNoise(text) {
   const lines = String(text || '').split('\n').map((line) => line.trim()).filter(Boolean);
   if (!lines.length) return false;
-  const blocked = new Set(['cmg','cctv','央视','央视频','中央广播电视总台','中央广电','赢在ai','赢在ai+','赢在a+','大优须']);
-  return !lines.some((line) => line.length >= 4 && !blocked.has(line.toLowerCase().replace(/\s+/g, '')));
+  // Watermarks and thank-you/contents lines: built in plus [ocr].ignore_lines.
+  const ignored = new Set(state.capabilities?.ocr_ignore_lines || []);
+  const normalize = (line) => line.toLowerCase().replace(/[\s·•]+/g, '');
+  return !lines.some((line) => line.length >= 4 && !ignored.has(normalize(line)));
 }
 
 function renderVisual(visual) {
