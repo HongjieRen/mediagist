@@ -1199,7 +1199,7 @@ async function loadCourse2mdNotes() {
   box.classList.remove('hidden');
   const items = data.notes || [];
   sel.innerHTML = '<option value="">选择笔记（或下方手填路径）</option>' + items.map((n) => {
-    const dur = n.duration_ms ? ` · ${fmt(n.duration_ms)}` : '';
+    const dur = n.duration_ms ? ` · ${hms(n.duration_ms)}` : '';
     return `<option value="${esc(n.note_dir)}">${esc(n.title)} (${n.speech_count}段${dur})</option>`;
   }).join('');
 }
@@ -1319,7 +1319,7 @@ $('modal-save').addEventListener('click', () => saveEdit().catch((error) => aler
 $('import-btn').addEventListener('click', () => importVideo().catch((error) => alert(error.message)));
 $('import-c2m-btn').addEventListener('click', () => importCourse2md().catch((error) => alert(error.message)));
 $('mode-video-tab').addEventListener('click', () => setImportMode('video'));
-$('mode-c2m-tab').addEventListener('click', () => { setImportMode('c2m'); loadCourse2mdNotes().catch(() => {}); });
+$('mode-c2m-tab').addEventListener('click', () => { setImportMode('c2m'); loadCourse2mdNotes().catch((error) => alert(error.message)); });
 $('c2m-refresh-btn').addEventListener('click', () => loadCourse2mdNotes().catch((error) => alert(error.message)));
 $('c2m-select').addEventListener('change', () => { if ($('c2m-select').value) $('c2m-note-dir').value = $('c2m-select').value; });
 $('text-source').addEventListener('change', syncTextSourceUI);

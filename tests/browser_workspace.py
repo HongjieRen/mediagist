@@ -89,6 +89,16 @@ if mode == "reading":
     )
     checkpoint.atomic_write_json(root / "reading/transcript/transcript.json", transcript.model_dump(mode="json"))
     export_mod.export_reading(root / "reading")
+if mode == "empty":
+    note = root.parent / "c2m-library" / "lecture-note"
+    note.mkdir(parents=True)
+    (note / "manifest.json").write_text(json.dumps({"schema": 2, "task_id": "task-1"}), encoding="utf-8")
+    (note / "meta.json").write_text(json.dumps({"title": "示例课程笔记", "duration": 65.5}), encoding="utf-8")
+    (note / "timeline.jsonl").write_text(
+        json.dumps({"type": "speech", "start": 0.0, "end": 2.0, "text": "第一句"}, ensure_ascii=False) + "\\n",
+        encoding="utf-8",
+    )
+    cfg.course2md.library_root = str(note.parent)
 serve.resolve_provider = lambda cfg, **kwargs: BrowserProvider(quote="第一段正确文字", uncertain=True)
 server = serve.Server(("127.0.0.1",0),serve.Handler,root,cfg)
 print(json.dumps({"url":f"http://127.0.0.1:{server.server_port}/?token={server.token}"}),flush=True)
@@ -453,6 +463,11 @@ def main(browser_name="chrome"):
             page.wait_for_function('!document.getElementById("sub-opts").classList.contains("hidden")')
             page.click("#mode-c2m-tab")
             page.wait_for_function('!document.getElementById("import-c2m-panel").classList.contains("hidden")')
+            # The configured course2md library must list its note with a formatted duration.
+            page.wait_for_function('document.querySelectorAll("#c2m-select option").length === 2')
+            assert "示例课程笔记 (1段 · 00:01:05)" in page.inner_text("#c2m-select")
+            page.select_option("#c2m-select", index=1)
+            assert page.input_value("#c2m-note-dir").endswith("lecture-note")
             page.click("#mode-video-tab")
             page.select_option("#text-source", "none")
             assert not page.is_checked("#do-ocr")
