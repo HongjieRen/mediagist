@@ -52,6 +52,18 @@ step() {
   fi
 }
 
+# The tag, both version strings and the changelog must agree (release.yml checks it too).
+step version "$PY" -c "
+import re, sys
+init = re.search(r'__version__ = \"(.+)\"', open('src/mediagist/__init__.py').read()).group(1)
+changelog = open('CHANGELOG.md', encoding='utf-8').read()
+problems = []
+if init != '${VERSION}': problems.append(f'__init__ {init} != pyproject ${VERSION}')
+if '${TAG}' != 'v${VERSION}': problems.append('tag ${TAG} != v${VERSION}')
+if not re.search(r'^## ' + re.escape('${VERSION}') + r' \(\d{4}-\d{2}-\d{2}\)', changelog, re.M):
+    problems.append('CHANGELOG.md needs a dated section: ## ${VERSION} (YYYY-MM-DD)')
+print('\n'.join(problems) or 'ok'); sys.exit(1 if problems else 0)
+"
 step ruff    "$PY" -m ruff check src tests
 step mypy    "$PY" -m mypy src/mediagist --ignore-missing-imports
 step pytest  "$PY" -m pytest -q --cov=mediagist --cov-report=term
