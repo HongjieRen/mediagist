@@ -214,6 +214,7 @@ def test_provider_wrappers_without_model_download(monkeypatch, tmp_path: Path) -
     monkeypatch.setitem(sys.modules, "paddleocr", SimpleNamespace(PaddleOCR=lambda **kw: SimpleNamespace(
         predict=lambda path: [{"res": {"rec_texts": ["heading"], "rec_scores": [0.9], "rec_polys": []}}]
     )))
+    cfg.downloads.allow_model_downloads = True  # the fake PaddleOCR downloads nothing
     assert ocr.resolve_provider(cfg).read(tmp_path / "image")[0]["text"] == "heading"
     cfg.transcribe.provider = cfg.ocr.provider = "unsupported"
     with pytest.raises(transcribe.TranscriptError):

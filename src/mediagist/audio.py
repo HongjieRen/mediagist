@@ -38,6 +38,25 @@ def _ffmpeg(args: list[str], *, capture: bool = True) -> subprocess.CompletedPro
     return result
 
 
+def decode_mono_16k(path: Path) -> bytes:
+    """Raw little-endian float32 samples, mono at 16 kHz, decoded by ffmpeg.
+
+    faster-whisper's own decoder goes through PyAV, whose API changes break
+    it (PyAV 15 removed an argument it passes); ffmpeg is already required.
+    """
+    result = subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-i", str(path),
+            "-f", "f32le", "-ac", "1", "-ar", "16000", "pipe:1",
+        ],
+        capture_output=True,
+    )
+    if result.returncode != 0:
+        message = result.stderr.decode("utf-8", "replace").strip().splitlines()[-5:]
+        raise AudioError("ffmpeg failed: " + " | ".join(message))
+    return result.stdout
+
+
 def probe_duration_ms(path: Path) -> int:
     result = subprocess.run(
         [

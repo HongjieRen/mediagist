@@ -5,6 +5,8 @@ import sys
 import types
 from pathlib import Path
 
+import pytest
+
 from mediagist import ocr
 from mediagist.config import Config
 
@@ -27,20 +29,22 @@ def _fake_paddleocr(monkeypatch) -> type[_RecordingPaddle]:
 def test_default_provider_keeps_paddle_defaults(monkeypatch) -> None:
     recorder = _fake_paddleocr(monkeypatch)
     monkeypatch.setattr(ocr, "PADDLE_OPTIONS", {})
+    monkeypatch.setattr(ocr, "paddle_cpu_threads", lambda: 4)
     provider = ocr.PaddleOcrProvider("ch")
-    assert recorder.calls == [{"lang": "ch"}]
-    assert provider.options == {}
+    assert recorder.calls == [{"lang": "ch", "cpu_threads": 4}]
+    assert provider.options == {}  # threads are runtime only, never fingerprinted
 
 
 def test_provider_passes_pipeline_options(monkeypatch) -> None:
     recorder = _fake_paddleocr(monkeypatch)
     options = {"use_doc_unwarping": False, "use_textline_orientation": False}
     monkeypatch.setattr(ocr, "PADDLE_OPTIONS", options)
+    monkeypatch.setattr(ocr, "paddle_cpu_threads", lambda: 4)
     provider = ocr.PaddleOcrProvider("ch")
-    assert recorder.calls == [{"lang": "ch", **options}]
+    assert recorder.calls == [{"lang": "ch", "cpu_threads": 4, **options}]
     assert provider.options == options
     explicit = ocr.PaddleOcrProvider("en", {"use_doc_unwarping": True})
-    assert recorder.calls[-1] == {"lang": "en", "use_doc_unwarping": True}
+    assert recorder.calls[-1] == {"lang": "en", "cpu_threads": 4, "use_doc_unwarping": True}
     assert explicit.options == {"use_doc_unwarping": True}
 
 
@@ -88,3 +92,33 @@ def test_options_are_recorded_and_invalidate_previous_ocr(evidence_project: Path
     same = _OptionOcr(dict(options))
     ocr.ocr_project(root, Config(), provider=same)
     assert same.calls == 0
+
+
+def test_paddle_asks_before_its_first_model_download(monkeypatch, tmp_path) -> None:
+    from mediagist import downloads
+
+    recorder = _fake_paddleocr(monkeypatch)
+    monkeypatch.setenv("PADDLE_PDX_CACHE_HOME", str(tmp_path / "pdx"))
+    cfg = Config()
+    with pytest.raises(downloads.ModelDownloadRequired) as info:
+        ocr.PaddleOcrProvider("ch", cfg=cfg)
+    assert recorder.calls == []  # PaddleOCR was not constructed, so nothing downloaded
+    assert info.value.as_dict()["size"] == "about 200 MB"
+    cfg.downloads.allow_model_downloads = True
+    ocr.PaddleOcrProvider("ch", cfg=cfg)
+    assert len(recorder.calls) == 1
+    cached = tmp_path / "pdx" / "official_models" / "PP-OCRv5_server_det"
+    cached.mkdir(parents=True)
+    (cached / "inference.yml").write_text("x", encoding="utf-8")
+    ocr.PaddleOcrProvider("ch", cfg=Config())
+    assert len(recorder.calls) == 2
+
+
+def test_paddle_threads_never_exceed_the_cpus(monkeypatch) -> None:
+    monkeypatch.setattr(ocr.os, "sched_getaffinity", lambda pid: {0, 1, 2, 3}, raising=False)
+    assert ocr.paddle_cpu_threads() == 4
+    monkeypatch.setattr(ocr.os, "sched_getaffinity", lambda pid: set(range(64)), raising=False)
+    assert ocr.paddle_cpu_threads() == ocr.PADDLE_MAX_THREADS
+    monkeypatch.delattr(ocr.os, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(ocr.os, "cpu_count", lambda: None)
+    assert ocr.paddle_cpu_threads() == 1

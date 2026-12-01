@@ -20,8 +20,8 @@ published.
   - With `language = "auto"`, a 30-second sample decides the language first.
   - Projects made by 2.x still open and read as before. Running the pipeline again
     on one redoes every stage, because each stage's fingerprint includes the version.
-- **Models are no longer downloaded silently.** The CLI asks before the first
-  download (`--yes` skips the question, and non-interactive runs must pass it). The
+- **Models are no longer downloaded silently.** This covers the Whisper, course2md
+  and PaddleOCR models. The CLI asks before the first download (`--yes` skips the question, and non-interactive runs must pass it). The
   workspace waits for you to click "download and continue".
 - **The workspace import defaults to the `slides` profile**, as the CLI already did.
 - **Program logos are no longer ignored by default.** OCR lines that are never used
@@ -35,6 +35,8 @@ published.
   keeps its speech timeline.
 - Whisper turbo uses MLX on Apple Silicon and faster-whisper (`large-v3-turbo`) on
   Linux and Windows. The `asr` extra installs the right one for your platform.
+- faster-whisper gets its audio decoded by ffmpeg rather than PyAV, which broke it
+  on PyAV 15 and later.
 - Download source setting: Hugging Face or hf-mirror.com. `HF_ENDPOINT` takes
   precedence.
 - The detected language is saved with the project, so re-running a finished
@@ -84,6 +86,11 @@ published.
 
 ### Platforms and project
 
+- **PaddleOCR threads.** PaddleOCR never uses more threads than there are CPUs. Its
+  default of 10 crashed on a 4-core ARM Linux machine.
+- **Python 3.14.** PaddlePaddle has no 3.14 wheels yet, so on 3.14 the `ocr` extra
+  installs nothing instead of failing the install, and `doctor` says to use Python
+  3.13 for PaddleOCR.
 - **Windows portability.** Stored paths use `/` on every platform, and subprocess
   output is decoded as UTF-8.
 - **CI.** GitHub Actions runs lint, type checks for every platform and tests on
@@ -101,6 +108,6 @@ published.
 - Semantic (model-written) notes are experimental and have not been checked by a
   human.
 - The timestamp accuracy of Qwen3-ASR has not been measured yet.
-- A clean install has been tested only on Linux, and only without the speech and OCR
-  models. macOS, Windows and the model downloads have not been tested yet.
+- A clean install has been tested only on Linux (ARM), with and without the speech
+  and OCR models. macOS and Windows have not been tested yet.
 - The test suite has not run on Windows or in CI yet.

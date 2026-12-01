@@ -43,6 +43,9 @@ mediagist 按画面变化和讲话内容切分本地视频，生成阅读版：�
 在 Linux 和 Windows 上，如果你自己装好了 course2md（那里还需要 llama-server），`auto`
 也会对中文使用它；这种配置本项目不提供支持。
 
+各平台的测试情况：macOS 用真实讲座测过；Linux 做过无缓存首装，并实际跑过 Whisper 和
+PaddleOCR（ARM，Python 3.13）；Windows 只在 CI 里跑过自动测试，没有人工测过。
+
 需要 Python 3.10 或更新版本，以及 [ffmpeg](https://ffmpeg.org)。
 
 ## 安装
@@ -56,7 +59,9 @@ pipx install "mediagist[asr,ocr]"      # 或：uv tool install "mediagist[asr,oc
 
 可选组件：`asr` 安装 Whisper turbo（Apple Silicon 上用 MLX，其他平台用
 faster-whisper），`ocr` 安装 PaddleOCR，`terms` 增加基于拼音的术语建议。不装 `asr`
-也可以导入字幕文件；不装 `ocr`（且不在 macOS 上）时，画面只保留截图。
+也可以导入字幕文件；不装 `ocr`（且不在 macOS 上）时，画面只保留截图。PaddleOCR 还没有
+Python 3.14 的版本：在 3.14 上 `ocr` 组件什么也不装，需要 OCR 请用 Python 3.13
+（`pipx install --python python3.13 ...`）。
 
 ffmpeg：
 

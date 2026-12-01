@@ -1,8 +1,8 @@
-"""Ask before downloading speech models.
+"""Ask before downloading speech and OCR models.
 
 Whisper weights come from Hugging Face on first use (about 1.6 GB for the
-default turbo model); course2md's Qwen3-ASR model is 1-2.4 GB.  Neither is
-fetched until the user agrees: the CLI asks (``--yes`` skips the question),
+default turbo model); course2md's Qwen3-ASR model is 1-2.4 GB; PaddleOCR's
+pipeline models are about 200 MB.  None is fetched until the user agrees: the CLI asks (``--yes`` skips the question),
 the workspace shows a "download and continue" button, and
 ``[downloads].allow_model_downloads = true`` allows it permanently.
 """
@@ -14,6 +14,8 @@ from pathlib import Path
 
 from .config import Config
 
+PADDLE_MODELS = "PP-OCR pipeline"
+
 # Sizes are shown to the user before they agree; unknown models say so.
 KNOWN_SIZES = {
     "mlx-community/whisper-large-v3-turbo": "about 1.6 GB",
@@ -21,6 +23,7 @@ KNOWN_SIZES = {
     "turbo": "about 1.6 GB",
     "qwen3-1.7b": "1-2.4 GB depending on platform",
     "qwen3-0.6b": "up to about 1 GB",
+    PADDLE_MODELS: "about 200 MB",
 }
 
 
@@ -92,6 +95,33 @@ def whisper_cached(backend: str, model: str) -> bool:
         return True
     repo = model if backend == "mlx-whisper" else faster_whisper_repo(model)
     return hf_repo_cached(repo)
+
+
+def paddle_cache_dir() -> Path:
+    """Where PaddleX (used by PaddleOCR 3) keeps downloaded models."""
+    home = os.environ.get("PADDLE_PDX_CACHE_HOME")
+    return (Path(home) if home else Path.home() / ".paddlex") / "official_models"
+
+
+def paddle_models_cached() -> bool:
+    """True when any PaddleOCR model is cached.
+
+    Approximate on purpose: the model names change between PaddleOCR
+    releases, so this only catches the first download (about 200 MB); a later
+    small model for another language may still be fetched without asking.
+    """
+    try:
+        return any(entry.is_dir() and any(entry.iterdir()) for entry in paddle_cache_dir().iterdir())
+    except OSError:
+        return False
+
+
+def require_paddle(cfg: Config) -> None:
+    """Raise ModelDownloadRequired unless PaddleOCR models are cached or downloads are allowed."""
+    if cfg.downloads.allow_model_downloads or paddle_models_cached():
+        return
+    source = os.environ.get("PADDLE_PDX_MODEL_SOURCE") or "PaddleOCR's model hosts"
+    raise ModelDownloadRequired("PaddleOCR", PADDLE_MODELS, source)
 
 
 def require_whisper(cfg: Config, backend: str, model: str) -> None:

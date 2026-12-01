@@ -8,11 +8,12 @@ the command fails instead of inventing text.
 from __future__ import annotations
 
 import json
+import os
 from bisect import bisect_right
 from pathlib import Path
 from typing import Callable, Protocol
 
-from . import checkpoint, manifest, scenes
+from . import checkpoint, downloads, manifest, scenes
 from .config import Config
 from .fingerprint import file_hash, stable_hash, stage_fingerprint
 from .models import EvidenceManifest, QualityIssue, SlideInfo
@@ -44,11 +45,27 @@ class OcrProvider(Protocol):
 # in the OCR stage fingerprint, so results from different pipelines never mix.
 PADDLE_OPTIONS: dict[str, object] = {}
 
+# PaddleOCR's default is 10 inference threads.  More threads than CPUs crashed
+# Paddle Inference (SIGSEGV) on a 4-core aarch64 Linux host, so never ask for
+# more than this process may use.  Threads do not change the text read, so
+# this is not part of ``options`` or any fingerprint.
+PADDLE_MAX_THREADS = 10
+
+
+def paddle_cpu_threads() -> int:
+    try:
+        available = len(os.sched_getaffinity(0))  # type: ignore[attr-defined]
+    except (AttributeError, OSError):
+        available = os.cpu_count() or 1
+    return max(1, min(PADDLE_MAX_THREADS, available))
+
 
 class PaddleOcrProvider:
     name = "paddleocr"
 
-    def __init__(self, lang: str, options: dict[str, object] | None = None) -> None:
+    def __init__(
+        self, lang: str, options: dict[str, object] | None = None, *, cfg: Config | None = None,
+    ) -> None:
         try:
             from paddleocr import PaddleOCR
         except ImportError as exc:  # pragma: no cover - host dependent
@@ -56,9 +73,13 @@ class PaddleOcrProvider:
                 "paddleocr is not installed. Install it in an isolated environment "
                 "with: python -m pip install paddleocr"
             ) from exc
+        if cfg is not None:  # PaddleOCR(...) downloads its models on first use
+            downloads.require_paddle(cfg)
         self.lang = lang
         self.options = dict(PADDLE_OPTIONS if options is None else options)
-        self.engine = PaddleOCR(lang=lang, **self.options)
+        runtime: dict[str, object] = {"cpu_threads": paddle_cpu_threads()}
+        runtime.update(self.options)
+        self.engine = PaddleOCR(lang=lang, **runtime)
 
     def read(self, path: Path) -> list[dict]:
         raw = None
@@ -171,10 +192,10 @@ def resolve_provider(cfg: Config) -> OcrProvider:
 
         return AppleVisionOcrProvider(cfg.ocr.lang)
     if provider in {"paddleocr", "paddle"}:
-        return PaddleOcrProvider(cfg.ocr.lang)
+        return PaddleOcrProvider(cfg.ocr.lang, cfg=cfg)
     if provider == "auto":
         try:
-            return PaddleOcrProvider(cfg.ocr.lang)
+            return PaddleOcrProvider(cfg.ocr.lang, cfg=cfg)
         except OcrError:
             from .ocr_vision import AppleVisionOcrProvider, vision_available
 

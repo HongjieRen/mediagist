@@ -123,12 +123,28 @@ def checks(cfg: Config) -> list[dict[str, Any]]:
     paddle = _module("paddleocr")
     engines = [name for name, ok in (("Apple Vision", vision), ("PaddleOCR", paddle)) if ok]
     ocr_hint = "" if engines else "python -m pip install 'mediagist[ocr]'"
+    ocr_hint_zh = ocr_hint
+    if not engines and sys.version_info >= (3, 14):
+        # PaddlePaddle publishes no 3.14 wheels yet, so the ocr extra is empty here.
+        ocr_hint = (
+            "PaddleOCR needs Python 3.13 or earlier: "
+            "pipx install --python python3.13 'mediagist[asr,ocr]'"
+        )
+        ocr_hint_zh = (
+            "PaddleOCR 需要 Python 3.13 或更早版本："
+            "pipx install --python python3.13 'mediagist[asr,ocr]'"
+        )
+    ocr_detail = ", ".join(engines) if engines else "no OCR engine"
+    ocr_detail_zh = "、".join(engines) if engines else "没有 OCR 引擎"
+    if paddle and not downloads.paddle_models_cached():
+        size = downloads.KNOWN_SIZES[downloads.PADDLE_MODELS]
+        ocr_detail += f"; PaddleOCR models not downloaded yet ({size}, asked on first use)"
+        ocr_detail_zh += f"；PaddleOCR 模型还没下载（{size}，第一次使用时会先问你）"
     results.append(_check(
-        "ocr", "Slide text (OCR)", bool(engines),
-        ", ".join(engines) if engines else "no OCR engine",
+        "ocr", "Slide text (OCR)", bool(engines), ocr_detail,
         hint=ocr_hint,
         level="recommended",
-        zh=("画面文字（OCR）", "、".join(engines) if engines else "没有 OCR 引擎", ocr_hint),
+        zh=("画面文字（OCR）", ocr_detail_zh, ocr_hint_zh),
     ))
 
     backend_name = cfg.enrich.backend.strip().lower()

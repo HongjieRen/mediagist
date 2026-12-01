@@ -221,3 +221,13 @@ def test_job_warnings_known_to_the_workspace_match_the_server() -> None:
     assert len(keys) == 3
     for key in keys:
         assert key in flat, key
+
+
+def test_doctor_points_python_314_users_to_python_313_for_ocr(monkeypatch) -> None:
+    monkeypatch.setattr(doctor.sys, "version_info", (3, 14, 0))
+    monkeypatch.setattr(doctor.importlib.util, "find_spec", lambda name: None)
+    from mediagist import ocr_vision
+
+    monkeypatch.setattr(ocr_vision, "vision_available", lambda: False)
+    ocr = next(item for item in doctor.checks(Config()) if item["id"] == "ocr")
+    assert not ocr["ok"] and "python3.13" in ocr["hint"] and "python3.13" in ocr["hint_zh"]

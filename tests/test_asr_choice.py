@@ -181,16 +181,37 @@ def test_faster_whisper_wrapper_passes_zh_options(monkeypatch) -> None:
             return segments, SimpleNamespace(language="zh")
 
     monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=WhisperModel))
+    monkeypatch.setattr(transcribe, "_samples", lambda path: f"pcm:{path.name}")
     options = transcribe.default_mlx_whisper_options("zh")
     prov = transcribe.FasterWhisperProvider(Config().transcribe.model, options=options)
     assert calls == []  # the model loads on first use, not when the engine is chosen
     segments, language = prov.transcribe(Path("chunk.mp3"), "zh")
     assert calls[0]["model"] == "large-v3-turbo"
     assert segments == [{"start_ms": 250, "end_ms": 1500, "text": "你好"}] and language == "zh"
-    assert calls[-1]["language"] == "zh"
+    assert calls[-1]["language"] == "zh" and calls[-1]["audio"] == "pcm:chunk.mp3"
     assert calls[-1]["hallucination_silence_threshold"] == 2.0
     assert calls[-1]["word_timestamps"] is True
     assert prov.fingerprint_meta() == {"backend": "faster-whisper", "decode_options": options}
     assert prov.detect_language(Path("sample.wav")) == "zh"
     with pytest.raises(transcribe.TranscriptError, match="word_timestamps=True"):
         transcribe.FasterWhisperProvider("m", options={"hallucination_silence_threshold": 2.0})
+
+
+def test_faster_whisper_gets_ffmpeg_decoded_samples(tmp_path) -> None:
+    # faster-whisper's PyAV decoder breaks on new PyAV; mediagist decodes with ffmpeg.
+    import shutil
+    import subprocess
+
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("ffmpeg not installed")
+    wav = tmp_path / "tone.wav"
+    subprocess.run(
+        ["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.5",
+         "-ar", "44100", str(wav)],
+        check=True,
+    )
+    samples = transcribe._samples(wav)
+    assert samples.dtype.name == "float32" and abs(len(samples) - 8000) <= 160
+    assert 0.1 < float(abs(samples).max()) <= 1.0
+    with pytest.raises(transcribe.TranscriptError, match="could not decode"):
+        transcribe._samples(tmp_path / "missing.wav")

@@ -50,6 +50,10 @@ notes they can trust, rather than a general note-taking app.
 On Linux and Windows, `auto` also uses course2md for Chinese if you have installed it
 yourself (it needs llama-server there); that setup is not supported by this project.
 
+How each platform has been tested: macOS on real lectures; Linux with a clean install
+and real Whisper and PaddleOCR runs (ARM, Python 3.13); Windows only by the automated
+tests in CI, never by hand.
+
 Python 3.10 or newer and [ffmpeg](https://ffmpeg.org) are required.
 
 ## Install
@@ -64,7 +68,8 @@ to get the release candidate, or install from a clone: `pipx install ".[asr,ocr]
 Extras: `asr` installs Whisper turbo (MLX on Apple Silicon, faster-whisper elsewhere),
 `ocr` installs PaddleOCR, `terms` adds pinyin-based term suggestions. Without `asr`
 you can still import subtitle files; without `ocr` (and off macOS) slides are kept
-as images only.
+as images only. PaddleOCR has no Python 3.14 build yet: on 3.14 the `ocr` extra
+installs nothing, so use Python 3.13 for it (`pipx install --python python3.13 ...`).
 
 ffmpeg:
 

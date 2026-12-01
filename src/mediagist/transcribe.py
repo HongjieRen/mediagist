@@ -196,14 +196,14 @@ class FasterWhisperProvider:
         return meta
 
     def detect_language(self, sample: Path) -> str | None:
-        _, info = self._whisper.transcribe(str(sample), word_timestamps=False)
+        _, info = self._whisper.transcribe(_samples(sample), word_timestamps=False)
         return getattr(info, "language", None)
 
     def transcribe(self, path: Path, language: str | None) -> tuple[list[dict], str | None]:
         kwargs: dict[str, object] = {"word_timestamps": False, **self.options}
         if language:
             kwargs["language"] = language
-        returned, info = self._whisper.transcribe(str(path), **kwargs)
+        returned, info = self._whisper.transcribe(_samples(path), **kwargs)
         segments: list[dict] = []
         for segment in returned:
             text = str(segment.text).strip()
@@ -217,6 +217,17 @@ class FasterWhisperProvider:
                 }
             )
         return segments, getattr(info, "language", None)
+
+
+def _samples(path: Path) -> Any:
+    """16 kHz mono float32 samples for faster-whisper, decoded with ffmpeg."""
+    import numpy
+
+    try:
+        data = audio_mod.decode_mono_16k(path)
+    except audio_mod.AudioError as exc:
+        raise TranscriptError(f"could not decode {path.name}: {exc}") from exc
+    return numpy.frombuffer(data, dtype=numpy.float32)
 
 
 def _has_module(name: str) -> bool:

@@ -200,7 +200,7 @@ def test_resolve_provider_explicit_and_fallback(monkeypatch) -> None:
     sentinel_vision = object()
     sentinel_paddle = object()
     monkeypatch.setattr(ocr_vision, "AppleVisionOcrProvider", lambda lang: sentinel_vision)
-    monkeypatch.setattr(ocr_mod, "PaddleOcrProvider", lambda lang: sentinel_paddle)
+    monkeypatch.setattr(ocr_mod, "PaddleOcrProvider", lambda lang, **kw: sentinel_paddle)
 
     cfg.ocr.provider = "vision"
     assert ocr_mod.resolve_provider(cfg) is sentinel_vision
@@ -210,7 +210,7 @@ def test_resolve_provider_explicit_and_fallback(monkeypatch) -> None:
     assert ocr_mod.resolve_provider(cfg) is sentinel_paddle
 
     # Fallback to Apple Vision when paddleocr is unavailable on macOS.
-    def _missing_paddle(lang):
+    def _missing_paddle(lang, **kw):
         raise ocr_mod.OcrError("paddleocr is not installed")
 
     monkeypatch.setattr(ocr_mod, "PaddleOcrProvider", _missing_paddle)

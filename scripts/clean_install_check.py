@@ -5,7 +5,10 @@ model cache, then runs the user path and records each step:
 
     doctor -> run --subtitles -> re-run (resumes) -> run --asr none
     -> revisions replace -> export -> verify -> serve (/, /api/doctor)
+    [-> OCR asks before its model download, when PaddleOCR is installed]
     [-> run with real ASR and OCR, only with --allow-downloads]
+
+The first runs pass --no-ocr, so only the last one may download models.
 
 Examples (from the repo root; needs Python 3.10+ and ffmpeg on PATH):
 
@@ -186,12 +189,13 @@ def main(argv: list[str] | None = None) -> int:
 
     m = str(mediagist)
     runner.step("doctor", [m, "doctor"])
-    runner.step("run --subtitles", [m, "run", str(video), "-o", str(subs_out), "--subtitles", str(subtitles)])
+    subs_run = [m, "run", str(video), "-o", str(subs_out), "--subtitles", str(subtitles), "--no-ocr"]
+    runner.step("run --subtitles", subs_run)
     before = time.time()
-    runner.step("re-run resumes", [m, "run", str(video), "-o", str(subs_out), "--subtitles", str(subtitles)])
+    runner.step("re-run resumes", subs_run)
     if time.time() - before > 60:
         runner.record("re-run speed", False, "re-run took over 60 s; stages were not reused")
-    runner.step("run --asr none", [m, "run", str(video), "-o", str(none_out), "--asr", "none"])
+    runner.step("run --asr none", [m, "run", str(video), "-o", str(none_out), "--asr", "none", "--no-ocr"])
     if args.video is None:  # the synthetic subtitles contain this phrase
         runner.step("revisions replace", [m, "revisions", "replace", str(subs_out),
                                           "--find", "step size", "--replace", "learning rate"],
@@ -200,6 +204,12 @@ def main(argv: list[str] | None = None) -> int:
     runner.step("verify", [m, "verify", str(subs_out)], contains="verification passed")
     reading = subs_out / "knowledge" / "reading.html"
     runner.record("reading.html written", reading.is_file(), str(reading))
+    has_paddle = subprocess.run([str(python), "-c", "import paddleocr"], env=env,
+                                capture_output=True).returncode == 0
+    if has_paddle:  # no --yes and no terminal: must refuse instead of downloading
+        runner.step("OCR asks before downloading",
+                    [m, "run", str(video), "-o", str(none_out), "--asr", "none", "--ocr"],
+                    expect=1, contains="--yes")
     if args.allow_downloads:
         runner.step("run with ASR + OCR (downloads models)",
                     [m, "run", str(video), "-o", str(asr_out), "--ocr", "--yes"], timeout=7200)
@@ -209,6 +219,10 @@ def main(argv: list[str] | None = None) -> int:
         cache = home / "hf"
         runner.record("no model downloads", not cache.exists() or not any(cache.rglob("*")),
                       f"{cache} is empty")
+        paddle_cache = home / ".paddlex" / "official_models"
+        runner.record("no OCR model downloads",
+                      not paddle_cache.exists() or not any(paddle_cache.rglob("*")),
+                      f"{paddle_cache} is empty")
 
     failed = [item["step"] for item in runner.steps if not item["ok"]]
     summary = {
