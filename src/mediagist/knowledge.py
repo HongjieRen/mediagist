@@ -652,6 +652,7 @@ def build(
     }
     if provider is not None:
         generator["matcher"] = enrich_mod.QUOTE_MATCHER
+        generator["input_mode"] = cfg.enrich.input_mode
         generator["settings"] = stable_hash({
             "config": cfg.enrich.model_dump(),
             "base_url": getattr(provider, "base_url", ""),
@@ -729,13 +730,19 @@ def build(
             units = result.units
             coverage = result.coverage
             usage = result.usage
+            images_sent = usage.get("images_sent", 0)
+            mode_note = (
+                f"图文多模态，发送了 {images_sent} 张关键帧"
+                if images_sent > 0
+                else "纯文本：转写+OCR"
+            )
             quality.extend(result.quality)
             quality.append(
                 QualityIssue(
                     code="enrichment_model",
                     message=(
-                        f"知识点归纳由模型整理（{generator['model']}），"
-                        "每条均可展开原文核对逐字引文；模型归纳不等于事实核验"
+                        f"知识点归纳由模型整理（{generator['model']} · {mode_note}），"
+                        "每条均可展开原文或原图核对；模型归纳不等于事实核验"
                     ),
                     severity="info",
                 )

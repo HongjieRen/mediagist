@@ -1,4 +1,4 @@
-# mediagist 2.0
+# mediagist 2.1
 
 把长视频变成**简洁、可核对、可纠错**的图文学习手册。
 
@@ -8,7 +8,7 @@
 
 - **阅读版（`reading` / `export --reading-only`）**：不依赖大模型，按画面变化与语段切分，支持 `primary` / `shown` 按需高清 OCR、工作台内直接修订转写与 `terms suggest` 拼音同音术语纠错，导出交互式离线 `reading.html` 与带 YAML frontmatter 的 `reading.md`。
 - **证据整理版（skeleton）**：按时间和画面切分并生成结构化证据包，不生成语义摘要。
-- **语义整理版（enriched，`--enrich`）**：模型只做一件事——为证据块提取带逐字引文的具体知识点；引文必须在所引块原文中定位，定位不到候选直接丢弃并记录。**仅发送转写与本地 OCR 纯文本（不上传视频、音频或图片）**；推荐使用兼容 OpenAI 协议的云端大模型（已在 Kimi 5 组诊断与独立 holdout 片段上通过门禁），本地 7B/14B/32B 小中型模型仍不推荐用于正式语义归纳。
+- **语义整理版（enriched，`--enrich`）**：模型只做一件事——为证据块提取带逐字引文的具体知识点；引文必须在所引块原文中定位，定位不到候选直接丢弃并记录。**支持配置两种输入模式**：默认 `text`（**仅发送转写与本地 OCR 纯文本，不上传图片**），以及可选 `multimodal`（附带去重缩放后的关键帧截图，用于图表/公式/架构图，支持「画面读图」分级核验；若端点不支持图片会自动降级为纯文本并提示）。推荐使用兼容 OpenAI 协议的云端大模型，本地 7B/14B/32B 小中型模型仍不推荐用于正式语义归纳。
 
 ## 与 course2md 的分工与定位
 
@@ -21,7 +21,7 @@
 
 ## 快速开始
 
-macOS arm64 / Chrome 本地证据整理与云端纯文本语义整理版：当前正式版门禁与构件信息见 [2.0.0 正式版门禁](docs/ACCEPTANCE.md#200-正式版门禁)（历史版本说明保留在同文档）。以下 editable 安装面向源码开发。
+macOS arm64 / Chrome 本地证据整理与云端语义整理版：当前正式版门禁与构件信息见 [2.1.0 正式版门禁](docs/ACCEPTANCE.md#210-正式版门禁)（历史版本说明保留在同文档）。以下 editable 安装面向源码开发。
 
 在项目根目录运行。需要 Python 3.10+，并确保 `ffmpeg` 和 `ffprobe` 在 `PATH` 上。
 
@@ -75,7 +75,8 @@ mediagist ocr out/ --reading-hd --scope shown --provider vision  # 覆盖全部�
 mediagist ocr out/ --at-ms 840533          # 单张按需高清帧提取 + OCR
 mediagist ocr out/ --provider vision       # macOS 内置 Apple Vision OCR（零下载、快 25-31 倍）
 mediagist knowledge out/                    # 证据整理版
-mediagist knowledge out/ --enrich           # 语义整理版（需配置模型）
+mediagist knowledge out/ --enrich           # 语义整理版（默认纯文本）
+mediagist knowledge out/ --enrich --input-mode multimodal  # 图文多模态（含关键帧）
 mediagist export out/                       # 知识页 + 阅读版
 mediagist export out/ --reading-only        # 只重建阅读版，不需要知识包
 mediagist terms suggest out/                # OCR 术语候选（需 pypinyin）
@@ -96,6 +97,9 @@ backend = "cloud"          # none | local | cloud
 base_url = "https://api.example.com/v1"  # cloud 必填；local 默认 http://127.0.0.1:8080/v1
 model = "your-model"
 api_key_env = "MEDIAGIST_API_KEY"
+input_mode = "text"        # text（仅转写+OCR，默认）| multimodal（含去重关键帧）
+max_images_per_call = 8    # multimodal 单次请求最多附带张数（超出均匀抽样）
+max_image_px = 1280        # multimodal 截图长边缩放上限
 block_seconds = 60         # 按分钟分块以保留每分钟 slides[:4] 画面
 block_chars = 4000
 max_blocks_per_call = 6    # 单次请求打包多块，提供跨块上下文
@@ -249,7 +253,7 @@ python3 tests/browser_workspace.py --browser firefox
 python3 tests/browser_workspace.py --browser webkit
 ```
 
-当前 `2.0.0` 正式版 macOS 回归：见 [2.0.0 正式版门禁](docs/ACCEPTANCE.md#200-正式版门禁)。测试覆盖：
+当前 `2.1.0` 正式版 macOS 回归：见 [2.1.0 正式版门禁](docs/ACCEPTANCE.md#210-正式版门禁)。测试覆盖：
 
 - 时间线、重复/跨章节画面、延迟音轨；
 - 缓存内容变更、损坏产物、旧源隔离；

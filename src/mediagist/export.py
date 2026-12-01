@@ -99,7 +99,7 @@ def _unit_images(
         )
         if slide is None or any(existing.slide_id == slide.slide_id for _, existing in seen):
             continue
-        if _is_noise(ocr.get(slide.slide_id, "")):
+        if ref.note != "visual" and _is_noise(ocr.get(slide.slide_id, "")):
             continue
         seen.append((ref, slide))
         if len(seen) >= limit:
@@ -131,7 +131,16 @@ def export_markdown(project_root: Path) -> Path:
     )
     lines.append("")
     if package.usage:
-        lines.append(f"> 模型请求 {package.usage.get('calls', 0)} 次（含重试）；输入 {package.usage.get('input_chars', 0)} 字符，非计费 token 数")
+        images_sent = package.usage.get("images_sent", 0)
+        input_label = (
+            f" · 图文多模态（发送 {images_sent} 张画面）"
+            if images_sent
+            else " · 纯文本"
+        )
+        lines.append(
+            f"> 模型请求 {package.usage.get('calls', 0)} 次（含重试）；"
+            f"输入 {package.usage.get('input_chars', 0)} 字符，非计费 token 数{input_label}"
+        )
         lines.append("")
     for issue in package.quality:
         if issue.severity in {"warning", "error"}:
@@ -190,9 +199,12 @@ def export_markdown(project_root: Path) -> Path:
             if unit is None:
                 continue
             start = _ref_time(unit.evidence[0]) if unit.evidence else chapter.start_ms
+            has_visual = any(ref.note == "visual" for ref in unit.evidence)
             badge = " · 人工修订" if unit.user_edited else (
                 " · 模型归纳" if unit.origin == "model" else ""
             )
+            if has_visual:
+                badge += " · 画面读图"
             lines.append(f"### {unit.title}{badge}")
             lines.append("")
             lines.append(
@@ -278,10 +290,17 @@ def _unit_detail(
 ) -> str:
     parts: list[str] = []
     quotes = list(dict.fromkeys(
-        quote for quote in (ref.quote for ref in unit.evidence) if quote
+        ref.quote for ref in unit.evidence if ref.quote and ref.note != "visual"
     ))
     if quotes:
         parts.append("【逐字引文】\n" + "\n".join(quotes))
+    visual_notes = list(dict.fromkeys(
+        f"[{ref.ref_id}] {ref.quote}"
+        for ref in unit.evidence
+        if ref.quote and ref.note == "visual"
+    ))
+    if visual_notes:
+        parts.append("【画面读图】\n" + "\n".join(visual_notes))
     text = _unit_transcript(unit, segments)
     if text:
         parts.append(f"【演讲原文】\n{text}")
@@ -435,6 +454,8 @@ def _render_unit(
         badge = "<span class='badge user'>人工修订</span>"
     elif unit.origin == "model":
         badge = "<span class='badge model'>模型归纳</span>"
+    if any(ref.note == "visual" for ref in unit.evidence):
+        badge += "<span class='badge visual'>画面读图</span>"
     if unit.status != "supported":
         label = "待核对" if unit.status == "uncertain" else "缺少支持"
         badge += f"<span class='badge warn'>{label}</span>"
@@ -630,6 +651,7 @@ main {{ padding:28px clamp(16px,4vw,48px) 80px; max-width:980px; }}
 .summary {{ margin:6px 0 10px; }}
 .badge {{ font-size:11px; font-weight:400; border-radius:999px; padding:2px 8px; vertical-align:middle; }}
 .badge.model {{ background:#eef2f8; color:#3c5a7a; }}
+.badge.visual {{ background:#eef5f0; color:#1f6f50; }}
 .badge.user {{ background:#e4efe9; color:var(--accent); }}
 .badge.warn {{ background:#fff4d8; color:#8a5a00; }}
 .detail, .thesis {{ white-space:pre-wrap; }}

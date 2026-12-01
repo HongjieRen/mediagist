@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -103,6 +104,9 @@ class EnrichConfig(Section):
     max_blocks: int = 0
     max_calls: int = 40
     language: str = "zh"
+    input_mode: Literal["text", "multimodal"] = "text"
+    max_images_per_call: int = 8
+    max_image_px: int = 1280
     # Neighboring transcript context handed to the model alongside each block.
     # Context only disambiguates the topic; quotes must come from the block itself.
     context_seconds: int = 15

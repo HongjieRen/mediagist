@@ -489,6 +489,9 @@ def knowledge_cmd(
     model: Optional[str] = typer.Option(None, "--model"),
     base_url: Optional[str] = typer.Option(None, "--base-url"),
     max_calls: Optional[int] = typer.Option(None, "--max-calls"),
+    input_mode: Optional[str] = typer.Option(
+        None, "--input-mode", help="text (transcript+OCR) or multimodal (with keyframe images)"
+    ),
     force: bool = typer.Option(False, "--force"),
 ) -> None:
     """Build the study manual: evidence-only skeleton, or model-enriched chapters."""
@@ -501,6 +504,12 @@ def knowledge_cmd(
         cfg.enrich.base_url = base_url
     if max_calls is not None:
         cfg.enrich.max_calls = max_calls
+    if input_mode is not None:
+        normalized = input_mode.strip().lower()
+        if normalized not in {"text", "multimodal"}:
+            _handle(ValueError(f"invalid --input-mode {input_mode!r}; expected text or multimodal"))
+            return
+        cfg.enrich.input_mode = normalized  # type: ignore[assignment]
     provider = None
     if enrich:
         try:

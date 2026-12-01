@@ -41,6 +41,7 @@ video { width:100%; max-height:40vh; background:#000; border-radius:10px; }
 .muted { color:var(--muted); font-size:13px; }
 .badge { font-size:11px; font-weight:400; border-radius:999px; padding:2px 8px; vertical-align:middle; }
 .badge.model { background:#eef2f8; color:#3c5a7a; }
+.badge.visual { background:#eef5f0; color:#1f6f50; }
 .badge.user { background:#e4efe9; color:var(--accent); }
 .badge.warn { background:#fff4d8; color:#8a5a00; }
 .badge.err { background:#fde8e8; color:#a32222; }
@@ -141,6 +142,10 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
       <label class="check" style="display:none"><input type="checkbox" id="do-transcribe" checked>语音转写（本地）</label>
       <label class="check"><input type="checkbox" id="do-ocr">画面文字识别</label>
       <label class="check"><input type="checkbox" id="do-enrich">模型整理成章节</label>
+      <select id="do-enrich-mode" class="hidden" aria-label="模型输入模式">
+        <option value="text" selected>纯文本（转写+OCR）</option>
+        <option value="multimodal">图文多模态（含关键帧）</option>
+      </select>
       <button class="action primary" id="import-btn" style="width:100%">开始处理</button>
     </div>
     <div id="import-c2m-panel" class="hidden">
@@ -161,6 +166,10 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
       </select>
       <label class="check"><input type="checkbox" id="c2m-ocr">画面文字识别</label>
       <label class="check"><input type="checkbox" id="c2m-enrich">模型整理成章节</label>
+      <select id="c2m-enrich-mode" class="hidden" aria-label="course2md 模型输入模式">
+        <option value="text" selected>纯文本（转写+OCR）</option>
+        <option value="multimodal">图文多模态（含关键帧）</option>
+      </select>
       <button class="action primary" id="import-c2m-btn" style="width:100%">导入 course2md 笔记</button>
     </div>
     <div class="sub" style="margin-top:10px">模型后端在配置文件 [enrich] 中设置；未配置时只生成证据整理版。</div>
@@ -170,6 +179,7 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
       <h2 id="title">选择一个项目</h2>
       <button class="action" id="refresh-btn">刷新</button>
       <select id="rebuild-mode" aria-label="整理模式" disabled><option value="skeleton">证据整理版</option><option value="enriched">语义整理版</option></select>
+      <select id="enrich-input-mode" aria-label="模型输入模式" class="hidden" disabled><option value="text">纯文本</option><option value="multimodal">图文多模态</option></select>
       <button class="action" id="rebuild-btn" disabled>重新整理</button>
       <button class="action" id="export-btn" disabled>导出</button>
       <span id="quality"></span>
@@ -368,6 +378,8 @@ async function selectProject(name) {
   state.suggestions = suggestionPayload;
   $('rebuild-mode').value = state.knowledge?.mode || 'skeleton';
   $('rebuild-mode').disabled = false;
+  $('enrich-input-mode').value = state.knowledge?.generator?.input_mode || 'text';
+  syncRebuildInputMode();
   if (knowledgePayload.stale) {
     $('quality').insertAdjacentHTML('afterbegin', '<span class="badge warn">内容已过期，请重新整理</span> ');
   }
@@ -394,8 +406,10 @@ function renderReader() {
   const units = new Map((pkg.units || []).map((unit) => [unit.id, unit]));
   const parts = [];
   if (pkg.coverage?.blocks_total) {
+    const imgCount = pkg.usage?.images_sent || 0;
+    const modeNote = imgCount > 0 ? `图文多模态（${imgCount} 张图）` : '纯文本';
     parts.push(`<p class="muted">正文引用证据块 ${pkg.coverage.blocks_used}/${pkg.coverage.blocks_total}（不代表重点完整率）
-      ${pkg.usage?.calls ? ` · ${esc(pkg.generator?.model || '')} · ${pkg.usage.calls} 次请求（含重试）` : ''}</p>`);
+      ${pkg.usage?.calls ? ` · ${esc(pkg.generator?.model || '')} · ${modeNote} · ${pkg.usage.calls} 次请求（含重试）` : ''}</p>`);
   }
   if (pkg.overview) {
     const overview = pkg.overview;
@@ -412,14 +426,16 @@ function renderReader() {
       const unit = units.get(unitId);
       if (!unit) return '';
       const start = unit.evidence?.[0]?.start_ms ?? chapter.start_ms;
-      const badge = unit.user_edited ? '<span class="badge user">人工修订</span>'
-        : unit.origin === 'model' ? '<span class="badge model">模型归纳</span>' : '';
+      const hasVisual = (unit.evidence || []).some((ref) => ref.note === 'visual');
+      const badge = (unit.user_edited ? '<span class="badge user">人工修订</span>'
+        : unit.origin === 'model' ? '<span class="badge model">模型归纳</span>' : '')
+        + (hasVisual ? '<span class="badge visual">画面读图</span>' : '');
       const status = unit.status === 'uncertain' ? '<span class="badge warn">待核对</span>'
         : unit.status === 'unsupported' ? '<span class="badge err">缺少支持</span>' : '';
       const imageList = (unit.evidence || []).filter((ref) => ref.kind === 'slide')
         .filter((ref, index, refs) => refs.findIndex((r) => r.ref_id === ref.ref_id) === index)
         .map((ref) => ({slide: slides.get(ref.ref_id), ref})).filter(({slide}) => slide)
-        .filter(({slide}) => !isNoise(state.ocr[slide.slide_id] || ''))
+        .filter(({slide, ref}) => ref.note === 'visual' || !isNoise(state.ocr[slide.slide_id] || ''))
         .slice(0, 2);
       const imageHtml = imageList.map(({slide, ref}) => `<figure><img loading="lazy" alt="${esc(slide.slide_id)}" src="/media/slide?name=${encodeURIComponent(state.current)}&file=${encodeURIComponent(slide.file)}&token=${encodeURIComponent(token)}"><figcaption>${esc(hms(ref.start_ms))}</figcaption></figure>`).join('');
       const sourceCard = pkg.mode === 'skeleton' && unit.type === 'source_section'
@@ -448,8 +464,9 @@ function renderReader() {
         .map((ref) => segments.get(ref.ref_id)).filter(Boolean)
         .map(segmentDetail).join('\n');
       const ocr = [...new Set((unit.evidence || []).filter((ref) => ref.kind === 'slide').map((ref) => state.ocr[ref.ref_id]).filter(Boolean))].join('\n');
-      const quotes = [...new Set((unit.evidence || []).filter((ref) => ref.quote).map((ref) => ref.quote))];
-      const detail = [transcript ? `【演讲原文】\n${transcript}` : '', ocr ? `【画面文字】\n${ocr}` : ''].filter(Boolean).join('\n\n');
+      const quotes = [...new Set((unit.evidence || []).filter((ref) => ref.quote && ref.note !== 'visual').map((ref) => ref.quote))];
+      const visualNotes = [...new Set((unit.evidence || []).filter((ref) => ref.quote && ref.note === 'visual').map((ref) => `[${ref.ref_id}] ${ref.quote}`))];
+      const detail = [transcript ? `【演讲原文】\n${transcript}` : '', visualNotes.length ? `【画面读图】\n${visualNotes.join('\n')}` : '', ocr ? `【画面文字】\n${ocr}` : ''].filter(Boolean).join('\n\n');
       return `<article class="card unit">
         <div class="row"><h3>${esc(unit.title)} ${badge} ${status}</h3>
           <div class="tools">
@@ -1076,11 +1093,19 @@ async function saveEdit() {
   }
 }
 
+function syncRebuildInputMode() {
+  const show = $('rebuild-mode').value === 'enriched';
+  $('enrich-input-mode').classList.toggle('hidden', !show);
+  $('enrich-input-mode').disabled = !show || $('rebuild-mode').disabled;
+}
+
 async function rebuild() {
   const mode = $('rebuild-mode').value;
   if (state.knowledge && state.knowledge.mode !== mode && !confirm('这会切换当前项目的整理模式，确认继续？')) return;
   const enrich = mode === 'enriched';
-  const payload = await api('/api/rebuild', { method: 'POST', body: JSON.stringify({ name: state.current, enrich }) });
+  const body = { name: state.current, enrich };
+  if (enrich) body.enrich_input_mode = $('enrich-input-mode').value;
+  const payload = await api('/api/rebuild', { method: 'POST', body: JSON.stringify(body) });
   state.jobs.unshift(payload.job);
   setTab('jobs');
   await pollJobs();
@@ -1126,6 +1151,7 @@ async function importVideo() {
     profile: $('profile').value || null,
     ocr: $('do-ocr').checked,
     enrich: $('do-enrich').checked,
+    enrich_input_mode: $('do-enrich').checked ? $('do-enrich-mode').value : null,
   };
   if (source === 'subtitle') {
     body.transcribe = false;
@@ -1155,6 +1181,7 @@ async function importCourse2md() {
     profile: $('c2m-profile').value || null,
     ocr: $('c2m-ocr').checked,
     enrich: $('c2m-enrich').checked,
+    enrich_input_mode: $('c2m-enrich').checked ? $('c2m-enrich-mode').value : null,
   }) });
   state.jobs.unshift(payload.job);
   setTab('jobs');
@@ -1162,6 +1189,9 @@ async function importCourse2md() {
 }
 
 $('modal-cancel').addEventListener('click', () => { $('modal').classList.remove('open'); editing = null; });
+$('rebuild-mode').addEventListener('change', syncRebuildInputMode);
+$('do-enrich').addEventListener('change', () => $('do-enrich-mode').classList.toggle('hidden', !$('do-enrich').checked));
+$('c2m-enrich').addEventListener('change', () => $('c2m-enrich-mode').classList.toggle('hidden', !$('c2m-enrich').checked));
 $('player').addEventListener('durationchange', () => {
   if (pendingSeek !== null) {
     const {target} = pendingSeek;

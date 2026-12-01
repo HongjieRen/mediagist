@@ -150,14 +150,16 @@ class JobManager:
 
     def _run(self, job: dict) -> None:
         project_dir = Path(job["project"]).resolve()
+        cfg = self.cfg.model_copy(deep=True)
+        if job.get("enrich_input_mode"):
+            cfg.enrich.input_mode = job["enrich_input_mode"]
         provider = None
         if job.get("enrich"):
-            provider = resolve_provider(self.cfg, cancelled=lambda: bool(job.get("cancel_requested")))
+            provider = resolve_provider(cfg, cancelled=lambda: bool(job.get("cancel_requested")))
         if job["kind"] == "import":
             video = Path(job["video"]).expanduser()
             if not video.is_file():
                 raise FileNotFoundError(f"video not found: {video}")
-            cfg = self.cfg.model_copy(deep=True)
             if job.get("profile"):
                 cfg.apply_profile(str(job["profile"]))
             if job.get("asr_provider"):
@@ -231,7 +233,6 @@ class JobManager:
             video = Path(job["video"]).expanduser()
             receipt_raw = job.get("receipt")
             receipt = Path(str(receipt_raw)).expanduser() if receipt_raw else None
-            cfg = self.cfg.model_copy(deep=True)
             if job.get("profile"):
                 cfg.apply_profile(str(job["profile"]))
             self._update(job, stage="importing course2md")
@@ -276,7 +277,6 @@ class JobManager:
             except Exception:
                 pass
         else:
-            cfg = self.cfg
             self._finish(project_dir, cfg, provider)
         self._update(job, stage="verifying")
         report = verify_mod.verify(project_dir)
@@ -300,6 +300,15 @@ class JobManager:
         current = getattr(self, "_active", None)
         if current is not None:
             self._update(current, **changes)
+
+
+def _validate_input_mode(value: Any) -> str | None:
+    if value is None or value == "":
+        return None
+    normalized = str(value).strip().lower()
+    if normalized not in {"text", "multimodal"}:
+        raise ValueError(f"invalid enrich_input_mode {value!r}; expected text or multimodal")
+    return normalized
 
 
 def _safe_project(root: Path, name: str) -> Path:
@@ -668,6 +677,7 @@ class Handler(BaseHTTPRequestHandler):
                         "ocr": bool(payload.get("ocr")),
                         "ocr_provider": payload.get("ocr_provider") or None,
                         "enrich": bool(payload.get("enrich")),
+                        "enrich_input_mode": _validate_input_mode(payload.get("enrich_input_mode")),
                         "force": bool(payload.get("force")),
                     }
                 )
@@ -702,6 +712,7 @@ class Handler(BaseHTTPRequestHandler):
                         "ocr": bool(payload.get("ocr")),
                         "ocr_provider": payload.get("ocr_provider") or None,
                         "enrich": bool(payload.get("enrich")),
+                        "enrich_input_mode": _validate_input_mode(payload.get("enrich_input_mode")),
                         "force": bool(payload.get("force")),
                     }
                 )
@@ -782,6 +793,7 @@ class Handler(BaseHTTPRequestHandler):
                         "project": str(project_dir),
                         "name": project_dir.name,
                         "enrich": bool(enriched),
+                        "enrich_input_mode": _validate_input_mode(payload.get("enrich_input_mode")),
                     }
                 )
                 self._json({"job": job})

@@ -33,6 +33,12 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
 
 from . import checkpoint
 from .config import Config
+from .enrich_images import (
+    PreparedImage,
+    build_multimodal_content,
+    looks_like_vision_unsupported,
+    prepare_group_images,
+)
 from .models import (
     EvidenceManifest,
     EvidenceRef,
@@ -82,7 +88,7 @@ class _Candidate(BaseModel):
     conditions: list[StrictStr] | None = None
     block_ids: list[StrictStr] = Field(default_factory=list)
     quote: StrictStr = ""
-    quote_kind: Literal["transcript", "slide"] = "transcript"
+    quote_kind: Literal["transcript", "slide", "visual"] = "transcript"
     quote_ref_id: StrictStr | None = None
     uncertainty: StrictStr | None = None
 
@@ -131,6 +137,7 @@ class OpenAICompatibleProvider:
         max_retries: int,
         temperature: float,
         context_chars: int,
+        images_enabled: bool = False,
         cancelled: Callable[[], bool] | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
@@ -143,16 +150,27 @@ class OpenAICompatibleProvider:
         self.request_count = 0
         self.request_limit: int | None = None
         self._omit_temperature = False
+        self._vision_unsupported = False
+        self.last_call_used_images = False
+        self.vision_fallback_reason: str | None = None
         self.capabilities = Capabilities(
-            context_chars=context_chars, json_mode=True, images=False
+            context_chars=context_chars, json_mode=True, images=images_enabled
         )
 
-    def _request(self, system: str, user: str) -> str:
+    def _request(
+        self,
+        system: str,
+        user: str,
+        images: list[PreparedImage] | None = None,
+    ) -> str:
+        user_content: str | list[dict[str, Any]] = (
+            build_multimodal_content(user, images) if images else user
+        )
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": [
                 {"role": "system", "content": system},
-                {"role": "user", "content": user},
+                {"role": "user", "content": user_content},
             ],
         }
         if not self._omit_temperature:
@@ -185,16 +203,24 @@ class OpenAICompatibleProvider:
             raise EnrichmentError("model returned empty content")
         return text
 
-    def complete(self, system: str, user: str) -> str:
+    def complete(
+        self,
+        system: str,
+        user: str,
+        images: list[PreparedImage] | None = None,
+    ) -> str:
         last: Exception | None = None
         attempt = 0
+        active_images = images if (images and not self._vision_unsupported) else None
+        self.last_call_used_images = bool(active_images)
         while attempt <= self.max_retries:
             check_cancelled(self.cancelled)
             if self.request_limit is not None and self.request_count >= self.request_limit:
                 raise EnrichmentError("enrichment request budget exhausted during retry")
             try:
                 self.request_count += 1
-                return self._request(system, user)
+                self.last_call_used_images = bool(active_images)
+                return self._request(system, user, active_images)
             except urllib.error.HTTPError as exc:
                 detail = ""
                 try:
@@ -208,6 +234,18 @@ class OpenAICompatibleProvider:
                     and "temperature" in detail.lower()
                 ):
                     self._omit_temperature = True
+                    continue
+                # If the endpoint rejects image_url payloads, fall back cleanly to text-only.
+                if (
+                    exc.code in {400, 422}
+                    and active_images
+                    and not self._vision_unsupported
+                    and looks_like_vision_unsupported(detail)
+                ):
+                    self._vision_unsupported = True
+                    self.vision_fallback_reason = detail[:200]
+                    active_images = None
+                    self.last_call_used_images = False
                     continue
                 hint = (
                     " (check base_url, model name and API key)"
@@ -262,6 +300,7 @@ def resolve_provider(
         max_retries=cfg.enrich.max_retries,
         temperature=cfg.enrich.temperature,
         context_chars=cfg.enrich.context_chars,
+        images_enabled=cfg.enrich.input_mode == "multimodal",
         cancelled=cancelled,
     )
 
@@ -358,6 +397,12 @@ SYSTEM_PROMPT = """你是严谨的学习材料编辑。你只能依据用户给�
 - 识别结果可能有错字或单位异常；不要把可疑数字写成确定知识。统计、预测和计划要注明是讲者说法，保留“不到、超过、可能、希望”等限定词。
 - 只有核心数字、单位、专有名词或主结论结合上下文与画面仍无法确认、确实需要人工核对时，才把歧义写进 uncertainty（此类单元不会进入总览主要结论）；若只是转写同音错字但结合画面或语境已明确（quote 仍须保留原错字），或仅为讲者常规观点/计划且已在 summary 注明“讲者称”，uncertainty 请留空字符串。
 - 简体中文输出，术语保留原文。"""
+
+
+MULTIMODAL_SYSTEM_ADDENDUM = """附加读图规则（仅本次请求附带了关键帧截图）：
+- 优先使用 quote_kind="transcript" 或 quote_kind="slide" 的逐字引文。
+- 只有当某知识点来自图表、流程图、公式、架构图或 OCR 截断/乱码区域，无法在 segments 或 slides 文字中找到逐字引文时，才可将 quote_kind 设为 "visual"，将 quote_ref_id 填为本次附带截图对应的 slide_id，并在 quote 中用不超过 60 字简明说明图中所见依据。
+- 若画面模糊、小字看不清或结论存疑，仍须把原因写进 uncertainty；不得臆测图中看不清的数字或文字。"""
 
 
 def _segment_entries(segments: list[TranscriptSegment]) -> list[dict[str, Any]]:
@@ -568,6 +613,7 @@ class _Builder:
         self.used_block_ids: set[str] = set()
         self.unit_signatures: dict[tuple, str] = {}
         self.allowed_ids = set(self.by_id)
+        self.sent_image_ids: set[str] = set()
 
     def _block_ids(self, payload: dict) -> list[str]:
         ids = payload.get("block_ids") or []
@@ -578,8 +624,14 @@ class _Builder:
             raise EnrichmentError(f"response cited block not supplied in this request: {sorted(unknown)}")
         return list(dict.fromkeys(ids))
 
-    def add(self, payload: dict[str, Any], allowed_ids: set[str] | None = None) -> None:
+    def add(
+        self,
+        payload: dict[str, Any],
+        allowed_ids: set[str] | None = None,
+        sent_image_ids: set[str] | None = None,
+    ) -> None:
         self.allowed_ids = allowed_ids if allowed_ids is not None else set(self.by_id)
+        self.sent_image_ids = sent_image_ids if sent_image_ids is not None else set()
         raw_units = payload.get("units") or []
         if not isinstance(raw_units, list):
             raise EnrichmentError("units must be a list")
@@ -600,6 +652,41 @@ class _Builder:
         The returned refs carry the source excerpt that matched, so what is
         shown as a verbatim quote is the recognized text itself.
         """
+        if kind == "visual":
+            if not ref_id or ref_id not in self.sent_image_ids:
+                self.issues.append(
+                    QualityIssue(
+                        code="visual_not_sent",
+                        message=(
+                            f"{owner} dropped: quote_kind='visual' requires a slide_id "
+                            "that was actually sent as an image in this request"
+                        ),
+                        severity="warning",
+                        ref=owner,
+                    )
+                )
+                return None
+            for block_id in block_ids:
+                block = self.by_id[block_id]
+                for slide, start, end in block.slides:
+                    if slide.slide_id == ref_id:
+                        return [EvidenceRef(
+                            kind="slide",
+                            ref_id=slide.slide_id,
+                            start_ms=start,
+                            end_ms=end,
+                            quote=quote[:60].strip(),
+                            note="visual",
+                        )], block_id
+            self.issues.append(
+                QualityIssue(
+                    code="visual_not_sent",
+                    message=f"{owner} dropped: visual slide_id {ref_id!r} not in cited block",
+                    severity="warning",
+                    ref=owner,
+                )
+            )
+            return None
         needle = _match_key(quote)
         for block_id in block_ids if needle else []:
             block = self.by_id[block_id]
@@ -703,7 +790,7 @@ class _Builder:
             return None
         quote = candidate.quote.strip()
         quote_ref_id = (candidate.quote_ref_id or "").strip() or None
-        if not quote or (candidate.quote_kind == "slide" and quote_ref_id is None):
+        if not quote or (candidate.quote_kind in {"slide", "visual"} and quote_ref_id is None):
             self.issues.append(
                 QualityIssue(
                     code="unit_dropped",
@@ -820,6 +907,8 @@ def enrich(
     quality: list[QualityIssue] = []
     calls = 0
     sent = 0
+    images_sent = 0
+    vision_fallback_recorded = False
     input_chars = output_chars = 0
     request_start = getattr(provider, "request_count", 0)
     if isinstance(provider, OpenAICompatibleProvider):
@@ -843,24 +932,62 @@ def enrich(
             )
             break
         user = _user_prompt(group, ocr, cfg.enrich.language, contexts)
+        group_images: list[PreparedImage] = []
+        if (
+            cfg.enrich.input_mode == "multimodal"
+            and provider.capabilities.images
+            and root is not None
+            and not getattr(provider, "_vision_unsupported", False)
+        ):
+            group_images = prepare_group_images(
+                group,
+                root,
+                max_images=cfg.enrich.max_images_per_call,
+                max_px=cfg.enrich.max_image_px,
+            )
+        system = f"{SYSTEM_PROMPT}\n\n{MULTIMODAL_SYSTEM_ADDENDUM}" if group_images else SYSTEM_PROMPT
         before_request = requests_used()
-        raw = provider.complete(SYSTEM_PROMPT, user)
+        if group_images:
+            raw = provider.complete(system, user, images=group_images)  # type: ignore[call-arg]
+            used_images = bool(getattr(provider, "last_call_used_images", True))
+        else:
+            raw = provider.complete(system, user)
+            used_images = False
         check_cancelled(cancelled)
+        if group_images and not used_images and not vision_fallback_recorded:
+            vision_fallback_recorded = True
+            reason = getattr(provider, "vision_fallback_reason", "") or "模型不支持图片输入"
+            quality.append(
+                QualityIssue(
+                    code="enrichment_vision_fallback",
+                    message=f"所连模型不支持图文输入，已自动降级为纯文本继续整理（{reason}）",
+                    severity="warning",
+                )
+            )
         calls += 1
         sent += len(group)
-        input_chars += (len(SYSTEM_PROMPT) + len(user)) * (requests_used() - before_request)
+        if used_images:
+            images_sent += len(group_images)
+        input_chars += (len(system) + len(user)) * (requests_used() - before_request)
         output_chars += len(raw)
+        sent_image_ids = {img.slide_id for img in group_images} if used_images else set()
         if root is not None:
             checkpoint.atomic_write_json(
                 root / "enrich" / f"call_{calls:04d}.request.json",
-                {"system": SYSTEM_PROMPT, "user": user, "model": provider.model},
+                {
+                    "system": system,
+                    "user": user,
+                    "model": provider.model,
+                    "input_mode": "multimodal" if used_images else "text",
+                    "images": [img.audit_meta() for img in (group_images if used_images else [])],
+                },
             )
             checkpoint.atomic_write_json(
                 root / "enrich" / f"call_{calls:04d}.response.json",
                 {"raw": raw},
             )
         payload = _parse_json(raw)
-        builder.add(payload, {block.id for block in group})
+        builder.add(payload, {block.id for block in group}, sent_image_ids=sent_image_ids)
 
     if limit < total:
         quality.append(
@@ -882,5 +1009,10 @@ def enrich(
         units=units,
         quality=[*quality, *builder.issues],
         coverage={"blocks_total": total, "blocks_sent": sent, "blocks_used": len(builder.used_block_ids)},
-        usage={"calls": requests_used(), "input_chars": input_chars, "output_chars": output_chars},
+        usage={
+            "calls": requests_used(),
+            "input_chars": input_chars,
+            "output_chars": output_chars,
+            "images_sent": images_sent,
+        },
     )
