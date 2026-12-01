@@ -44,7 +44,7 @@ from .models import (
 )
 from .timeutil import ms_to_hms
 
-PROMPT_VERSION = "enrich-v5"
+PROMPT_VERSION = "enrich-v6"
 QUOTE_MATCHER = "quote-match-v4"
 # Clause punctuation is ignored, except punctuation inside numbers and times.
 _IGNORABLE_PUNCT = frozenset(
@@ -142,19 +142,21 @@ class OpenAICompatibleProvider:
         self.cancelled = cancelled
         self.request_count = 0
         self.request_limit: int | None = None
+        self._omit_temperature = False
         self.capabilities = Capabilities(
             context_chars=context_chars, json_mode=True, images=False
         )
 
     def _request(self, system: str, user: str) -> str:
-        payload = {
+        payload: dict[str, Any] = {
             "model": self.model,
-            "temperature": self.temperature,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
             ],
         }
+        if not self._omit_temperature:
+            payload["temperature"] = self.temperature
         if self.capabilities.json_mode:
             payload["response_format"] = {"type": "json_object"}
         request = urllib.request.Request(
@@ -185,7 +187,8 @@ class OpenAICompatibleProvider:
 
     def complete(self, system: str, user: str) -> str:
         last: Exception | None = None
-        for attempt in range(self.max_retries + 1):
+        attempt = 0
+        while attempt <= self.max_retries:
             check_cancelled(self.cancelled)
             if self.request_limit is not None and self.request_count >= self.request_limit:
                 raise EnrichmentError("enrichment request budget exhausted during retry")
@@ -198,6 +201,14 @@ class OpenAICompatibleProvider:
                     detail = exc.read().decode("utf-8", "replace")[:400]
                 except Exception:
                     pass
+                # Some reasoning endpoints (e.g. Kimi) reject non-default temperature with 400.
+                if (
+                    exc.code == 400
+                    and not self._omit_temperature
+                    and "temperature" in detail.lower()
+                ):
+                    self._omit_temperature = True
+                    continue
                 hint = (
                     " (check base_url, model name and API key)"
                     if exc.code in {401, 403, 404}
@@ -212,6 +223,7 @@ class OpenAICompatibleProvider:
                 last = exc
             if attempt < self.max_retries:
                 time.sleep(min(4, 2**attempt))
+            attempt += 1
         raise EnrichmentError(str(last) if last else "model request failed")
 
 
@@ -342,9 +354,9 @@ SYSTEM_PROMPT = """你是严谨的学习材料编辑。你只能依据用户给�
 - 每个单元必须提供 quote：逐字片段，最多 60 字，必须能在所引 block 实际提供的 segments 或 slides 文字中逐字找到；不要改写。找不到逐字依据就不要输出这个单元。
 - quote_kind="transcript" 引用转写，可不填 quote_ref_id；quote_kind="slide" 引用 OCR，必须将 quote_ref_id 填为当前 block 提供的 slide_id。画面独有的信息也应保留，英文 OCR 直接引用英文原文。
 - quote 必须直接复制识别原文，包括其中的错字；不要拿润色后的摘要充当引文；context_before、context_after 只辅助理解，不能作为 quote。不得把完整 OCR 中未发送的文字当作依据。
-- 每个单元只表达一个具体知识点：标题概括主题，summary 一句忠实概括，detail 可选补充。不要凑数量，证据少时只输出一个单元，同一结论不要换个类型重复输出。
+- 每个单元表达一个完整知识点：标题概括主题，summary 一句忠实概括，detail 可选补充。同一子主题下紧密相关的多句论述应合并为一个单元，避免拆成过多零散单句；不要凑数量，证据少时只输出一个单元，同一结论不要换个类型重复输出。
 - 识别结果可能有错字或单位异常；不要把可疑数字写成确定知识。统计、预测和计划要注明是讲者说法，保留“不到、超过、可能、希望”等限定词。
-- 术语或数字无法确认时，把歧义写进 uncertainty；此时单元仍须提供逐字 quote。
+- 只有核心数字、单位、专有名词或主结论结合上下文与画面仍无法确认、确实需要人工核对时，才把歧义写进 uncertainty（此类单元不会进入总览主要结论）；若只是转写同音错字但结合画面或语境已明确（quote 仍须保留原错字），或仅为讲者常规观点/计划且已在 summary 注明“讲者称”，uncertainty 请留空字符串。
 - 简体中文输出，术语保留原文。"""
 
 

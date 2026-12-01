@@ -211,6 +211,24 @@ class _StubHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         payload = json.loads(self.rfile.read(length))
         _Stub.requests.append((self.path, dict(self.headers), payload))
+        if _Stub.reject_temperature and "temperature" in payload:
+            err = json.dumps({
+                "error": {"message": "invalid temperature: only 1 is allowed for this model"}
+            }).encode()
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(err)))
+            self.end_headers()
+            self.wfile.write(err)
+            return
+        if _Stub.bad_request:
+            err = json.dumps({"error": {"message": "invalid model"}}).encode()
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(err)))
+            self.end_headers()
+            self.wfile.write(err)
+            return
         if _Stub.failures:
             _Stub.failures -= 1
             self.send_response(500)
@@ -230,12 +248,16 @@ class _StubHandler(BaseHTTPRequestHandler):
 class _Stub:
     requests: list = []
     failures = 0
+    reject_temperature = False
+    bad_request = False
 
 
 @pytest.fixture()
 def stub_server():
     _Stub.requests = []
     _Stub.failures = 0
+    _Stub.reject_temperature = False
+    _Stub.bad_request = False
     server = ThreadingHTTPServer(("127.0.0.1", 0), _StubHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -298,3 +320,47 @@ def test_resolve_provider_rules() -> None:
     cfg.enrich.backend = "unknown"
     with pytest.raises(enrich_mod.EnrichmentError):
         enrich_mod.resolve_provider(cfg)
+
+
+def test_openai_compatible_omits_temperature_on_400_temperature_error(stub_server: str) -> None:
+    _Stub.reject_temperature = True
+    provider = enrich_mod.OpenAICompatibleProvider(
+        base_url=stub_server,
+        model="reasoning-model",
+        api_key="secret",
+        timeout_sec=5,
+        max_retries=0,
+        temperature=0.2,
+        context_chars=8000,
+    )
+    assert provider.complete("system", "user") == '{"ok": true}'
+    assert len(_Stub.requests) == 2
+    assert "temperature" in _Stub.requests[0][2]
+    assert "temperature" not in _Stub.requests[1][2]
+    # Subsequent call on the same provider remembers to omit temperature.
+    assert provider.complete("system", "user2") == '{"ok": true}'
+    assert len(_Stub.requests) == 3
+    assert "temperature" not in _Stub.requests[2][2]
+
+    # Unrelated HTTP 400 errors must still fail immediately without retrying.
+    _Stub.requests.clear()
+    _Stub.reject_temperature = False
+    _Stub.bad_request = True
+    with pytest.raises(enrich_mod.EnrichmentError, match="HTTP 400"):
+        provider.complete("system", "user3")
+    assert len(_Stub.requests) == 1
+
+
+def test_enrich_defaults_and_v6_prompt() -> None:
+    cfg = Config()
+    assert cfg.enrich.block_seconds == 60
+    assert cfg.enrich.block_chars == 4000
+    assert cfg.enrich.max_blocks_per_call == 6
+    assert cfg.enrich.timeout_sec == 180.0
+    assert enrich_mod.PROMPT_VERSION == "enrich-v6"
+    assert "不会进入总览主要结论" in enrich_mod.SYSTEM_PROMPT
+
+
+def test_title_candidate_skips_courtesy_headings() -> None:
+    ocr_text = "致谢\n感谢聆听\nTHANK YOU·Q & A\n从一道订单题，走完四篇论文的查询链路"
+    assert knowledge._title_candidate(ocr_text) == "从一道订单题，走完四篇论文的查询链路"

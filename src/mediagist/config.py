@@ -93,13 +93,13 @@ class EnrichConfig(Section):
     base_url: str = ""
     model: str = ""
     api_key_env: str = "MEDIAGIST_API_KEY"
-    timeout_sec: float = 120.0
+    timeout_sec: float = 180.0
     max_retries: int = 2
     temperature: float = 0.2
     context_chars: int = 128000
-    block_chars: int = 12000
-    block_seconds: int = 600
-    max_blocks_per_call: int = 4
+    block_chars: int = 4000
+    block_seconds: int = 60
+    max_blocks_per_call: int = 6
     max_blocks: int = 0
     max_calls: int = 40
     language: str = "zh"

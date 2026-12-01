@@ -122,6 +122,18 @@ _NON_TITLE = {
     "赢在ai+",
     "赢在a+",
     "大优须",
+    "致谢",
+    "感谢聆听",
+    "感谢观看",
+    "谢谢聆听",
+    "谢谢观看",
+    "thankyou",
+    "thankyouq&a",
+    "q&a",
+    "qa",
+    "目录",
+    "contents",
+    "agenda",
 }
 
 
@@ -131,7 +143,7 @@ def _title_candidate(text: str, limit: int = 40) -> str:
         cleaned = " ".join(line.split())
         if len(cleaned) < 4:
             continue
-        normalized = cleaned.lower().replace(" ", "")
+        normalized = cleaned.lower().replace(" ", "").replace("·", "").replace("•", "")
         if normalized in _NON_TITLE:
             continue
         if len(set(cleaned)) <= 2:

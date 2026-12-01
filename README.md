@@ -1,14 +1,14 @@
-# mediagist 1.2
+# mediagist 2.0
 
 把长视频变成**简洁、可核对、可纠错**的图文学习手册。
 
 不是把识别文字塞进页面，也不是另一个全能笔记平台。每条重要归纳或段落都能展开原文和画面，点击时间回到原片。
 
-当前提供三种整理形态（**1.0 主线聚焦阅读版**）：
+当前提供三种整理形态（`1.0` 阅读版主线 + `2.0` 云端纯文本语义整理）：
 
-- **阅读版（`reading` / `export --reading-only`，1.0 主交付）**：不依赖大模型，按画面变化与语段切分，支持 `primary` / `shown` 按需高清 OCR、工作台内直接修订转写与 `terms suggest` 拼音同音术语纠错，导出交互式离线 `reading.html` 与带 YAML frontmatter 的 `reading.md`。
+- **阅读版（`reading` / `export --reading-only`）**：不依赖大模型，按画面变化与语段切分，支持 `primary` / `shown` 按需高清 OCR、工作台内直接修订转写与 `terms suggest` 拼音同音术语纠错，导出交互式离线 `reading.html` 与带 YAML frontmatter 的 `reading.md`。
 - **证据整理版（skeleton）**：按时间和画面切分并生成结构化证据包，不生成语义摘要。
-- **语义整理版（enriched，`--enrich`，实验功能）**：模型只做一件事——为证据块提取带逐字引文的具体知识点；引文必须在所引块原文中定位，定位不到候选直接丢弃并记录。**当前仍为实验功能（本地 7B/14B/32B 均未过内容质量闸门），不作为 1.0 已验收主线。**
+- **语义整理版（enriched，`--enrich`）**：模型只做一件事——为证据块提取带逐字引文的具体知识点；引文必须在所引块原文中定位，定位不到候选直接丢弃并记录。**仅发送转写与本地 OCR 纯文本（不上传视频、音频或图片）**；推荐使用兼容 OpenAI 协议的云端大模型（已在 Kimi 5 组诊断与独立 holdout 片段上通过门禁），本地 7B/14B/32B 小中型模型仍不推荐用于正式语义归纳。
 
 ## 与 course2md 的分工与定位
 
@@ -21,7 +21,7 @@
 
 ## 快速开始
 
-macOS arm64 / Chrome 本地证据整理与阅读版：当前正式版门禁与构件信息见 [1.2.0 正式版门禁](docs/ACCEPTANCE.md#120-正式版门禁)（历史版本说明保留在同文档）。以下 editable 安装面向源码开发。
+macOS arm64 / Chrome 本地证据整理与云端纯文本语义整理版：当前正式版门禁与构件信息见 [2.0.0 正式版门禁](docs/ACCEPTANCE.md#200-正式版门禁)（历史版本说明保留在同文档）。以下 editable 安装面向源码开发。
 
 在项目根目录运行。需要 Python 3.10+，并确保 `ffmpeg` 和 `ffprobe` 在 `PATH` 上。
 
@@ -92,14 +92,18 @@ course2md 原始时间线的互操作范围与阅读段落阈值参考见 [NOTIC
 
 ```toml
 [enrich]
-backend = "local"          # none | local | cloud
-base_url = ""              # local 默认 http://127.0.0.1:8080/v1
+backend = "cloud"          # none | local | cloud
+base_url = "https://api.example.com/v1"  # cloud 必填；local 默认 http://127.0.0.1:8080/v1
 model = "your-model"
 api_key_env = "MEDIAGIST_API_KEY"
+block_seconds = 60         # 按分钟分块以保留每分钟 slides[:4] 画面
+block_chars = 4000
+max_blocks_per_call = 6    # 单次请求打包多块，提供跨块上下文
+timeout_sec = 180.0
 ```
 
 - **本地后端**：连接你已有的本地模型服务；产品不负责下载或部署模型。
-- **云端后端**：必须显式填写 `base_url`，不假设任何厂商地址；密钥从环境变量读取。
+- **云端后端**：必须显式填写 `base_url`，不假设任何厂商地址；密钥从环境变量读取。若推理模型端点拒绝非默认 `temperature`（HTTP 400），客户端会自动省略 `temperature` 并重试一次。
 - 本地失败**不会**自动转云端。
 - 只发送转写和 OCR 文字，不发送视频、音频、图片。
 - 整片处理前先看 `max_calls`（含 HTTP 重试）和 `max_blocks` 预算；部分结果明确标记。改变预算、地址或其他整理配置会使缓存失效。
@@ -245,7 +249,7 @@ python3 tests/browser_workspace.py --browser firefox
 python3 tests/browser_workspace.py --browser webkit
 ```
 
-当前 `1.2.0` 正式版 macOS 回归：见 [1.2.0 正式版门禁](docs/ACCEPTANCE.md#120-正式版门禁)。测试覆盖：
+当前 `2.0.0` 正式版 macOS 回归：见 [2.0.0 正式版门禁](docs/ACCEPTANCE.md#200-正式版门禁)。测试覆盖：
 
 - 时间线、重复/跨章节画面、延迟音轨；
 - 缓存内容变更、损坏产物、旧源隔离；
