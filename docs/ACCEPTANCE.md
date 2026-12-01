@@ -600,3 +600,23 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
   - `replay exit=0`（3s）：`windows=15, unexpected=0, missing=34, structural_errors=0`。
   - `wheel exit=0`（0s）：`tree unchanged`。
 - **构件：** `dist/mediagist-1.2.0-py3-none-any.whl`，SHA-256 `13fb1efb9d57fb6f37f33fb55602c7d1dce3f29358f6375441ae5f071db877ed`。
+
+
+## 2.0.0 正式版门禁
+
+**可交付范围：** 在 `1.2.0` 阅读版主线基础上，正式毕业**云端纯文本 `--enrich` 语义整理**（严格只发送转写与本地 OCR 文本，不上传视频、音频或图片；保留 `quote-match-v4` 逐字引文核验与原转写只读契约）。
+
+- **关键改动与实测验证：**
+  - **云端多块默认分组**（`EnrichConfig`）：`block_seconds = 60`、`block_chars = 4000`、`max_blocks_per_call = 6`、`timeout_sec = 180.0`，在保留每分钟 `slides[:4]` 画面覆盖的同时为云端模型提供跨块章节上下文。
+  - **推理模型 `temperature` 自动兼容**（`OpenAICompatibleProvider`）：若云端推理端点因 `temperature` 返回 `HTTP 400`（如 Kimi 仅允许默认温度），自动缓存并省略 `temperature` 重试一次；其余 `400` 错误仍立即失败。
+  - **提示词 `enrich-v6` 与礼貌页标题过滤**（`knowledge._title_candidate`）：明确仅核心数字/专有名词/主结论确实存疑时才填写 `uncertainty`，避免轻微转写同音错字掏空总览；跳过 `致谢`、`感谢聆听`、`THANK YOU·Q & A` 等礼貌性片尾标题。
+  - **Kimi (`Kimi Latest`) 实测**：
+    - `enrich-v5` 5 组全覆盖：诊断集 `pitch-raw` **9/9**（19/19 引文命中）、`intro-raw` **6/6**（11/11 引文命中）；独立 holdout `lecture-seal` **6/6**（14/14）、`slides-xiyan` **6/6**（10/10）、`mixed-roadshow2` **6/6**（16/16），`verify` 全部通过，0 严重错误，原转写 0 篡改。
+    - `enrich-v6` 默认 `temperature=0.2` 实测复验（含自动省略 `temperature` 回退）：`slides-xiyan` 总览恢复 12 条有效结论、章节标题修正为业务主标题；`pitch-raw` 收敛为 9 个紧凑单元并保持 9/9 全覆盖。
+- **门禁结果（2026-12-01，Mac，在 `82d85e5` 上运行，标签 `v2.0.0` 指向该提交，汇总见 `.work/release-gate/v2.0.0/summary.txt`）：**
+  - `ruff exit=0`（0s）；`mypy exit=0`（0s）。
+  - `pytest exit=0`（45s）：**435 passed**，总覆盖率 **87.75%**（门槛 80%）。
+  - `chrome exit=0`（47s）：系统 Chrome 工作台与离线导出回归通过（前一次运行在 `rebuild` 后 `reload` 出现 1 次偶发 `Failed to fetch` 超时，单独复跑与本次全量门禁均一次通过）。
+  - `replay exit=0`（2s）：`windows=15, unexpected=0, missing=34, structural_errors=0`。
+  - `wheel exit=0`（0s）：`tree unchanged`。
+- **构件：** `dist/mediagist-2.0.0-py3-none-any.whl`，SHA-256 `709c80e2613238154c3c945205e44bcc180b24ba23e6eba60463760ff351671b`。
