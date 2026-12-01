@@ -185,6 +185,27 @@ def run_pipeline(
     )
 
 
+def inherit_project_config(
+    cfg: Config, project_dir: Path, sections: tuple[str, ...] = ("audio", "transcribe", "ocr")
+) -> Config:
+    """Overlay the choices `process` saved for *project_dir* onto *cfg* (in place).
+
+    A later stage then keeps the project's chunking, ASR and OCR settings
+    instead of silently switching to the current defaults.
+    """
+    try:
+        evidence = manifest.load(project_dir)
+    except Exception:
+        return cfg
+    for section in sections:
+        saved = evidence.config.get(section, {})
+        current = getattr(cfg, section)
+        for key, value in saved.items():
+            if hasattr(current, key):
+                setattr(current, key, value)
+    return cfg
+
+
 def refresh_reading(project_dir: Path) -> dict[str, str] | None:
     """Rebuild the reading view after a transcript/OCR change; None if not built yet."""
     if not (project_dir / "knowledge" / "reading.html").is_file():

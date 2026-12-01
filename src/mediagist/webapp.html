@@ -78,6 +78,10 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
 .settings-group h4 { margin:0 0 6px; font-size:14px; }
 .settings-group label { display:block; font-size:12px; margin:6px 0 2px; color:#46524d; }
 .settings-group select { width:100%; font:inherit; padding:7px 9px; border:1px solid var(--line); border-radius:8px; }
+.onboarding li { margin:6px 0; }
+.onboarding .ok { color:#1c7a4f; }
+.onboarding .miss { color:#b03a2e; }
+.onboarding .soft { color:#8a6d1f; }
 .settings-note { font-size:12px; color:#6a5a2a; background:#fbf6e6; border-radius:8px; padding:6px 9px; margin-top:6px; }
 .job.done { border-color:#b9d9cb; }
 .modal { position:fixed; inset:0; background:rgba(20,30,36,.45); display:none; align-items:center; justify-content:center; z-index:30; padding:16px; }
@@ -152,6 +156,7 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
         <option value="none">不生成文字（仅提取画面）</option>
       </select>
       <div id="asr-hint" class="sub hidden"></div>
+      <div id="setup-warning" class="settings-note hidden"></div>
       <div id="asr-opts">
         <select id="asr-lang" aria-label="转写语言">
           <option value="auto" selected>语言 · 自动</option>
@@ -207,6 +212,7 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
       <select id="rebuild-mode" aria-label="整理模式" disabled><option value="skeleton">证据整理版</option><option value="enriched">语义整理版</option></select>
       <select id="enrich-input-mode" aria-label="模型输入模式" class="hidden" disabled><option value="text">纯文本</option><option value="multimodal">图文多模态</option></select>
       <button class="action" id="rebuild-btn" disabled>重新整理</button>
+      <button class="action" id="rerun-btn" type="button" disabled title="换引擎重新识别语音，或重新识别画面文字">重新识别…</button>
       <button class="action" id="export-btn" disabled>导出</button>
       <span id="quality"></span>
     </div>
@@ -310,6 +316,34 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
   </div>
 </div>
 
+<div class="modal" id="rerun-modal">
+  <div class="box wide">
+    <h3 style="margin-top:0">重新识别</h3>
+    <div class="muted">已保存的修订会保留，并按稳定身份重新对齐；重新识别后笔记会按当前模式重新整理。</div>
+    <div class="settings-group">
+      <h4>语音</h4>
+      <label for="rerun-source">文字来源</label>
+      <select id="rerun-source">
+        <option value="auto">语音识别 · 自动（中文优先 course2md Qwen3）</option>
+        <option value="course2md">语音识别 · course2md Qwen3</option>
+        <option value="whisper">语音识别 · Whisper turbo</option>
+        <option value="subtitle">导入本地 VTT/SRT 字幕</option>
+      </select>
+      <label for="rerun-lang">语言</label>
+      <select id="rerun-lang"><option value="auto">自动检测</option><option value="zh">中文（zh）</option><option value="en">英文（en）</option></select>
+      <input id="rerun-subtitles" class="hidden" type="text" placeholder="/绝对路径/captions.vtt 或 .srt" style="margin-top:6px">
+      <div class="actions"><button class="action primary" id="rerun-asr-btn" type="button">重新识别语音</button></div>
+    </div>
+    <div class="settings-group">
+      <h4>画面文字（OCR）</h4>
+      <label for="rerun-ocr-provider">引擎</label>
+      <select id="rerun-ocr-provider"><option value="auto">自动</option><option value="vision">Apple Vision（macOS）</option><option value="paddleocr">PaddleOCR</option></select>
+      <div class="actions"><button class="action primary" id="rerun-ocr-btn" type="button">重新识别画面文字</button></div>
+    </div>
+    <div class="actions"><button class="action" id="rerun-close" type="button">关闭</button></div>
+  </div>
+</div>
+
 <div class="modal" id="modal">
   <div class="box">
     <h3 id="modal-title" style="margin-top:0">修订</h3>
@@ -347,6 +381,10 @@ async function api(path, options = {}) {
     err.code = payload.code || null;
     err.status = response.status;
     throw err;
+  }
+  if (payload && payload.auto_rebuild_job) {
+    notify('笔记正在按修订自动重新整理。', 'info');
+    setTimeout(() => pollJobs().catch(() => {}), 0);
   }
   return payload;
 }
@@ -470,6 +508,7 @@ async function selectProject(name) {
   $('tag-project-btn').disabled = false;
   $('pin-project-btn').textContent = detail.pinned ? '已置顶' : '置顶';
   $('rebuild-btn').disabled = false;
+  $('rerun-btn').disabled = false;
   $('export-btn').disabled = false;
   const quality = [];
   for (const issue of state.detail.quality || []) {
@@ -491,7 +530,12 @@ async function selectProject(name) {
   $('enrich-input-mode').value = state.knowledge?.generator?.input_mode || 'text';
   syncRebuildInputMode();
   if (knowledgePayload.stale) {
-    $('quality').insertAdjacentHTML('afterbegin', '<span class="badge warn">内容已过期，请重新整理</span> ');
+    const busy = state.jobs.some((job) => job.name === state.current && ['queued','running'].includes(job.status));
+    const label = busy ? '笔记正在重新整理…'
+      : (state.knowledge && state.knowledge.mode === 'enriched'
+        ? '语义整理版已过期：点「重新整理」会再次调用模型'
+        : '内容已过期，请重新整理');
+    $('quality').insertAdjacentHTML('afterbegin', `<span class="badge warn">${esc(label)}</span> `);
   }
   renderReader();
   renderTranscript();
@@ -1263,6 +1307,23 @@ async function rebuild() {
   await pollJobs();
 }
 
+function openRerun() {
+  const asr = (state.capabilities && state.capabilities.asr) || {};
+  const c2m = document.querySelector('#rerun-source option[value="course2md"]');
+  if (c2m) c2m.disabled = !asr.course2md_ready;
+  const whisper = document.querySelector('#rerun-source option[value="whisper"]');
+  if (whisper) whisper.disabled = !asr.whisper_backend;
+  $('rerun-modal').classList.add('open');
+}
+
+async function submitRerun(path, body) {
+  const payload = await api(path, { method: 'POST', body: JSON.stringify({ name: state.current, ...body }) });
+  $('rerun-modal').classList.remove('open');
+  state.jobs.unshift(payload.job);
+  setTab('jobs');
+  await pollJobs();
+}
+
 function syncTextSourceUI() {
   const mode = $('text-source').value;
   $('asr-opts').classList.toggle('hidden', !mode.startsWith('asr:'));
@@ -1424,6 +1485,24 @@ $('do-transcribe').addEventListener('change', () => {
 });
 syncTextSourceUI();
 $('rebuild-btn').addEventListener('click', () => rebuild().catch((error) => notify(error.message)));
+$('rerun-btn').addEventListener('click', openRerun);
+$('rerun-close').addEventListener('click', () => $('rerun-modal').classList.remove('open'));
+$('rerun-source').addEventListener('change', () => {
+  const subtitle = $('rerun-source').value === 'subtitle';
+  $('rerun-subtitles').classList.toggle('hidden', !subtitle);
+  $('rerun-lang').disabled = subtitle;
+});
+$('rerun-asr-btn').addEventListener('click', () => {
+  const source = $('rerun-source').value;
+  const body = source === 'subtitle'
+    ? { subtitles: $('rerun-subtitles').value.trim() }
+    : { asr_provider: source, asr_language: $('rerun-lang').value };
+  if (source === 'subtitle' && !body.subtitles) { notify('先填写字幕文件路径。', 'info'); return; }
+  submitRerun('/api/project/retranscribe', body).catch((error) => notify(error.message));
+});
+$('rerun-ocr-btn').addEventListener('click', () => {
+  submitRerun('/api/project/reocr', { ocr_provider: $('rerun-ocr-provider').value }).catch((error) => notify(error.message));
+});
 $('refresh-btn').addEventListener('click', () => loadProjects().catch((error) => notify(error.message)));
 $('export-btn').addEventListener('click', async () => {
   try {
@@ -1647,6 +1726,35 @@ $('set-enrich-preset').addEventListener('change', () => {
   $('set-enrich-model').value = item.model;
 });
 
+const LEVEL_TEXT = { required: '必需', recommended: '推荐', optional: '可选' };
+function renderOnboarding(report) {
+  const items = report.checks.map((item) => {
+    const cls = item.ok ? 'ok' : (item.level === 'required' ? 'miss' : 'soft');
+    const mark = item.ok ? '✓' : (item.level === 'required' ? '✗' : '–');
+    return `<li><span class="${cls}">${mark}</span> <strong>${esc(item.label)}</strong>
+      <span class="muted">（${LEVEL_TEXT[item.level] || item.level}）${esc(item.detail)}</span>
+      ${!item.ok && item.hint ? `<div class="sub">${esc(item.hint)}</div>` : ''}</li>`;
+  }).join('');
+  $('reader').innerHTML = `<div class="card onboarding">
+    <h2 style="margin-top:0">开始使用</h2>
+    <p>${report.ready ? '必需的工具都已就绪。在左侧填入本地视频路径并导入，就能得到可核对、可纠错的阅读版。' : '还缺少必需的工具，先按下面的提示安装，再刷新本页。'}</p>
+    <ul style="list-style:none;padding-left:0">${items}</ul>
+    <p class="muted">模型不会自动下载：第一次需要时会先告诉你大小和来源。识别引擎、下载源和云端整理可以在「设置」里调整。命令行里运行 <code>mediagist doctor</code> 可以看到同样的检查。</p>
+  </div>`;
+}
+
+async function loadDoctor() {
+  const report = await api('/api/doctor');
+  state.doctor = report;
+  const missing = report.checks.filter((item) => item.level === 'required' && !item.ok);
+  $('setup-warning').textContent = missing.length
+    ? `缺少必需工具：${missing.map((item) => `${item.label}（${item.hint}）`).join('；')}`
+    : '';
+  $('setup-warning').classList.toggle('hidden', !missing.length);
+  if (!state.projects.length) renderOnboarding(report);
+  return report;
+}
+
 async function retryJob(id, allowDownload) {
   await api('/api/jobs/retry', { method: 'POST', body: JSON.stringify({ id, allow_download: allowDownload }) });
   await pollJobs();
@@ -1657,6 +1765,7 @@ async function retryJob(id, allowDownload) {
     state.capabilities = await api('/api/capabilities').catch(() => null);
     applyCapabilities();
     await loadProjects();
+    await loadDoctor().catch(() => null);
     if (state.projects.length) await selectProject(state.projects[0].name);
     await pollJobs();
   } catch (error) {

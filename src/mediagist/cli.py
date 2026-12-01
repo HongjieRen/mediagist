@@ -12,7 +12,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from . import __version__, export, knowledge, manifest, ocr as ocr_mod, revisions, transcribe as transcribe_mod
+from . import __version__, export, knowledge, ocr as ocr_mod, revisions, transcribe as transcribe_mod
 from . import enrich as enrich_mod
 from . import pipeline, project, verify as verify_mod
 from .config import Config
@@ -40,17 +40,7 @@ def _project_config(project_dir: Path, path: Optional[Path]) -> Config:
     cfg = _config(path)
     if path is not None:
         return cfg
-    try:
-        evidence = manifest.load(project_dir)
-    except Exception:
-        return cfg
-    for section in ("audio", "transcribe", "ocr"):
-        saved = evidence.config.get(section, {})
-        current = getattr(cfg, section)
-        for key, value in saved.items():
-            if hasattr(current, key):
-                setattr(current, key, value)
-    return cfg
+    return pipeline.inherit_project_config(cfg, project_dir)
 
 
 T = TypeVar("T")
@@ -823,23 +813,29 @@ def doctor() -> None:
             table.add_row(label, f"ok ({version})")
         except Exception:
             table.add_row(label, "[yellow]not installed[/yellow]")
-    from . import asr_course2md, ocr_vision
-
-    c2m = asr_course2md.status(Config.load())
-    table.add_row(
-        "course2md (Qwen3-ASR)",
-        f"[green]ready[/green] {c2m['version']} ({c2m['binary']})"
-        if c2m["ready"]
-        else f"[yellow]unavailable[/yellow] ({c2m['error']})",
-    )
-    vs = ocr_vision.vision_status()
-    table.add_row(
-        "Apple Vision (OCR)",
-        f"[green]ready[/green] ({'cached' if vs['binary_cached'] else 'swiftc'})"
-        if vs["available"]
-        else f"[yellow]unavailable[/yellow] ({vs['platform']})",
-    )
     console.print(table)
+
+    from . import doctor as doctor_mod
+    from .settings import apply_download_source
+
+    cfg = Config.load()
+    apply_download_source(cfg)
+    report = doctor_mod.summary(doctor_mod.checks(cfg))
+    ready = Table(title="Readiness (same checks as the workspace first-run guide)")
+    ready.add_column("Check")
+    ready.add_column("Status")
+    ready.add_column("How to fix")
+    colors = {"required": "red", "recommended": "yellow", "optional": "dim"}
+    for item in report["checks"]:
+        if item["ok"]:
+            status = f"[green]ok[/green] {item['detail']}"
+        else:
+            color = colors[item["level"]]
+            status = f"[{color}]{item['level']}: {item['detail']}[/{color}]"
+        ready.add_row(item["label"], status, item["hint"])
+    console.print(ready)
+    if not report["ready"]:
+        console.print("[red]Missing required tools: " + ", ".join(report["required_missing"]) + "[/red]")
 
 
 if __name__ == "__main__":

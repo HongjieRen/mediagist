@@ -1,0 +1,133 @@
+"""Workspace: re-run ASR/OCR on an existing project, auto-refreshed notes, first-run checks."""
+
+from __future__ import annotations
+
+import json
+import threading
+from pathlib import Path
+
+import pytest
+
+from mediagist import asr_course2md, doctor, knowledge, ocr as ocr_mod, serve, transcribe as transcribe_mod
+from mediagist.config import Config
+from tests.test_enrich import _transcript
+from tests.test_serve import _call
+
+
+@pytest.fixture()
+def workspace(evidence_project: Path, monkeypatch):
+    server = serve.Server(("127.0.0.1", 0), serve.Handler, evidence_project.parent, Config())
+    ran: list[dict] = []
+    # Jobs are recorded, not executed, unless a test runs one itself.
+    monkeypatch.setattr(server.jobs, "_run", lambda job: ran.append(job))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield server, f"http://127.0.0.1:{server.server_port}", evidence_project, ran
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def _post(server, base, path, body):
+    return _call(base, path, token=server.token, method="POST", body=body)
+
+
+def test_retranscribe_and_reocr_jobs_keep_the_notes_mode(workspace) -> None:
+    server, base, project, _ = workspace
+    knowledge.build(project)
+    status, payload, _ = _post(server, base, "/api/project/retranscribe",
+                               {"name": project.name, "asr_provider": "course2md", "asr_language": "zh"})
+    assert status == 200
+    job = payload["job"]
+    assert (job["kind"], job["asr_provider"], job["asr_language"], job["enrich"]) == (
+        "retranscribe", "course2md", "zh", False
+    )
+    status, payload, _ = _post(server, base, "/api/project/retranscribe",
+                               {"name": project.name, "asr_provider": "sensevoice"})
+    assert status == 400 and "unknown ASR engine" in payload["error"]
+    status, payload, _ = _post(server, base, "/api/project/retranscribe",
+                               {"name": project.name, "subtitles": "/no/such.vtt"})
+    assert status == 400 and "subtitle file not found" in payload["error"]
+    status, payload, _ = _post(server, base, "/api/project/reocr",
+                               {"name": project.name, "ocr_provider": "vision"})
+    assert status == 200 and payload["job"]["kind"] == "reocr" and payload["job"]["force"] is True
+    status, payload, _ = _post(server, base, "/api/project/reocr",
+                               {"name": project.name, "ocr_provider": "tesseract"})
+    assert status == 400
+
+
+def test_retranscribe_job_keeps_project_chunking_and_switches_engine(
+    evidence_project: Path, monkeypatch
+) -> None:
+    payload = json.loads((evidence_project / "manifest.json").read_text())
+    payload["config"]["audio"]["chunk_minutes"] = 3.0
+    (evidence_project / "manifest.json").write_text(json.dumps(payload))
+    seen: dict = {}
+
+    def fake_transcribe(project_dir, cfg, **kwargs):
+        seen.update(provider=cfg.transcribe.provider, language=cfg.transcribe.language,
+                    chunk=cfg.audio.chunk_minutes)
+
+    monkeypatch.setattr(transcribe_mod, "transcribe_project", fake_transcribe)
+    finished: list[Path] = []
+    manager = serve.JobManager(evidence_project.parent, Config())
+    monkeypatch.setattr(manager, "_finish", lambda project_dir, cfg, provider: finished.append(project_dir))
+    monkeypatch.setattr(serve.verify_mod, "verify", lambda root: type("R", (), {"ok": True, "warnings": [], "errors": []})())
+    manager._run({
+        "kind": "retranscribe", "project": str(evidence_project), "name": evidence_project.name,
+        "asr_provider": "whisper", "asr_language": "en",
+    })
+    assert seen == {"provider": "whisper", "language": "en", "chunk": 3.0}
+    assert finished == [evidence_project.resolve()]
+
+    ocr_seen: dict = {}
+    monkeypatch.setattr(ocr_mod, "ocr_project", lambda root, cfg, force=False: ocr_seen.update(provider=cfg.ocr.provider, force=force))
+    manager._run({
+        "kind": "reocr", "project": str(evidence_project), "name": evidence_project.name,
+        "ocr_provider": "paddleocr", "force": True,
+    })
+    assert ocr_seen == {"provider": "paddleocr", "force": True}
+
+
+def test_edits_rebuild_skeleton_notes_but_never_call_the_model_again(workspace) -> None:
+    server, _, project, ran = workspace
+    knowledge.build(project)
+    assert serve._auto_refresh(server, project) is None  # notes are current
+    _transcript(project, ["改过的原文"])
+    job = serve._auto_refresh(server, project)
+    assert job is not None and job["auto"] is True and job["enrich"] is False
+    with server.jobs.lock:  # a job already running for this project: never queue a second
+        server.jobs.jobs["busy"] = {"id": "busy", "project": str(project), "status": "running"}
+    assert serve._auto_refresh(server, project) is None
+
+    package = knowledge.load(project)
+    package.mode = "enriched"
+    (project / "knowledge/knowledge.json").write_text(package.model_dump_json(), encoding="utf-8")
+    for item in server.jobs.jobs.values():
+        item["status"] = "done"
+    assert serve._auto_refresh(server, project) is None
+
+
+def test_doctor_reports_required_and_recommended_tools(monkeypatch) -> None:
+    monkeypatch.setattr(doctor.shutil, "which", lambda name: None)
+    monkeypatch.setattr(asr_course2md, "status", lambda cfg: {
+        "ready": False, "binary": None, "version": None, "error": "course2md not found"})
+    monkeypatch.setattr(transcribe_mod, "whisper_backend", lambda: None)
+    report = doctor.summary(doctor.checks(Config()))
+    assert report["ready"] is False and report["required_missing"] == ["ffmpeg"]
+    assert "asr_any" in report["recommended_missing"]
+    ffmpeg = next(item for item in report["checks"] if item["id"] == "ffmpeg")
+    assert "brew install ffmpeg" in ffmpeg["hint"]
+
+    monkeypatch.setattr(doctor.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(transcribe_mod, "whisper_backend", lambda: "faster-whisper")
+    report = doctor.summary(doctor.checks(Config()))
+    assert report["ready"] is True
+    whisper = next(item for item in report["checks"] if item["id"] == "whisper")
+    assert whisper["ok"] and "large-v3-turbo" in whisper["detail"]
+
+
+def test_doctor_endpoint(workspace) -> None:
+    server, base, _, _ = workspace
+    status, payload, _ = _call(base, "/api/doctor", token=server.token)
+    assert status == 200 and {item["id"] for item in payload["checks"]} >= {"ffmpeg", "whisper", "ocr"}

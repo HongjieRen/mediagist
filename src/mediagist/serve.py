@@ -111,6 +111,14 @@ class JobManager:
             self._save()
             return True
 
+    def has_active(self, project_dir: Path) -> bool:
+        key = str(project_dir)
+        with self.lock:
+            return any(
+                job.get("project") == key and job.get("status") in {"queued", "running"}
+                for job in self.jobs.values()
+            )
+
     def retry(self, job_id: str, *, allow_download: bool = False) -> dict:
         """Submit a finished-but-unsuccessful job again with the same request."""
         with self.lock:
@@ -235,6 +243,37 @@ class JobManager:
                 ocr_mod.ocr_project(project_dir, cfg)
             check_cancelled(lambda: bool(job.get("cancel_requested")))
             self._finish(project_dir, cfg, provider)
+        elif job["kind"] == "retranscribe":
+            pipeline.inherit_project_config(cfg, project_dir, ("audio", "ocr"))
+            if job.get("asr_provider"):
+                cfg.transcribe.provider = str(job["asr_provider"])
+            if job.get("asr_language"):
+                cfg.transcribe.language = str(job["asr_language"])
+            subtitles_raw = job.get("subtitles")
+            if subtitles_raw:
+                self._update(job, stage="importing subtitles")
+                pipeline.import_subtitles(
+                    project_dir, Path(str(subtitles_raw)),
+                    rolling_vtt=bool(job.get("rolling_vtt")),
+                )
+            else:
+                self._update(job, stage="transcribing audio")
+                transcribe_mod.transcribe_project(
+                    project_dir,
+                    cfg,
+                    cancelled=lambda: bool(job.get("cancel_requested")),
+                    progress=lambda message: self._update(job, stage=message),
+                )
+            check_cancelled(lambda: bool(job.get("cancel_requested")))
+            self._finish(project_dir, cfg, provider)
+        elif job["kind"] == "reocr":
+            pipeline.inherit_project_config(cfg, project_dir, ("ocr",))
+            if job.get("ocr_provider"):
+                cfg.ocr.provider = str(job["ocr_provider"])
+            self._update(job, stage="reading slides")
+            ocr_mod.ocr_project(project_dir, cfg, force=bool(job.get("force")))
+            check_cancelled(lambda: bool(job.get("cancel_requested")))
+            self._finish(project_dir, cfg, provider)
         elif job["kind"] == "reading_hd_ocr":
             cfg = self.cfg.model_copy(deep=True)
             if job.get("ocr_provider"):
@@ -287,6 +326,16 @@ class JobManager:
         current = getattr(self, "_active", None)
         if current is not None:
             self._update(current, **changes)
+
+
+def _current_mode_enriched(project_dir: Path, requested: Any) -> bool:
+    """Keep the project's current notes mode unless the request names one."""
+    if requested is not None:
+        return bool(requested)
+    return (
+        (project_dir / "knowledge/knowledge.json").is_file()
+        and knowledge.load(project_dir).mode == "enriched"
+    )
 
 
 def _whisper_model_cached(cfg: Config) -> bool | None:
@@ -407,6 +456,34 @@ def _rebuild_reading_after_revision(
         return reading_mod.build(project_dir).model_dump(mode="json"), None
     except Exception as exc:  # report, the revision itself succeeded
         return None, str(exc) or type(exc).__name__
+
+
+def _auto_refresh(server: "Server", project_dir: Path) -> dict | None:
+    """After an edit, rebuild evidence-only notes in the background.
+
+    Semantic (enriched) notes are not rebuilt automatically: that would
+    call the model again.  They are marked stale and rebuilt on request.
+    """
+    try:
+        if not (project_dir / "knowledge/knowledge.json").is_file():
+            return None
+        package = knowledge.load(project_dir)
+        if package.mode != "skeleton" or server.jobs.has_active(project_dir):
+            return None
+        try:
+            knowledge.validate_current(
+                project_dir, package, manifest.load(project_dir),
+                knowledge.load_transcript(project_dir),
+            )
+            return None
+        except knowledge.KnowledgeError:
+            pass
+        return server.jobs.submit({
+            "kind": "rebuild", "project": str(project_dir), "name": project_dir.name,
+            "enrich": False, "auto": True,
+        })
+    except Exception:  # the edit itself succeeded; never fail the request here
+        return None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -669,6 +746,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings":
                 self._json(settings_mod.read(self.server.cfg, self.server.config_file))
                 return
+            if path == "/api/doctor":
+                from . import doctor as doctor_mod
+
+                self._json(doctor_mod.summary(doctor_mod.checks(self.server.cfg)))
+                return
             if path == "/media/video":
                 self._serve_video(self._project(query.get("name", [""])[0]))
                 return
@@ -820,14 +902,44 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 self._json({"job": job})
                 return
+            if path == "/api/project/retranscribe":
+                project_dir = self._project(payload.get("name", ""))
+                asr_provider = str(payload.get("asr_provider") or "auto")
+                if asr_provider not in settings_mod.ASR_PROVIDERS:
+                    raise ValueError(f"unknown ASR engine: {asr_provider}")
+                subtitles_raw = str(payload.get("subtitles") or "").strip()
+                if subtitles_raw and not Path(subtitles_raw).expanduser().is_file():
+                    raise ValueError(f"subtitle file not found: {subtitles_raw}")
+                job = self.server.jobs.submit({
+                    "kind": "retranscribe",
+                    "project": str(project_dir),
+                    "name": project_dir.name,
+                    "asr_provider": asr_provider,
+                    "asr_language": str(payload.get("asr_language") or "") or None,
+                    "subtitles": subtitles_raw or None,
+                    "rolling_vtt": bool(payload.get("rolling_vtt")),
+                    "enrich": _current_mode_enriched(project_dir, payload.get("enrich")),
+                })
+                self._json({"job": job})
+                return
+            if path == "/api/project/reocr":
+                project_dir = self._project(payload.get("name", ""))
+                ocr_provider = str(payload.get("ocr_provider") or "auto")
+                if ocr_provider not in settings_mod.OCR_PROVIDERS:
+                    raise ValueError(f"unknown OCR engine: {ocr_provider}")
+                job = self.server.jobs.submit({
+                    "kind": "reocr",
+                    "project": str(project_dir),
+                    "name": project_dir.name,
+                    "ocr_provider": ocr_provider,
+                    "force": bool(payload.get("force", True)),
+                    "enrich": _current_mode_enriched(project_dir, payload.get("enrich")),
+                })
+                self._json({"job": job})
+                return
             if path == "/api/rebuild":
                 project_dir = self._project(payload.get("name", ""))
-                enriched = payload.get("enrich")
-                if enriched is None:
-                    enriched = (
-                        (project_dir / "knowledge/knowledge.json").is_file()
-                        and knowledge.load(project_dir).mode == "enriched"
-                    )
+                enriched = _current_mode_enriched(project_dir, payload.get("enrich"))
                 job = self.server.jobs.submit(
                     {
                         "kind": "rebuild",
@@ -901,6 +1013,7 @@ class Handler(BaseHTTPRequestHandler):
                         "revision": revision.model_dump(),
                         "reading": reading_doc,
                         "reading_error": reading_error,
+                        "auto_rebuild_job": _auto_refresh(self.server, project_dir),
                     }
                 )
                 return
@@ -911,7 +1024,10 @@ class Handler(BaseHTTPRequestHandler):
                     reading_doc, reading_error = _rebuild_reading_after_revision(
                         project_dir, payload
                     )
-                self._json({"deleted": ok, "reading": reading_doc, "reading_error": reading_error})
+                self._json({
+                    "deleted": ok, "reading": reading_doc, "reading_error": reading_error,
+                    "auto_rebuild_job": _auto_refresh(self.server, project_dir),
+                })
                 return
             if path == "/api/revisions/replace-preview":
                 project_dir = self._project(payload.get("name", ""))
@@ -937,7 +1053,10 @@ class Handler(BaseHTTPRequestHandler):
                     reading_doc, reading_error = _rebuild_reading_after_revision(
                         project_dir, payload
                     )
-                self._json({"result": res, "reading": reading_doc, "reading_error": reading_error})
+                self._json({
+                    "result": res, "reading": reading_doc, "reading_error": reading_error,
+                    "auto_rebuild_job": _auto_refresh(self.server, project_dir),
+                })
                 return
             if path == "/api/revisions/undo-batch":
                 project_dir = self._project(payload.get("name", ""))
@@ -948,7 +1067,10 @@ class Handler(BaseHTTPRequestHandler):
                     reading_doc, reading_error = _rebuild_reading_after_revision(
                         project_dir, payload
                     )
-                self._json({"removed": removed, "reading": reading_doc, "reading_error": reading_error})
+                self._json({
+                    "removed": removed, "reading": reading_doc, "reading_error": reading_error,
+                    "auto_rebuild_job": _auto_refresh(self.server, project_dir),
+                })
                 return
             if path == "/api/suggestions/refresh":
                 from . import suggest as suggest_mod
@@ -974,6 +1096,7 @@ class Handler(BaseHTTPRequestHandler):
                     {
                         "revision": revision.model_dump(),
                         "suggestions": [item.model_dump(mode="json") for item in remaining],
+                        "auto_rebuild_job": _auto_refresh(self.server, project_dir),
                     }
                 )
                 return
