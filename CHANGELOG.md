@@ -101,5 +101,6 @@ published.
 - Semantic (model-written) notes are experimental and have not been checked by a
   human.
 - The timestamp accuracy of Qwen3-ASR has not been measured yet.
-- No clean install has been tested yet on any platform.
+- A clean install has been tested only on Linux, and only without the speech and OCR
+  models. macOS, Windows and the model downloads have not been tested yet.
 - The test suite has not run on Windows or in CI yet.
