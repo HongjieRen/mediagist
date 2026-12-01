@@ -640,3 +640,20 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
   - `replay exit=0`（2s）：`windows=15, unexpected=0, missing=34, structural_errors=0`。
   - `wheel exit=0`（1s）：`tree unchanged`。
 - **构件：** `dist/mediagist-2.1.0-py3-none-any.whl`，SHA-256 `f973b02e28e9e49a4382388174f3ddb9ccf65d6a8fa33fb5ae12cba57e5e053a`。
+
+
+## 2.2.0 正式版门禁
+
+**可交付范围：** 在 `2.1.0` 基础上完成阅读版与语义版融合（阅读版内嵌语义总览与分节要点）、离线轻量 LaTeX 公式渲染，以及多项目库置顶、标签筛选与跨项目全局搜索。
+
+- **新增能力与验证：**
+  - **阅读版融合语义整理**（`export_reading.py`、`webapp.html`）：保持 `reading.json` 确定性不变；当存在同源 `enriched` 知识包时，`reading.md`、`reading.html` 与工作台阅读版自动在顶部内嵌「语义总览」、在对应阅读分节内嵌「本节要点」（保留 `画面读图` / `待核对` 徽标），`notes.md` 与 `index.html` 保持兼容。
+  - **离线轻量 LaTeX 公式渲染**（`math_render.py`、`enrich.py`、`export.py`）：零外网依赖（< 5 KB DOM 安全渲染分式、上下标、根号、希腊字母与常见算符，跳过 `<pre>`、`blockquote.quote`、原转写与金额数字，支持点击复制源码）。
+  - **多项目笔记库管理**（`library.py`、`serve.py`、`webapp.html`）：支持 `.mediagist-library.json` 项目置顶与标签、标签筛选以及跨项目全局搜索（命中单元、有效转写、书签笔记并直达时间点）。
+- **门禁结果（2026-12-01，Mac，在 `762e83d` 上运行，标签 `v2.2.0` 指向该提交，汇总见 `.work/release-gate/v2.2.0/summary.txt`）：**
+  - `ruff exit=0`（0s）；`mypy exit=0`（0s）。
+  - `pytest exit=0`（48s）：**443 passed**，总覆盖率 **87.90%**（门槛 80%）。
+  - `chrome exit=0`（16s）：系统 Chrome 工作台与离线导出回归通过。
+  - `replay exit=0`（2s）：`windows=15, unexpected=0, missing=34, structural_errors=0`。
+  - `wheel exit=0`（1s）：`tree unchanged`。
+- **构件：** `dist/mediagist-2.2.0-py3-none-any.whl`，SHA-256 `886329517705d0401b58e773cfe0dcb2a1f0e9b11069579de9b5370a76b1faa2`。
