@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Protocol
 
-from . import asr_sensevoice
+from . import asr_course2md, asr_sensevoice
 from . import audio as audio_mod
 from . import checkpoint, manifest, revisions
 from .config import Config
@@ -135,6 +135,30 @@ def _has_mlx_whisper() -> bool:
         return True
 
 
+COURSE2MD_NAMES = {"course2md", "course2md-asr", "qwen3"}
+
+
+def _will_use_course2md(cfg: Config) -> bool:
+    return cfg.transcribe.provider.strip().lower() in COURSE2MD_NAMES
+
+
+def _course2md_meta(cfg: Config) -> dict[str, object]:
+    """Fingerprint keys of the course2md provider without starting it."""
+    binary = asr_course2md.find_binary(cfg)
+    version: str | None = None
+    if binary is not None:
+        try:
+            version = asr_course2md.probe_version(binary)
+        except asr_course2md.Course2mdError:
+            version = None
+    return {
+        "resolved_provider": asr_course2md.PROVIDER_NAME,
+        "course2md_version": version,
+        "asr_model": cfg.course2md.asr_model.strip() or asr_course2md.ASR_MODELS[0],
+        "asr_backend": cfg.course2md.asr_provider.strip() or "default",
+    }
+
+
 def _will_use_sensevoice(cfg: Config) -> bool:
     provider = cfg.transcribe.provider.strip().lower()
     if provider in {"sensevoice", "sherpa-onnx", "sherpa_onnx"}:
@@ -151,6 +175,11 @@ def _will_use_sensevoice(cfg: Config) -> bool:
 
 def resolve_provider(cfg: Config) -> AsrProvider:
     provider = cfg.transcribe.provider.strip().lower()
+    if provider in COURSE2MD_NAMES:
+        try:
+            return asr_course2md.Course2mdAsr(cfg)
+        except asr_course2md.Course2mdError as exc:
+            raise TranscriptError(str(exc)) from exc
     if provider in {"sensevoice", "sherpa-onnx", "sherpa_onnx"}:
         return asr_sensevoice.SherpaSenseVoiceProvider(cfg)
     if provider in {"mlx-whisper", "mlx_whisper"}:
@@ -165,7 +194,7 @@ def resolve_provider(cfg: Config) -> AsrProvider:
         )
     raise TranscriptError(
         f"unsupported ASR provider {cfg.transcribe.provider!r}; "
-        "supported: auto, mlx-whisper, sensevoice"
+        "supported: auto, course2md, mlx-whisper, sensevoice"
     )
 
 
@@ -182,6 +211,8 @@ def _stage_config_for_fingerprint(cfg: Config, provider: AsrProvider | None) -> 
         meta = meta_fn()
         if isinstance(meta, dict):
             return {**base, **meta}
+    if provider is None and _will_use_course2md(cfg):
+        return {**base, **_course2md_meta(cfg)}
     if provider is None and _will_use_sensevoice(cfg):
         extra: dict[str, object] = {
             "resolved_provider": "sensevoice",
@@ -394,6 +425,23 @@ def transcribe_project(
     try:
         active = provider or resolve_provider(cfg)
         language = _language(cfg)
+        if getattr(active, "whole_file", False):
+            transcript, outputs = _transcribe_whole_file(
+                project_root, evidence, cfg, active, cancelled=cancelled, progress=progress
+            )
+            transcript_path, plain_text_path = _write_transcript_files(project_root, transcript)
+            outputs = [transcript_path, plain_text_path, *outputs]
+    except Exception as exc:
+        checkpoint.fail(project_root, state, "transcribe", fingerprint, str(exc))
+        raise
+    if getattr(active, "whole_file", False):
+        checkpoint.complete(
+            project_root, state, "transcribe", fingerprint, outputs,
+            warnings=[issue.message for issue in transcript.quality],
+        )
+        return transcript
+
+    try:
         chunks = audio_mod.make_chunks(
             project_root,
             evidence.audio,
@@ -507,6 +555,65 @@ def transcribe_project(
         warnings=[issue.message for issue in quality],
     )
     return transcript
+
+
+def _transcribe_whole_file(
+    project_root: Path,
+    evidence: EvidenceManifest,
+    cfg: Config,
+    active: AsrProvider,
+    *,
+    cancelled: Callable[[], bool] | None,
+    progress: Callable[[str], None] | None,
+) -> tuple[Transcript, list[Path]]:
+    """Run a provider that reads the original video once (course2md)."""
+    from .importers.course2md import _clamp_tail, _speech_cues
+    from .subtitles import SubtitleError, segments_from_cues
+
+    video = Path(evidence.source.path)
+    if not video.is_file():
+        raise TranscriptError(
+            f"original video not found at {video}; {active.name} reads the video itself. "
+            "Move it back or re-run `mediagist process` with its new path"
+        )
+    if video.stat().st_size != evidence.source.size_bytes:
+        raise TranscriptError(
+            f"original video changed since `mediagist process`: {video}"
+        )
+    if progress is not None:
+        progress(f"transcribing with {active.name} ({active.model}); this runs in one pass")
+    try:
+        timeline, _ = active.run(  # type: ignore[attr-defined]
+            video, project_root / "transcript", cancelled=cancelled
+        )
+    except asr_course2md.Course2mdCancelled as exc:
+        raise TranscriptCancelled(str(exc)) from exc
+    except asr_course2md.Course2mdError as exc:
+        raise TranscriptError(str(exc)) from exc
+    cues, tail_issue = _clamp_tail(_speech_cues(timeline), evidence.duration_ms)
+    try:
+        segments = segments_from_cues(cues, evidence.duration_ms)
+    except SubtitleError as exc:
+        raise TranscriptError(f"invalid {active.name} timeline: {exc}") from exc
+    meta_fn = getattr(active, "fingerprint_meta", None)
+    meta = meta_fn() if callable(meta_fn) else {}
+    request_config = {
+        "provider": cfg.transcribe.provider,
+        "model": active.model,
+        "language": cfg.transcribe.language,
+        **{key: value for key, value in meta.items() if key != "resolved_provider"},
+        "timeline_sha256": file_hash(timeline),
+    }
+    transcript = Transcript(
+        source_hash=evidence.source.content_hash,
+        provider=active.name,
+        model=active.model,
+        language=_language(cfg),
+        request_config=request_config,
+        segments=segments,
+        quality=[tail_issue] if tail_issue is not None else [],
+    )
+    return transcript, [timeline]
 
 
 def save_external_transcript(

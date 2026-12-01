@@ -313,7 +313,7 @@ def transcribe(
     project_dir: Path = typer.Argument(..., help="Output directory from `process`"),
     config_file: Optional[Path] = typer.Option(None, "--config", "-c"),
     provider: Optional[str] = typer.Option(
-        None, "--provider", help="auto, mlx-whisper, or sensevoice"
+        None, "--provider", help="auto, course2md, mlx-whisper, or sensevoice"
     ),
     model: Optional[str] = typer.Option(None, "--model", help="MLX Whisper model or local path"),
     model_dir: Optional[Path] = typer.Option(
@@ -359,6 +359,7 @@ def transcribe(
                 # ASR provider/model default.
                 if existing.provider in {
                     "auto",
+                    "course2md-asr",
                     "mlx-whisper",
                     "mlx_whisper",
                     "sensevoice",

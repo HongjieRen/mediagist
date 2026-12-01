@@ -48,6 +48,10 @@ max_slides = 0             # 0 = all; talk profile caps this at 120
 
 # [course2md]
 # library_root = ""        # optional published course2md notes folder for `mediagist serve`
+# binary = ""              # course2md executable for [transcribe] provider = "course2md"; empty = PATH
+# asr_model = "qwen3-1.7b"  # or "qwen3-0.6b"
+# asr_provider = ""         # course2md --provider (coreml, gpu, cpu, ...); empty = its platform default
+# download_models = false   # true lets course2md download the ASR model on first use
 
 # One enrichment pipeline, two interchangeable backends. Both speak the
 # OpenAI-compatible /chat/completions protocol. Only text is sent: no video,

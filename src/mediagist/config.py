@@ -115,6 +115,10 @@ class EnrichConfig(Section):
 
 class Course2mdConfig(Section):
     library_root: str = ""  # Optional directory of published course2md notes
+    binary: str = ""  # course2md executable; empty = PATH or a usual install dir
+    asr_model: str = "qwen3-1.7b"  # qwen3-1.7b or qwen3-0.6b
+    asr_provider: str = ""  # course2md --provider; empty = its platform default
+    download_models: bool = False  # pass --download-models (fetches models on first use)
 
 
 class Config(BaseModel):
