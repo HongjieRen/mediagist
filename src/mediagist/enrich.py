@@ -220,7 +220,9 @@ class OpenAICompatibleProvider:
             try:
                 self.request_count += 1
                 self.last_call_used_images = bool(active_images)
-                return self._request(system, user, active_images)
+                if active_images:
+                    return self._request(system, user, active_images)
+                return self._request(system, user)
             except urllib.error.HTTPError as exc:
                 detail = ""
                 try:
