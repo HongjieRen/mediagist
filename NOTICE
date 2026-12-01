@@ -1,19 +1,28 @@
 NOTICE
 ======
 
-mediagist references the course2md project (https://github.com/mizorewww/course2md)
-at revision eda79caf4da20f5b3351b58bdab89089da6dc73c in two narrow ways:
+mediagist works with the course2md project (https://github.com/mizorewww/course2md)
+in three narrow ways (references below are to revision
+eda79caf4da20f5b3351b58bdab89089da6dc73c unless stated otherwise):
 
 1. Raw timeline interoperability: `mediagist import course2md` reads the raw
    timeline JSONL produced by course2md and binds it to user-supplied media.
    Only the raw timeline format is consumed; mediagist does not reuse
-   course2md's sentence splitting, filler-word filtering, downloading, or
-   model pipelines.
+   course2md's sentence splitting or filler-word filtering.
 2. Reading paragraph thresholds: the reading view's paragraph grouping
    (a pause break around 3.5 s and a merged-paragraph cap around 420
    characters) follows the reference values `PARAGRAPH_GAP_SECS = 3.5` and
    `MAX_PARAGRAPH_CHARS = 420` in
    https://github.com/mizorewww/course2md/blob/eda79caf4da20f5b3351b58bdab89089da6dc73c/crates/c2m-core/src/timeline.rs
+3. Speech recognition: when course2md 3.x is installed, mediagist runs its
+   command-line program as a separate process to transcribe the video with
+   Qwen3-ASR (course2md downloads its model only after the user agrees), then
+   reads the resulting raw timeline as in (1).
+
+mediagist does not include or redistribute course2md, Qwen3-ASR, Whisper,
+faster-whisper, MLX Whisper, PaddleOCR or any of their models.  Users install
+them from their own sources, under their own licenses.  Qwen3-ASR is developed
+by the Qwen team (https://github.com/QwenLM).
 
 These are references and boundaries only; nothing here claims a port of
 upstream behavior, and nothing here relicenses mediagist itself. The upstream
