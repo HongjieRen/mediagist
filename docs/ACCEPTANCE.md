@@ -566,3 +566,21 @@ printf '启动工作台：%s serve --root <工程目录>\n' "$V/bin/mediagist"
 - **无缓存新 venv 从 wheel 首装全流程验证（`.work/release-gate/v1.0.0/fresh-install/`）：**
   - 在仓库源码树外（`/tmp`）以全新 `python3.12 -m venv` + `pip install --no-cache-dir dist/mediagist-1.0.0-py3-none-any.whl` 安装，`pip check` 无冲突，`mediagist.__version__ == "1.0.0"`（来自 `site-packages`）。
   - `HF_HOME`、`XDG_CACHE_HOME`、`PADDLE_PDX_CACHE_HOME`、`MEDIAGIST_SENSEVOICE_DIR` 均指向空目录，`mediagist doctor` 通过，并跑通 `process → transcribe --from-subtitles → ocr --provider vision → export --reading-only → ocr --reading-hd --scope shown --provider vision → export --reading-only → verify` 全流程（`verify` 零错误通过，产出 `reading.md` 与 `reading.html`）。
+
+
+## 1.1.0 正式版门禁
+
+**可交付范围：** 在 `1.0.0` 基础上纳入阅读版三项体验与精度优化（`reading-5` 规则与 `slides` 场景灵敏度调整）及本机磁盘清理。
+
+- **三项优化与 M3 样片隔离复测：**
+  - **连续静态同期图去重**（`reading._build_runs`）：保留与主图 `base` 的稳定性判定不变，同期图额外与上一张同期图比对去重；`slides-xiyan` 原第 3 节 `30` 张鼠标微动同页 `slide_0004` 同期图降至 **`1`** 张（全片各节最多 `7` 张）。
+  - **密集同期图无主图长段切窗**（`reading._text_sections`）：无主图长段超过 `6` 张同期图时按 **`120s`（2 分钟）** 停顿感知切窗；`mixed-roadshow2` 由 `1` 节 `25` 张图拆分为 **`3`** 节（`0–120s` 6 图 42 段、`120–240s` 6 图 47 段、`240–330s` 13 图 42 段），图片与转写无遗漏。
+  - **`slides` 快翻页捕获**（`SceneConfig` / `apply_profile("slides")`）：`threshold` 由 `0.3` 调至 `0.12`、`min_gap_ms` 由 `800` 调至 `500`；`slides-xiyan` 隔离复测中 6 页快翻与 2 处过渡切页全部在 **`61–830ms`（`≤ 1s`）** 内命中。
+- **本机磁盘清理：** 删除 `Qwen2.5-32B-Instruct-4bit` HuggingFace 缓存（释放 **`18.68 GiB`**，保留 `whisper-large-v3-turbo`）及 `.work/` 非门禁临时目录（`fresh-install`、作废 `m3/`、`hd-check`，释放 **`1.49 GiB`**），合计释放 **`20.17 GiB`**。
+- **门禁结果（2026-12-01，Mac，在 `1af5e29` 上运行，标签 `v1.1.0` 指向该提交，汇总见 `.work/release-gate/v1.1.0/summary.txt`）：**
+  - `ruff exit=0`（0s）；`mypy exit=0`（1s）。
+  - `pytest exit=0`（51s）：**429 passed**，总覆盖率 **88.15%**（门槛 80%）。
+  - `chrome exit=0`（20s）：系统 Chrome 工作台与离线导出回归通过。
+  - `replay exit=0`（1s）：`windows=15, unexpected=0, missing=34, structural_errors=0`。
+  - `wheel exit=0`（1s）：`tree unchanged`。
+- **构件：** `dist/mediagist-1.1.0-py3-none-any.whl`，SHA-256 `05526e3e21ab153cb3b9753d15c36916e51d2bc6e78fa40acc616949c0a44819`。
