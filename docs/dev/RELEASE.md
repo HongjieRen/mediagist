@@ -124,6 +124,8 @@ sh scripts/release_gate.sh v3.0.0rc1
 
 然后在 Settings → General → Danger Zone → Change visibility 里把仓库设为 Public。
 
+同时在 Settings → General → Features 里勾选 **Discussions**：README、CONTRIBUTING 和 PyPI 页面都链接到它。
+
 ## 7. M4 内容验收（用 PyPI 上的 rc）
 
 - 按 `docs/dev/EVAL.md` 准备四段素材：纯 PPT 课程、讲者与 PPT 交替、几乎没有幻灯片，以及一段英文 PPT 讲座。每段 3–10 分钟，都没参与过开发。

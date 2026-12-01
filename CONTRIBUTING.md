@@ -3,6 +3,10 @@
 Thanks for your interest in mediagist. Issues and pull requests are welcome, in
 English or Chinese (中文也可以).
 
+For questions and open-ended ideas, start a thread in
+[Discussions](https://github.com/HongjieRen/mediagist/discussions); keep Issues for bugs
+and concrete feature requests.
+
 This is a small project maintained in spare time, so there is no promised response
 time. No CLA is needed: by submitting a pull request you agree that your
 contribution is licensed under the project's [MIT License](LICENSE).

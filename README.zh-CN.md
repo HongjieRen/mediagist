@@ -201,6 +201,13 @@ input_mode = "text"                       # text | multimodal（附带关键帧�
 mediagist 不分发上述项目的程序或模型；它们从各自的来源安装，遵循各自的许可证。
 安装问题请向上游反馈。详见 [NOTICE](NOTICE)。
 
+## 交流与反馈
+
+欢迎聊聊你用 mediagist 整理课程的经历：提问、提想法、分享哪些好用或不好用，中英文都可以。
+
+- [Discussions](https://github.com/HongjieRen/mediagist/discussions)：提问、使用技巧、想法、展示你整理出的笔记。
+- [Issues](https://github.com/HongjieRen/mediagist/issues)：bug 和具体的功能需求，请附上 `mediagist doctor` 的输出。
+
 ## 参与贡献与许可证
 
 欢迎提 Issue 和 Pull Request，见 [CONTRIBUTING.md](CONTRIBUTING.md)。

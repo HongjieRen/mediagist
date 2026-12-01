@@ -226,6 +226,15 @@ mediagist does not redistribute any of their binaries or models; they are instal
 from their own sources under their own licenses. Please report install problems with
 them upstream. Details are in [NOTICE](https://github.com/HongjieRen/mediagist/blob/main/NOTICE).
 
+## Feedback and discussion
+
+Using mediagist on your own courses? Questions, ideas and stories about what worked
+(or didn't) are very welcome, in English or Chinese:
+
+- [Discussions](https://github.com/HongjieRen/mediagist/discussions): questions, usage tips, ideas, showing what you made.
+- [Issues](https://github.com/HongjieRen/mediagist/issues): bugs and concrete feature requests. Please include the output
+  of `mediagist doctor`.
+
 ## Contributing and license
 
 Issues and pull requests are welcome; see [CONTRIBUTING.md](https://github.com/HongjieRen/mediagist/blob/main/CONTRIBUTING.md).
