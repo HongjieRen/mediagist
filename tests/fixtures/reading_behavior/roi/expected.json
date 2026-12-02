@@ -1,0 +1,46 @@
+{
+  "source_hash": "04115204dfc01cc1cc6febdb75f6e3fc492cf2af741399ef1d2abdb19cf23cf5",
+  "duration_ms": 10000,
+  "transcript_label": "本地字幕",
+  "sections": [
+    {
+      "start_ms": 1000,
+      "end_ms": 7000,
+      "primary": {
+        "slide_id": "slide_r",
+        "file": "frames/r0.png",
+        "at_ms": 1000,
+        "ocr_text": null,
+        "hd": false
+      },
+      "additional": [
+        {
+          "slide_id": "slide_r",
+          "file": "frames/r2.png",
+          "at_ms": 3000,
+          "ocr_text": null,
+          "hd": false
+        }
+      ],
+      "paragraphs": [
+        {
+          "start_ms": 1000,
+          "end_ms": 5000,
+          "segments": [
+            {
+              "id": "s1",
+              "start_ms": 1000,
+              "end_ms": 5000,
+              "text": "Only the left half matters.",
+              "original_text": null,
+              "revision_note": null,
+              "starred": false,
+              "bookmark_note": null,
+              "bookmark_id": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

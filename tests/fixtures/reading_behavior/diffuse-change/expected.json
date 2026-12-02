@@ -1,0 +1,46 @@
+{
+  "source_hash": "ebf7ddcd5d6b14f77bc9fd02271289d0efbfa6e32f085a42732a6906b880227a",
+  "duration_ms": 8000,
+  "transcript_label": "本地字幕",
+  "sections": [
+    {
+      "start_ms": 1000,
+      "end_ms": 7000,
+      "primary": {
+        "slide_id": "slide_z",
+        "file": "frames/z0.png",
+        "at_ms": 1000,
+        "ocr_text": null,
+        "hd": false
+      },
+      "additional": [
+        {
+          "slide_id": "slide_z",
+          "file": "frames/z1.png",
+          "at_ms": 2000,
+          "ocr_text": null,
+          "hd": false
+        }
+      ],
+      "paragraphs": [
+        {
+          "start_ms": 1000,
+          "end_ms": 5000,
+          "segments": [
+            {
+              "id": "s1",
+              "start_ms": 1000,
+              "end_ms": 5000,
+              "text": "Faint grid appears.",
+              "original_text": null,
+              "revision_note": null,
+              "starred": false,
+              "bookmark_note": null,
+              "bookmark_id": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

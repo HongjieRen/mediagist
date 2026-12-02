@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **Bookmarks show in the reading view of projects without slides.** Before, a
+  project with a transcript but no frames lost its stars and bookmark notes there.
+  The reading rules are now `reading-6`, so saved reading views are rebuilt once.
+
 ## 3.0.0rc1 (2026-12-02)
 
 First public pre-release. It runs on macOS, Linux and Windows, and its interface is

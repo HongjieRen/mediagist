@@ -1,0 +1,211 @@
+{
+  "source_hash": "dd85c2f81948a2e9c7531ba5e314c5d933768ccd138285b141fbf072d2c33cf6",
+  "duration_ms": 22000,
+  "transcript_label": "本地字幕",
+  "sections": [
+    {
+      "start_ms": 1000,
+      "end_ms": 6000,
+      "primary": null,
+      "additional": [
+        {
+          "slide_id": "slide_u1",
+          "file": "frames/u1.png",
+          "at_ms": 1000,
+          "ocr_text": null,
+          "hd": false
+        },
+        {
+          "slide_id": "slide_u2",
+          "file": "frames/u2.png",
+          "at_ms": 2000,
+          "ocr_text": null,
+          "hd": false
+        },
+        {
+          "slide_id": "slide_u3",
+          "file": "frames/u3.png",
+          "at_ms": 3000,
+          "ocr_text": null,
+          "hd": false
+        }
+      ],
+      "paragraphs": [
+        {
+          "start_ms": 1000,
+          "end_ms": 2000,
+          "segments": [
+            {
+              "id": "s1",
+              "start_ms": 1000,
+              "end_ms": 2000,
+              "text": "Quick flips.",
+              "original_text": null,
+              "revision_note": null,
+              "starred": false,
+              "bookmark_note": null,
+              "bookmark_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "start_ms": 6000,
+      "end_ms": 10000,
+      "primary": {
+        "slide_id": "slide_c",
+        "file": "frames/c0.png",
+        "at_ms": 6000,
+        "ocr_text": null,
+        "hd": false
+      },
+      "additional": [],
+      "paragraphs": [
+        {
+          "start_ms": 6100,
+          "end_ms": 7000,
+          "segments": [
+            {
+              "id": "s2",
+              "start_ms": 6100,
+              "end_ms": 7000,
+              "text": "Stable slide c.",
+              "original_text": null,
+              "revision_note": null,
+              "starred": false,
+              "bookmark_note": null,
+              "bookmark_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "start_ms": 10000,
+      "end_ms": 12000,
+      "primary": null,
+      "additional": [
+        {
+          "slide_id": "slide_q",
+          "file": "frames/q0.png",
+          "at_ms": 10000,
+          "ocr_text": null,
+          "hd": false
+        }
+      ],
+      "paragraphs": [
+        {
+          "start_ms": 10000,
+          "end_ms": 11000,
+          "segments": [
+            {
+              "id": "s3",
+              "start_ms": 10000,
+              "end_ms": 11000,
+              "text": "Too short to be stable.",
+              "original_text": null,
+              "revision_note": null,
+              "starred": false,
+              "bookmark_note": null,
+              "bookmark_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "start_ms": 12000,
+      "end_ms": 14000,
+      "primary": {
+        "slide_id": "slide_d",
+        "file": "frames/d0.png",
+        "at_ms": 12000,
+        "ocr_text": null,
+        "hd": false
+      },
+      "additional": [],
+      "paragraphs": [
+        {
+          "start_ms": 12100,
+          "end_ms": 13000,
+          "segments": [
+            {
+              "id": "s4",
+              "start_ms": 12100,
+              "end_ms": 13000,
+              "text": "Slide d.",
+              "original_text": null,
+              "revision_note": null,
+              "starred": false,
+              "bookmark_note": null,
+              "bookmark_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "start_ms": 14000,
+      "end_ms": 16000,
+      "primary": {
+        "slide_id": "slide_e",
+        "file": "frames/e0.png",
+        "at_ms": 14000,
+        "ocr_text": null,
+        "hd": false
+      },
+      "additional": [],
+      "paragraphs": [
+        {
+          "start_ms": 14100,
+          "end_ms": 15000,
+          "segments": [
+            {
+              "id": "s5",
+              "start_ms": 14100,
+              "end_ms": 15000,
+              "text": "Slide e.",
+              "original_text": null,
+              "revision_note": null,
+              "starred": false,
+              "bookmark_note": null,
+              "bookmark_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "start_ms": 16000,
+      "end_ms": 20000,
+      "primary": {
+        "slide_id": "slide_d",
+        "file": "frames/d2.png",
+        "at_ms": 16000,
+        "ocr_text": null,
+        "hd": false
+      },
+      "additional": [],
+      "paragraphs": [
+        {
+          "start_ms": 16100,
+          "end_ms": 18000,
+          "segments": [
+            {
+              "id": "s6",
+              "start_ms": 16100,
+              "end_ms": 18000,
+              "text": "Back to d.",
+              "original_text": null,
+              "revision_note": null,
+              "starred": false,
+              "bookmark_note": null,
+              "bookmark_id": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

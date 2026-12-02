@@ -1,0 +1,66 @@
+{
+  "schema_version": 2,
+  "generated_at": "2026-12-02T00:00:00+00:00",
+  "source_hash": "dd85c2f81948a2e9c7531ba5e314c5d933768ccd138285b141fbf072d2c33cf6",
+  "provider": "subtitle",
+  "model": "srt",
+  "language": null,
+  "request_config": {},
+  "segments": [
+    {
+      "id": "s1",
+      "start_ms": 1000,
+      "end_ms": 2000,
+      "text": "Quick flips.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "s2",
+      "start_ms": 6100,
+      "end_ms": 7000,
+      "text": "Stable slide c.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "s3",
+      "start_ms": 10000,
+      "end_ms": 11000,
+      "text": "Too short to be stable.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "s4",
+      "start_ms": 12100,
+      "end_ms": 13000,
+      "text": "Slide d.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "s5",
+      "start_ms": 14100,
+      "end_ms": 15000,
+      "text": "Slide e.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "s6",
+      "start_ms": 16100,
+      "end_ms": 18000,
+      "text": "Back to d.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    }
+  ],
+  "quality": []
+}

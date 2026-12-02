@@ -1,0 +1,21 @@
+{
+  "schema_version": 2,
+  "generated_at": "2026-12-02T00:00:00+00:00",
+  "source_hash": "f2374a7d0b2948cc673ab1a542905d10764db9610d543e3a3c53ba32e537bc41",
+  "provider": "subtitle",
+  "model": "srt",
+  "language": null,
+  "request_config": {},
+  "segments": [
+    {
+      "id": "s1",
+      "start_ms": 1000,
+      "end_ms": 3000,
+      "text": "Ambiguous.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    }
+  ],
+  "quality": []
+}

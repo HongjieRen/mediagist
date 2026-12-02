@@ -1,0 +1,102 @@
+{
+  "source_hash": "34bd444514cd68bef6c64a4994e3a005a1bcda72a81e33334fb6b4b8e7ddc1ff",
+  "duration_ms": 140000,
+  "transcript_label": "本地字幕",
+  "sections": [
+    {
+      "start_ms": 0,
+      "end_ms": 40000,
+      "primary": null,
+      "additional": [
+        {
+          "slide_id": "slide_v",
+          "file": "frames/v0.png",
+          "at_ms": 0,
+          "ocr_text": null,
+          "hd": false
+        }
+      ],
+      "paragraphs": [
+        {
+          "start_ms": 1000,
+          "end_ms": 4000,
+          "segments": [
+            {
+              "id": "s1",
+              "start_ms": 1000,
+              "end_ms": 4000,
+              "text": "Blank frame.",
+              "original_text": null,
+              "revision_note": null,
+              "starred": false,
+              "bookmark_note": null,
+              "bookmark_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "start_ms": 40000,
+      "end_ms": 80000,
+      "primary": {
+        "slide_id": "slide_w",
+        "file": "frames/w0.png",
+        "at_ms": 40000,
+        "ocr_text": null,
+        "hd": false
+      },
+      "additional": [],
+      "paragraphs": [
+        {
+          "start_ms": 41000,
+          "end_ms": 44000,
+          "segments": [
+            {
+              "id": "s2",
+              "start_ms": 41000,
+              "end_ms": 44000,
+              "text": "Text slide.",
+              "original_text": null,
+              "revision_note": null,
+              "starred": false,
+              "bookmark_note": null,
+              "bookmark_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "start_ms": 80000,
+      "end_ms": 130000,
+      "primary": {
+        "slide_id": "slide_x",
+        "file": "frames/x0.png",
+        "at_ms": 80000,
+        "ocr_text": null,
+        "hd": false
+      },
+      "additional": [],
+      "paragraphs": [
+        {
+          "start_ms": 81000,
+          "end_ms": 99000,
+          "segments": [
+            {
+              "id": "s3",
+              "start_ms": 81000,
+              "end_ms": 99000,
+              "text": "Logo held long enough.",
+              "original_text": null,
+              "revision_note": null,
+              "starred": false,
+              "bookmark_note": null,
+              "bookmark_id": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

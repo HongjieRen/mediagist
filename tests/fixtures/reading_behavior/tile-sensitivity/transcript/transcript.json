@@ -1,0 +1,21 @@
+{
+  "schema_version": 2,
+  "generated_at": "2026-12-02T00:00:00+00:00",
+  "source_hash": "e5f1e6e32c35b2417514ff57d97690a636724e9ac33a5d6c6750a2ec5492dd37",
+  "provider": "subtitle",
+  "model": "srt",
+  "language": null,
+  "request_config": {},
+  "segments": [
+    {
+      "id": "s1",
+      "start_ms": 1000,
+      "end_ms": 6000,
+      "text": "Annotations appear one by one.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    }
+  ],
+  "quality": []
+}

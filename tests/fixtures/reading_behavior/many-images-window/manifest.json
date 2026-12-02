@@ -1,0 +1,295 @@
+{
+  "schema_version": 2,
+  "generated_at": "2026-12-02T00:00:00+00:00",
+  "source": {
+    "path": "/videos/many-images-window.mp4",
+    "size_bytes": 1000,
+    "mtime_ns": 1,
+    "content_hash": "5479ec20b9a0d48f361125cf1218fc88242d60b3f5d406a695bb899ce9ab3372",
+    "duration_ms": 320000,
+    "video_start_ms": null,
+    "audio_start_ms": null,
+    "format_start_ms": 0,
+    "has_video": true,
+    "has_audio": true
+  },
+  "audio": null,
+  "slides": [
+    {
+      "slide_id": "slide_m00",
+      "file": "frames/m00.png",
+      "ts_ms": 0,
+      "occurrences": [
+        {
+          "ts_ms": 0,
+          "thumbnail": "frames/m00.png"
+        }
+      ],
+      "ocr_file": null,
+      "status": "ok"
+    },
+    {
+      "slide_id": "slide_m01",
+      "file": "frames/m01.png",
+      "ts_ms": 20000,
+      "occurrences": [
+        {
+          "ts_ms": 20000,
+          "thumbnail": "frames/m01.png"
+        }
+      ],
+      "ocr_file": null,
+      "status": "ok"
+    },
+    {
+      "slide_id": "slide_m02",
+      "file": "frames/m02.png",
+      "ts_ms": 40000,
+      "occurrences": [
+        {
+          "ts_ms": 40000,
+          "thumbnail": "frames/m02.png"
+        }
+      ],
+      "ocr_file": null,
+      "status": "ok"
+    },
+    {
+      "slide_id": "slide_m03",
+      "file": "frames/m03.png",
+      "ts_ms": 60000,
+      "occurrences": [
+        {
+          "ts_ms": 60000,
+          "thumbnail": "frames/m03.png"
+        }
+      ],
+      "ocr_file": null,
+      "status": "ok"
+    },
+    {
+      "slide_id": "slide_m04",
+      "file": "frames/m04.png",
+      "ts_ms": 80000,
+      "occurrences": [
+        {
+          "ts_ms": 80000,
+          "thumbnail": "frames/m04.png"
+        }
+      ],
+      "ocr_file": null,
+      "status": "ok"
+    },
+    {
+      "slide_id": "slide_m05",
+      "file": "frames/m05.png",
+      "ts_ms": 100000,
+      "occurrences": [
+        {
+          "ts_ms": 100000,
+          "thumbnail": "frames/m05.png"
+        }
+      ],
+      "ocr_file": null,
+      "status": "ok"
+    },
+    {
+      "slide_id": "slide_m06",
+      "file": "frames/m06.png",
+      "ts_ms": 120000,
+      "occurrences": [
+        {
+          "ts_ms": 120000,
+          "thumbnail": "frames/m06.png"
+        }
+      ],
+      "ocr_file": null,
+      "status": "ok"
+    },
+    {
+      "slide_id": "slide_m07",
+      "file": "frames/m07.png",
+      "ts_ms": 140000,
+      "occurrences": [
+        {
+          "ts_ms": 140000,
+          "thumbnail": "frames/m07.png"
+        }
+      ],
+      "ocr_file": null,
+      "status": "ok"
+    },
+    {
+      "slide_id": "slide_m08",
+      "file": "frames/m08.png",
+      "ts_ms": 160000,
+      "occurrences": [
+        {
+          "ts_ms": 160000,
+          "thumbnail": "frames/m08.png"
+        }
+      ],
+      "ocr_file": null,
+      "status": "ok"
+    },
+    {
+      "slide_id": "slide_m09",
+      "file": "frames/m09.png",
+      "ts_ms": 180000,
+      "occurrences": [
+        {
+          "ts_ms": 180000,
+          "thumbnail": "frames/m09.png"
+        }
+      ],
+      "ocr_file": null,
+      "status": "ok"
+    },
+    {
+      "slide_id": "slide_m10",
+      "file": "frames/m10.png",
+      "ts_ms": 200000,
+      "occurrences": [
+        {
+          "ts_ms": 200000,
+          "thumbnail": "frames/m10.png"
+        }
+      ],
+      "ocr_file": null,
+      "status": "ok"
+    },
+    {
+      "slide_id": "slide_m11",
+      "file": "frames/m11.png",
+      "ts_ms": 220000,
+      "occurrences": [
+        {
+          "ts_ms": 220000,
+          "thumbnail": "frames/m11.png"
+        }
+      ],
+      "ocr_file": null,
+      "status": "ok"
+    },
+    {
+      "slide_id": "slide_m12",
+      "file": "frames/m12.png",
+      "ts_ms": 240000,
+      "occurrences": [
+        {
+          "ts_ms": 240000,
+          "thumbnail": "frames/m12.png"
+        }
+      ],
+      "ocr_file": null,
+      "status": "ok"
+    },
+    {
+      "slide_id": "slide_m13",
+      "file": "frames/m13.png",
+      "ts_ms": 260000,
+      "occurrences": [
+        {
+          "ts_ms": 260000,
+          "thumbnail": "frames/m13.png"
+        }
+      ],
+      "ocr_file": null,
+      "status": "ok"
+    },
+    {
+      "slide_id": "slide_m14",
+      "file": "frames/m14.png",
+      "ts_ms": 280000,
+      "occurrences": [
+        {
+          "ts_ms": 280000,
+          "thumbnail": "frames/m14.png"
+        }
+      ],
+      "ocr_file": null,
+      "status": "ok"
+    }
+  ],
+  "stats": {},
+  "quality": [],
+  "config": {
+    "profile": "slides",
+    "audio": {
+      "bitrate": "64k",
+      "sample_rate": 16000,
+      "chunk_minutes": 10.0,
+      "silence_db": -40.0,
+      "min_silence_sec": 1.0,
+      "vad_threshold": 0.5,
+      "silence_duration": 3.0,
+      "max_file_mb": 200
+    },
+    "scenes": {
+      "threshold": 0.12,
+      "scale": 360,
+      "min_gap_ms": 500,
+      "include_start": true,
+      "periodic_sec": 3,
+      "fps_limit": 1
+    },
+    "dedup": {
+      "phash_distance": 8,
+      "color_tolerance": 24.0,
+      "changed_pixel_ratio": 0.005
+    },
+    "filter": {
+      "min_std": 10.0,
+      "edge_remove": 0.002,
+      "laplacian_remove": 12.0,
+      "edge_keep": 0.06,
+      "contour_threshold": 20
+    },
+    "transcribe": {
+      "provider": "auto",
+      "model": "mlx-community/whisper-large-v3-turbo",
+      "language": "auto"
+    },
+    "ocr": {
+      "provider": "auto",
+      "lang": "ch",
+      "max_slides": 0,
+      "ignore_lines": []
+    },
+    "reading": {
+      "roi": null
+    },
+    "course2md": {
+      "library_root": "",
+      "binary": "",
+      "asr_model": "qwen3-1.7b",
+      "asr_provider": "",
+      "download_models": false
+    },
+    "enrich": {
+      "backend": "none",
+      "base_url": "",
+      "model": "",
+      "api_key_env": "MEDIAGIST_API_KEY",
+      "timeout_sec": 180.0,
+      "max_retries": 2,
+      "temperature": 0.2,
+      "context_chars": 128000,
+      "block_chars": 4000,
+      "block_seconds": 60,
+      "max_blocks_per_call": 6,
+      "max_blocks": 0,
+      "max_calls": 40,
+      "language": "zh",
+      "input_mode": "text",
+      "max_images_per_call": 8,
+      "max_image_px": 1280,
+      "context_seconds": 15,
+      "neighbor_chars": 1200
+    },
+    "downloads": {
+      "hf_endpoint": "",
+      "allow_model_downloads": false
+    }
+  }
+}

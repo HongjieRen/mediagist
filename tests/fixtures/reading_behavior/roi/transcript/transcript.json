@@ -1,0 +1,21 @@
+{
+  "schema_version": 2,
+  "generated_at": "2026-12-02T00:00:00+00:00",
+  "source_hash": "04115204dfc01cc1cc6febdb75f6e3fc492cf2af741399ef1d2abdb19cf23cf5",
+  "provider": "subtitle",
+  "model": "srt",
+  "language": null,
+  "request_config": {},
+  "segments": [
+    {
+      "id": "s1",
+      "start_ms": 1000,
+      "end_ms": 5000,
+      "text": "Only the left half matters.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    }
+  ],
+  "quality": []
+}

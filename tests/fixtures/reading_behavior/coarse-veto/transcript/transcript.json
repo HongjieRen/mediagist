@@ -1,0 +1,39 @@
+{
+  "schema_version": 2,
+  "generated_at": "2026-12-02T00:00:00+00:00",
+  "source_hash": "34bd444514cd68bef6c64a4994e3a005a1bcda72a81e33334fb6b4b8e7ddc1ff",
+  "provider": "subtitle",
+  "model": "srt",
+  "language": null,
+  "request_config": {},
+  "segments": [
+    {
+      "id": "s1",
+      "start_ms": 1000,
+      "end_ms": 4000,
+      "text": "Blank frame.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "s2",
+      "start_ms": 41000,
+      "end_ms": 44000,
+      "text": "Text slide.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "s3",
+      "start_ms": 81000,
+      "end_ms": 99000,
+      "text": "Logo held long enough.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    }
+  ],
+  "quality": []
+}

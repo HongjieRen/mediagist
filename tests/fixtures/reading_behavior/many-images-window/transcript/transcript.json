@@ -1,0 +1,399 @@
+{
+  "schema_version": 2,
+  "generated_at": "2026-12-02T00:00:00+00:00",
+  "source_hash": "5479ec20b9a0d48f361125cf1218fc88242d60b3f5d406a695bb899ce9ab3372",
+  "provider": "subtitle",
+  "model": "srt",
+  "language": null,
+  "request_config": {},
+  "segments": [
+    {
+      "id": "m000",
+      "start_ms": 0,
+      "end_ms": 5000,
+      "text": "m line 0.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m001",
+      "start_ms": 7000,
+      "end_ms": 12000,
+      "text": "m line 1.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m002",
+      "start_ms": 14000,
+      "end_ms": 19000,
+      "text": "m line 2.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m003",
+      "start_ms": 21000,
+      "end_ms": 26000,
+      "text": "m line 3.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m004",
+      "start_ms": 28000,
+      "end_ms": 33000,
+      "text": "m line 4.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m005",
+      "start_ms": 35000,
+      "end_ms": 40000,
+      "text": "m line 5.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m006",
+      "start_ms": 42000,
+      "end_ms": 47000,
+      "text": "m line 6.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m007",
+      "start_ms": 49000,
+      "end_ms": 54000,
+      "text": "m line 7.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m008",
+      "start_ms": 56000,
+      "end_ms": 61000,
+      "text": "m line 8.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m009",
+      "start_ms": 63000,
+      "end_ms": 68000,
+      "text": "m line 9.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m010",
+      "start_ms": 70000,
+      "end_ms": 75000,
+      "text": "m line 10.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m011",
+      "start_ms": 77000,
+      "end_ms": 82000,
+      "text": "m line 11.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m012",
+      "start_ms": 84000,
+      "end_ms": 89000,
+      "text": "m line 12.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m013",
+      "start_ms": 91000,
+      "end_ms": 96000,
+      "text": "m line 13.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m014",
+      "start_ms": 98000,
+      "end_ms": 103000,
+      "text": "m line 14.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m015",
+      "start_ms": 105000,
+      "end_ms": 110000,
+      "text": "m line 15.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m016",
+      "start_ms": 112000,
+      "end_ms": 117000,
+      "text": "m line 16.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m017",
+      "start_ms": 119000,
+      "end_ms": 124000,
+      "text": "m line 17.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m018",
+      "start_ms": 126000,
+      "end_ms": 131000,
+      "text": "m line 18.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m019",
+      "start_ms": 133000,
+      "end_ms": 138000,
+      "text": "m line 19.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m020",
+      "start_ms": 140000,
+      "end_ms": 145000,
+      "text": "m line 20.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m021",
+      "start_ms": 147000,
+      "end_ms": 152000,
+      "text": "m line 21.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m022",
+      "start_ms": 154000,
+      "end_ms": 159000,
+      "text": "m line 22.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m023",
+      "start_ms": 161000,
+      "end_ms": 166000,
+      "text": "m line 23.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m024",
+      "start_ms": 168000,
+      "end_ms": 173000,
+      "text": "m line 24.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m025",
+      "start_ms": 175000,
+      "end_ms": 180000,
+      "text": "m line 25.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m026",
+      "start_ms": 182000,
+      "end_ms": 187000,
+      "text": "m line 26.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m027",
+      "start_ms": 189000,
+      "end_ms": 194000,
+      "text": "m line 27.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m028",
+      "start_ms": 196000,
+      "end_ms": 201000,
+      "text": "m line 28.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m029",
+      "start_ms": 203000,
+      "end_ms": 208000,
+      "text": "m line 29.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m030",
+      "start_ms": 210000,
+      "end_ms": 215000,
+      "text": "m line 30.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m031",
+      "start_ms": 217000,
+      "end_ms": 222000,
+      "text": "m line 31.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m032",
+      "start_ms": 224000,
+      "end_ms": 229000,
+      "text": "m line 32.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m033",
+      "start_ms": 231000,
+      "end_ms": 236000,
+      "text": "m line 33.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m034",
+      "start_ms": 238000,
+      "end_ms": 243000,
+      "text": "m line 34.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m035",
+      "start_ms": 245000,
+      "end_ms": 250000,
+      "text": "m line 35.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m036",
+      "start_ms": 252000,
+      "end_ms": 257000,
+      "text": "m line 36.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m037",
+      "start_ms": 259000,
+      "end_ms": 264000,
+      "text": "m line 37.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m038",
+      "start_ms": 266000,
+      "end_ms": 271000,
+      "text": "m line 38.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m039",
+      "start_ms": 273000,
+      "end_ms": 278000,
+      "text": "m line 39.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m040",
+      "start_ms": 280000,
+      "end_ms": 285000,
+      "text": "m line 40.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m041",
+      "start_ms": 287000,
+      "end_ms": 292000,
+      "text": "m line 41.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "m042",
+      "start_ms": 294000,
+      "end_ms": 299000,
+      "text": "m line 42.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    }
+  ],
+  "quality": []
+}

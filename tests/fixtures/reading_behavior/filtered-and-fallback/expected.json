@@ -1,0 +1,38 @@
+{
+  "source_hash": "8876744ae44b6d4213e516346abacd9c554a139a7efb1b547019765b7478de88",
+  "duration_ms": 10000,
+  "transcript_label": "本地字幕",
+  "sections": [
+    {
+      "start_ms": 1000,
+      "end_ms": 6000,
+      "primary": {
+        "slide_id": "slide_g",
+        "file": "frames/g_full.png",
+        "at_ms": 1000,
+        "ocr_text": null,
+        "hd": false
+      },
+      "additional": [],
+      "paragraphs": [
+        {
+          "start_ms": 1000,
+          "end_ms": 4000,
+          "segments": [
+            {
+              "id": "s1",
+              "start_ms": 1000,
+              "end_ms": 4000,
+              "text": "Fallback frame.",
+              "original_text": null,
+              "revision_note": null,
+              "starred": false,
+              "bookmark_note": null,
+              "bookmark_id": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

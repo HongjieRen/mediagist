@@ -1,0 +1,53 @@
+{
+  "source_hash": "e5f1e6e32c35b2417514ff57d97690a636724e9ac33a5d6c6750a2ec5492dd37",
+  "duration_ms": 12000,
+  "transcript_label": "本地字幕",
+  "sections": [
+    {
+      "start_ms": 1000,
+      "end_ms": 7500,
+      "primary": {
+        "slide_id": "slide_t",
+        "file": "frames/t0.png",
+        "at_ms": 1000,
+        "ocr_text": null,
+        "hd": false
+      },
+      "additional": [
+        {
+          "slide_id": "slide_t",
+          "file": "frames/t1.png",
+          "at_ms": 2000,
+          "ocr_text": null,
+          "hd": false
+        },
+        {
+          "slide_id": "slide_t",
+          "file": "frames/t2.png",
+          "at_ms": 3000,
+          "ocr_text": null,
+          "hd": false
+        }
+      ],
+      "paragraphs": [
+        {
+          "start_ms": 1000,
+          "end_ms": 6000,
+          "segments": [
+            {
+              "id": "s1",
+              "start_ms": 1000,
+              "end_ms": 6000,
+              "text": "Annotations appear one by one.",
+              "original_text": null,
+              "revision_note": null,
+              "starred": false,
+              "bookmark_note": null,
+              "bookmark_id": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

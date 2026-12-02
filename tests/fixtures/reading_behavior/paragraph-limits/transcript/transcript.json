@@ -1,0 +1,75 @@
+{
+  "schema_version": 2,
+  "generated_at": "2026-12-02T00:00:00+00:00",
+  "source_hash": "df69b60f71336db1fb9fedbe455a179b76aca7faed438d24152047a9995c4658",
+  "provider": "subtitle",
+  "model": "srt",
+  "language": null,
+  "request_config": {},
+  "segments": [
+    {
+      "id": "p1",
+      "start_ms": 0,
+      "end_ms": 2000,
+      "text": "这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "p2",
+      "start_ms": 2000,
+      "end_ms": 4000,
+      "text": "这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "p3",
+      "start_ms": 4000,
+      "end_ms": 6000,
+      "text": "这一段讲稿用来测试段落合并的字数上限，按 Unicode 字",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "p4",
+      "start_ms": 6000,
+      "end_ms": 8000,
+      "text": "这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。这一段讲稿用来测试段落合并的字数上限，按 Unicode 字符计数。",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "p5",
+      "start_ms": 9000,
+      "end_ms": 10000,
+      "text": "short.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "p6",
+      "start_ms": 13500,
+      "end_ms": 14000,
+      "text": "exactly 3500 ms after p5.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "p7",
+      "start_ms": 17501,
+      "end_ms": 18000,
+      "text": "3501 ms after p6.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    }
+  ],
+  "quality": []
+}

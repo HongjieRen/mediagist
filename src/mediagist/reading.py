@@ -30,7 +30,7 @@ from .models import (
     TranscriptSegment,
 )
 
-RULES_VERSION = "reading-5"
+RULES_VERSION = "reading-6"
 SCHEMA_VERSION = 1
 READING_FILE = Path("knowledge") / "reading.json"
 
@@ -669,7 +669,12 @@ def _assemble_sections(
         if segments:
             output.extend(
                 _text_sections(
-                    segments[0].start_ms, segments[-1].end_ms, segments, []
+                    segments[0].start_ms,
+                    segments[-1].end_ms,
+                    segments,
+                    [],
+                    source_hash=source_hash,
+                    bookmarks=bookmarks,
                 )
             )
         return output

@@ -1,0 +1,170 @@
+{
+  "source_hash": "994023059a1e3711de7862be047582260451e4ab6819f239dc9e84eb92f3fd06",
+  "duration_ms": 20000,
+  "transcript_label": "本地字幕",
+  "sections": [
+    {
+      "start_ms": 200,
+      "end_ms": 1000,
+      "primary": null,
+      "additional": [],
+      "paragraphs": [
+        {
+          "start_ms": 200,
+          "end_ms": 800,
+          "segments": [
+            {
+              "id": "s0",
+              "start_ms": 200,
+              "end_ms": 800,
+              "text": "Before the first slide.",
+              "original_text": null,
+              "revision_note": null,
+              "starred": false,
+              "bookmark_note": null,
+              "bookmark_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "start_ms": 1000,
+      "end_ms": 8000,
+      "primary": {
+        "slide_id": "slide_a",
+        "file": "frames/a0.png",
+        "at_ms": 1000,
+        "ocr_text": null,
+        "hd": false
+      },
+      "additional": [
+        {
+          "slide_id": "slide_a",
+          "file": "frames/a2.png",
+          "at_ms": 3000,
+          "ocr_text": null,
+          "hd": false
+        },
+        {
+          "slide_id": "slide_a",
+          "file": "frames/a4.png",
+          "at_ms": 5000,
+          "ocr_text": null,
+          "hd": false
+        }
+      ],
+      "paragraphs": [
+        {
+          "start_ms": 1000,
+          "end_ms": 4000,
+          "segments": [
+            {
+              "id": "s1",
+              "start_ms": 1000,
+              "end_ms": 2500,
+              "text": "Opening line.",
+              "original_text": null,
+              "revision_note": null,
+              "starred": false,
+              "bookmark_note": null,
+              "bookmark_id": null
+            },
+            {
+              "id": "s2",
+              "start_ms": 2600,
+              "end_ms": 4000,
+              "text": "Same paragraph.",
+              "original_text": null,
+              "revision_note": null,
+              "starred": false,
+              "bookmark_note": null,
+              "bookmark_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "start_ms": 7000,
+      "end_ms": 8000,
+      "primary": null,
+      "additional": [],
+      "paragraphs": [
+        {
+          "start_ms": 7000,
+          "end_ms": 9500,
+          "segments": [
+            {
+              "id": "s3",
+              "start_ms": 7000,
+              "end_ms": 9500,
+              "text": "Crosses into the next slide.",
+              "original_text": null,
+              "revision_note": null,
+              "starred": false,
+              "bookmark_note": null,
+              "bookmark_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "start_ms": 8000,
+      "end_ms": 12000,
+      "primary": {
+        "slide_id": "slide_b",
+        "file": "frames/b0.png",
+        "at_ms": 8000,
+        "ocr_text": null,
+        "hd": false
+      },
+      "additional": [],
+      "paragraphs": [
+        {
+          "start_ms": 9600,
+          "end_ms": 11000,
+          "segments": [
+            {
+              "id": "s4",
+              "start_ms": 9600,
+              "end_ms": 11000,
+              "text": "On slide b.",
+              "original_text": null,
+              "revision_note": null,
+              "starred": false,
+              "bookmark_note": null,
+              "bookmark_id": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "start_ms": 13000,
+      "end_ms": 14000,
+      "primary": null,
+      "additional": [],
+      "paragraphs": [
+        {
+          "start_ms": 13000,
+          "end_ms": 14000,
+          "segments": [
+            {
+              "id": "s5",
+              "start_ms": 13000,
+              "end_ms": 14000,
+              "text": "After the last section.",
+              "original_text": null,
+              "revision_note": null,
+              "starred": false,
+              "bookmark_note": null,
+              "bookmark_id": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

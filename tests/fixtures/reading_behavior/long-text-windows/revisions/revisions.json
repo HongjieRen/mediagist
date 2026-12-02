@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "source_hash": "e7aa706521eaa285c4d52e421ba12a643c674ad2233629794d8b99f9dcf0a716",
+  "revisions": [
+    {
+      "id": "rev-01",
+      "target": {
+        "kind": "transcript",
+        "key": "1377b96fddb474af5cab",
+        "field": "text"
+      },
+      "value": "原文：这里没有错别字了。",
+      "original_value": "原文：这里有一个错别字。",
+      "note": "typo",
+      "batch_id": null,
+      "created_at": "2026-12-02T00:00:00+00:00"
+    },
+    {
+      "id": "rev-02",
+      "target": {
+        "kind": "bookmark",
+        "key": "1e4a1ebd7eb9b25f73ef",
+        "field": "note"
+      },
+      "value": "key point",
+      "original_value": "",
+      "note": null,
+      "batch_id": null,
+      "created_at": "2026-12-02T00:00:00+00:00"
+    },
+    {
+      "id": "rev-03",
+      "target": {
+        "kind": "bookmark",
+        "key": "1bb4d55f26da42cd0f31",
+        "field": "note"
+      },
+      "value": "",
+      "original_value": "",
+      "note": null,
+      "batch_id": null,
+      "created_at": "2026-12-02T00:00:00+00:00"
+    }
+  ]
+}

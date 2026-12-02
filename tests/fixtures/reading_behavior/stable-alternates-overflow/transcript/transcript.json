@@ -1,0 +1,66 @@
+{
+  "schema_version": 2,
+  "generated_at": "2026-12-02T00:00:00+00:00",
+  "source_hash": "994023059a1e3711de7862be047582260451e4ab6819f239dc9e84eb92f3fd06",
+  "provider": "subtitle",
+  "model": "srt",
+  "language": null,
+  "request_config": {},
+  "segments": [
+    {
+      "id": "s0",
+      "start_ms": 200,
+      "end_ms": 800,
+      "text": "Before the first slide.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "s1",
+      "start_ms": 1000,
+      "end_ms": 2500,
+      "text": "Opening line.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "s2",
+      "start_ms": 2600,
+      "end_ms": 4000,
+      "text": "Same paragraph.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "s3",
+      "start_ms": 7000,
+      "end_ms": 9500,
+      "text": "Crosses into the next slide.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "s4",
+      "start_ms": 9600,
+      "end_ms": 11000,
+      "text": "On slide b.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    },
+    {
+      "id": "s5",
+      "start_ms": 13000,
+      "end_ms": 14000,
+      "text": "After the last section.",
+      "words": [],
+      "original_text": null,
+      "revision_note": null
+    }
+  ],
+  "quality": []
+}
