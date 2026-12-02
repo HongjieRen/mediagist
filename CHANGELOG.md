@@ -1,6 +1,6 @@
 # Changelog
 
-## 3.0.0rc1 (unreleased)
+## 3.0.0rc1 (2026-12-02)
 
 First public pre-release. It runs on macOS, Linux and Windows, and its interface is
 in Chinese and English. Versions before 3.0 were developed privately and never
