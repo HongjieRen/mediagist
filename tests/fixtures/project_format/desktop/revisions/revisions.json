@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "source_hash": "ccd0d844340cae6c015afdc74a6e086d2c77e4742c5fbfbb6b92177d5a088c85",
+  "revisions": [
+    {
+      "id": "rev_edit_500_5000",
+      "target": {
+        "kind": "transcript",
+        "key": "51bf2c74ac18b1f56712",
+        "field": "text"
+      },
+      "value": "Today we study gradient descent.",
+      "original_value": "Today we look at gradient descent."
+    },
+    {
+      "id": "bm_500_5000",
+      "target": {
+        "kind": "bookmark",
+        "key": "51bf2c74ac18b1f56712",
+        "field": "note"
+      },
+      "value": "",
+      "original_value": ""
+    }
+  ]
+}

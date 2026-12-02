@@ -1,0 +1,92 @@
+{
+  "schema_version": 2,
+  "generated_at": "2026-12-02T11:56:14.908761001+00:00",
+  "source": {
+    "path": "/videos/lecture.mp4",
+    "size_bytes": 242870,
+    "mtime_ns": 1796211990642645735,
+    "content_hash": "ccd0d844340cae6c015afdc74a6e086d2c77e4742c5fbfbb6b92177d5a088c85",
+    "duration_ms": 24000,
+    "video_start_ms": 0,
+    "audio_start_ms": 0,
+    "format_start_ms": 0,
+    "has_video": true,
+    "has_audio": true
+  },
+  "slides": [
+    {
+      "slide_id": "slide_0001",
+      "file": "slides/slide_0001.jpg",
+      "ts_ms": 0,
+      "status": "ok",
+      "occurrences": [
+        {
+          "ts_ms": 0,
+          "thumbnail": "slides/thumbs/t_00000000.jpg"
+        },
+        {
+          "ts_ms": 3000,
+          "thumbnail": "slides/thumbs/t_00003000.jpg"
+        },
+        {
+          "ts_ms": 6000,
+          "thumbnail": "slides/thumbs/t_00006000.jpg"
+        }
+      ],
+      "image_hash": "17397f46de71d4be54578c675c2f9166b6fbe0ba2af5169d8df12ea63807bbfc"
+    },
+    {
+      "slide_id": "slide_0002",
+      "file": "slides/slide_0002.jpg",
+      "ts_ms": 8000,
+      "status": "ok",
+      "occurrences": [
+        {
+          "ts_ms": 8000,
+          "thumbnail": "slides/thumbs/t_00008000.jpg"
+        },
+        {
+          "ts_ms": 11000,
+          "thumbnail": "slides/thumbs/t_00011000.jpg"
+        },
+        {
+          "ts_ms": 14000,
+          "thumbnail": "slides/thumbs/t_00014000.jpg"
+        }
+      ],
+      "image_hash": "22950ac573c2d63c3f69be57c3256f906cc87b42555ca1e745c8c304f61b6e02"
+    },
+    {
+      "slide_id": "slide_0003",
+      "file": "slides/slide_0003.jpg",
+      "ts_ms": 16000,
+      "status": "ok",
+      "occurrences": [
+        {
+          "ts_ms": 16000,
+          "thumbnail": "slides/thumbs/t_00016000.jpg"
+        },
+        {
+          "ts_ms": 19000,
+          "thumbnail": "slides/thumbs/t_00019000.jpg"
+        },
+        {
+          "ts_ms": 22000,
+          "thumbnail": "slides/thumbs/t_00022000.jpg"
+        }
+      ],
+      "image_hash": "64c88754781175452e04c120408239d3b847bdbc53a1e5f381f8bb4bd83eac5b"
+    }
+  ],
+  "stats": {},
+  "quality": [],
+  "config": {
+    "profile": "slides",
+    "scenes": {
+      "changed_pixel_ratio": 0.025,
+      "min_gap_sec": 0.5,
+      "periodic_sec": 3,
+      "scene_threshold": 0.12
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "schema_version": 2,
+  "source_hash": "ccd0d844340cae6c015afdc74a6e086d2c77e4742c5fbfbb6b92177d5a088c85",
+  "provider": "subtitle",
+  "model": "srt",
+  "language": null,
+  "segments": [
+    {
+      "id": "seg_00001",
+      "start_ms": 500,
+      "end_ms": 5000,
+      "text": "Today we look at gradient descent."
+    },
+    {
+      "id": "seg_00002",
+      "start_ms": 8500,
+      "end_ms": 13000,
+      "text": "The step size controls how far we move."
+    },
+    {
+      "id": "seg_00003",
+      "start_ms": 16500,
+      "end_ms": 22000,
+      "text": "Finally we check convergence."
+    }
+  ]
+}

@@ -146,6 +146,12 @@ class StageState(Model):
 
 
 class RunState(Model):
+    """``run.json``.  Unknown keys are kept and written back: the desktop app
+    stores project metadata here too (``title``, ``profile``, ``created_at``,
+    ``author``, ``origin_url``; see docs/dev/PROJECT_FORMAT.md)."""
+
+    model_config = ConfigDict(extra="allow")
+
     schema_version: int = SCHEMA_VERSION
     source: SourceInfo
     config_hash: str
