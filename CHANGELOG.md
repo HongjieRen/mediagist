@@ -111,4 +111,3 @@ published.
 - Clean installs with real speech and OCR models have been tested from a wheel on
   macOS (Apple Silicon) and Linux (ARM); Windows and PyPI installs have not been
   tested yet.
-- The test suite has not run on Windows or in CI yet.

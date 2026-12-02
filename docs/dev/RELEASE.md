@@ -6,13 +6,13 @@
 
 ## 0. 现状（2026-12-02）
 
-- `main` 上的代码已经是 3.0.0rc1：版本号、CHANGELOG、发布工作流都已就绪，**还没有推送**。
-- Linux（Ubuntu aarch64，Python 3.14）上，ruff、mypy（三个平台加 3.10）、pytest 和 Chrome 工作台回归都通过；Mac 门禁（`c9e5657`，除 `CHANGELOG.md` 仍为 `(unreleased)` 外，`ruff`/`mypy`/`pytest` 505 passed 88.56%/`chrome`/`replay`/`wheel` 全部通过）也已通过。
-- Linux（faster-whisper + PaddleOCR，Python 3.13）和 macOS Apple Silicon（mlx-whisper + PaddleOCR，Python 3.12）带模型的无缓存首装均已通过（见 ACCEPTANCE）。
-- **尚未运行：**
-  - Windows 与 GitHub Actions（CI 和发布工作流）；
+- `main` 上的代码已经是 3.0.0rc1：全历史邮箱已改写为 noreply（`27752302+HongjieRen@users.noreply.github.com`）并强推至 GitHub，首次三平台 GitHub Actions CI（[46849665361](https://github.com/HongjieRen/mediagist/actions/runs/46849665361)，10 个任务含 Windows 与 Playwright Chromium）全部通过。
+- Linux（Ubuntu aarch64）与 Mac 门禁（`ruff`/`mypy`/`pytest` 505 passed 88.56%/`chrome`/`replay`/`wheel`），以及 Linux（faster-whisper + PaddleOCR，Python 3.13）和 macOS Apple Silicon（mlx-whisper + PaddleOCR，Python 3.12）带模型的无缓存首装均已通过（见 ACCEPTANCE）。
+- **仍待完成：**
+  - PyPI Pending Publisher 与 GitHub `pypi` 环境配置（网页端确认）；
   - Mac 上 `course2md` 实跑与 `ts_check.py` 时间戳测量；
-  - 从 PyPI 安装（rc 尚未发布）与 M4 留出素材验收。
+  - 给 `CHANGELOG.md` 填上日期、重跑门禁并打 `v3.0.0rc1` 标签、公开仓库；
+  - 从 PyPI 验证安装与 M4 留出素材验收。
 
 ## 1. 推送并第一次跑 CI
 

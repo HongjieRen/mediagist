@@ -824,6 +824,15 @@ M5 第 1 项在 macOS Apple Silicon 上的无缓存首装（含真实语音识�
 **跑完后**删除了整个临时测试目录（共 4.3 GB，含 venv 与下载的模型）。
 
 **仍待完成（M4 / M5）**
-- 推送 `main` 跑通 GitHub Actions 三平台 CI（含 Windows）。
+- ~~推送 `main` 跑通 GitHub Actions 三平台 CI（含 Windows）~~：已于 2026-12-02 通过（见下一节）。
 - Mac 上用真片补跑 `course2md` 实跑与 `scripts/ts_check.py` 时间戳精度测量。
 - 发布 `3.0.0rc1` 后用真实留出课程做 M4 内容验收，并在 macOS / Linux 上验证从 PyPI 安装。
+
+## 3.0.0rc1 首次三平台 CI 全绿（2026-12-02）
+
+- 提交：`54bcb70`
+- 运行链接：https://github.com/HongjieRen/mediagist/actions/runs/46849665361
+- 结果：全部 10 个任务通过（`lint`、Ubuntu/macOS/Windows × Python 3.10 & 3.13 的 `pytest`、以及三平台 Playwright Chromium `browser_workspace.py` 回归）。
+- 首次推送发现并修复的两个问题：
+  1. `ci.yml` 原先的 `macos-14` runner 在当前仓库配置下不可用，已改为 `macos-latest`。
+  2. Windows 默认 `cp1252` 编码下，`tests/` 中未显式传 `encoding="utf-8"` 的 `read_text()` / `write_text()` 以及 `browser_workspace.py` 子进程管道触发 `UnicodeEncodeError`/`UnicodeDecodeError`；已为测试补齐显式 UTF-8 编码声明。
