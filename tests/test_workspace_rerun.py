@@ -225,9 +225,38 @@ def test_job_warnings_known_to_the_workspace_match_the_server() -> None:
 
 def test_doctor_points_python_314_users_to_python_313_for_ocr(monkeypatch) -> None:
     monkeypatch.setattr(doctor.sys, "version_info", (3, 14, 0))
-    monkeypatch.setattr(doctor.importlib.util, "find_spec", lambda name: None)
+    monkeypatch.setattr(doctor, "_module", lambda name: False)
     from mediagist import ocr_vision
 
     monkeypatch.setattr(ocr_vision, "vision_available", lambda: False)
     ocr = next(item for item in doctor.checks(Config()) if item["id"] == "ocr")
     assert not ocr["ok"] and "python3.13" in ocr["hint"] and "python3.13" in ocr["hint_zh"]
+
+
+def test_ocr_frame_returns_download_prompt_and_retries_with_consent(workspace, monkeypatch) -> None:
+    from mediagist import downloads
+
+    server, base, project, _ = workspace
+    seen: list[bool] = []
+
+    def fake_ocr_frame(project_dir, cfg, **kwargs):
+        seen.append(cfg.downloads.allow_model_downloads)
+        if not cfg.downloads.allow_model_downloads:
+            raise downloads.ModelDownloadRequired(
+                "PaddleOCR", downloads.PADDLE_MODELS, "PaddleOCR's model hosts"
+            )
+        return {"slide_id": "slide_0001", "at_ms": 0, "lines": [], "engine": "paddleocr"}
+
+    monkeypatch.setattr(ocr_mod, "ocr_frame", fake_ocr_frame)
+    status, payload, _ = _post(server, base, "/api/ocr/frame", {
+        "name": project.name, "at_ms": 0, "slide_id": "slide_0001", "provider": "paddleocr",
+    })
+    assert status == 409 and payload["code"] == "model_download_required"
+    assert payload["download"]["size"] == "about 200 MB"
+
+    status, payload, _ = _post(server, base, "/api/ocr/frame", {
+        "name": project.name, "at_ms": 0, "slide_id": "slide_0001",
+        "provider": "paddleocr", "allow_download": True,
+    })
+    assert status == 200 and payload["frame"]["engine"] == "paddleocr"
+    assert seen == [False, True]

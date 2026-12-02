@@ -894,6 +894,8 @@ class Handler(BaseHTTPRequestHandler):
                 at_ms = int(at_ms_raw)
                 slide_id = str(payload["slide_id"]) if payload.get("slide_id") else None
                 cfg = self.server.cfg.model_copy(deep=True)
+                if payload.get("allow_download") is True:
+                    cfg.downloads.allow_model_downloads = True
                 if payload.get("provider"):
                     cfg.ocr.provider = str(payload["provider"])
                 rebuild_reading = bool(payload.get("rebuild_reading", True))
@@ -909,6 +911,12 @@ class Handler(BaseHTTPRequestHandler):
                     except ocr_mod.HdFrameMismatch as exc:
                         self._json(
                             {"error": str(exc), "code": "hd_frame_mismatch"},
+                            status=HTTPStatus.CONFLICT,
+                        )
+                        return
+                    except ModelDownloadRequired as exc:
+                        self._json(
+                            {"error": str(exc), "code": exc.code, "download": exc.as_dict()},
                             status=HTTPStatus.CONFLICT,
                         )
                         return

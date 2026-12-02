@@ -113,11 +113,10 @@ mediagist run lecture.mp4 --asr whisper --language en
 
 mediagist 不收集使用数据，除以下两种情况外不发起任何网络请求：
 
-1. **你同意后的模型下载。** 语音模型在第一次使用时从 Hugging Face 下载（Whisper
-   turbo 约 1.6 GB）。命令行会先询问（`--yes` 跳过询问）；工作台会显示大小和来源，
-   等你点「下载并继续」。可以在「设置」里改用 hf-mirror.com；环境变量
-   `HF_ENDPOINT` 优先。（如果你额外安装了 `ocr` 可选组件，PaddleOCR 首次运行时会
-   自行下载它的 OCR 模型，不经过这一步确认。）
+1. **你同意后的模型下载。** 语音模型（Whisper turbo 约 1.6 GB，来自 Hugging Face）和
+   PaddleOCR 模型（约 200 MB，安装了 `ocr` 组件时）只在第一次使用并经你同意后下载。
+   命令行会先询问（`--yes` 跳过询问）；工作台会显示大小和来源，等你点「下载并继续」。
+   可以在「设置」里为 Hugging Face 下载改用 hf-mirror.com；环境变量 `HF_ENDPOINT` 优先。
 2. **你开启的云端整理。** 配置了云端后端并选择 `--enrich`（或勾选「模型整理成章节」）
    时，讲稿和画面文字会发送给你填写的服务商；`multimodal` 模式下还会发送关键帧截图。
    默认关闭。

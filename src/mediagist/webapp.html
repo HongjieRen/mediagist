@@ -407,6 +407,7 @@ const I18N_EN = {
   "【演讲原文】": "[Speech]",
   "【画面文字】": "[Text on screen]",
   "【画面读图】": "[Read from the image]",
+  "{engine} 需要先下载模型 {model}（{size}，来自 {source}），现在下载并继续吗？": "{engine} needs to download {model} ({size}, from {source}). Download it now and continue?",
   "下载 {model}（{size}，来自 {source}）并继续": "Download {model} ({size}, from {source}) and continue",
   "下载源": "Download source",
   "不使用": "Off",
@@ -698,6 +699,7 @@ async function api(path, options = {}) {
   if (!response.ok) {
     const err = new Error(payload.error || `request failed: ${response.status}`);
     err.code = payload.code || null;
+    err.download = payload.download || null;
     err.status = response.status;
     throw err;
   }
@@ -1368,6 +1370,26 @@ function renderReadingView() {
       } catch (error) { notify(error.message); }
     });
   }
+  async function postOcrFrame(body, consent) {
+    const payload = consent.allow ? { ...body, allow_download: true } : body;
+    try {
+      return await api('/api/ocr/frame', { method: 'POST', body: JSON.stringify(payload) });
+    } catch (error) {
+      if (error.code === 'model_download_required' && error.download && !consent.allow) {
+        const dl = error.download;
+        const ok = confirm(tr('{engine} 需要先下载模型 {model}（{size}，来自 {source}），现在下载并继续吗？', {
+          engine: dl.engine, model: dl.model, size: dl.size, source: dl.source,
+        }));
+        if (!ok) return null;
+        consent.allow = true;
+        return await api('/api/ocr/frame', {
+          method: 'POST',
+          body: JSON.stringify({ ...body, allow_download: true }),
+        });
+      }
+      throw error;
+    }
+  }
   document.querySelectorAll('#reading-view .section-hd-btn').forEach((button) => {
     button.addEventListener('click', async () => {
       const idx = Number(button.dataset.sectionIdx);
@@ -1385,8 +1407,10 @@ function renderReadingView() {
       const seq = state.selectSeq;
       const name = state.current;
       const provider = ($('hd-ocr-provider') && $('hd-ocr-provider').value) || 'auto';
+      const consent = { allow: false };
       let okCount = 0;
       let rejectedCount = 0;
+      let declined = false;
       let lastRes = null;
       let lastOkTarget = null;
       try {
@@ -1394,16 +1418,14 @@ function renderReadingView() {
           button.textContent = tr('识别中 {i}/{n}…', { i: i + 1, n: targets.length });
           const isLast = i === targets.length - 1;
           try {
-            const res = await api('/api/ocr/frame', {
-              method: 'POST',
-              body: JSON.stringify({
-                name,
-                slide_id: targets[i].slide_id,
-                at_ms: targets[i].at_ms,
-                provider,
-                rebuild_reading: isLast,
-              }),
-            });
+            const res = await postOcrFrame({
+              name,
+              slide_id: targets[i].slide_id,
+              at_ms: targets[i].at_ms,
+              provider,
+              rebuild_reading: isLast,
+            }, consent);
+            if (!res) { declined = true; break; }
             okCount += 1;
             lastOkTarget = targets[i];
             if (res.reading) lastRes = res;
@@ -1416,18 +1438,20 @@ function renderReadingView() {
           }
         }
         if (seq !== state.selectSeq || name !== state.current) return;
+        if (declined && okCount === 0 && rejectedCount === 0) {
+          button.disabled = false;
+          button.textContent = origLabel;
+          return;
+        }
         state.hdBust = Date.now();
         if (!lastRes && lastOkTarget) {
-          lastRes = await api('/api/ocr/frame', {
-            method: 'POST',
-            body: JSON.stringify({
-              name,
-              slide_id: lastOkTarget.slide_id,
-              at_ms: lastOkTarget.at_ms,
-              provider,
-              rebuild_reading: true,
-            }),
-          });
+          lastRes = await postOcrFrame({
+            name,
+            slide_id: lastOkTarget.slide_id,
+            at_ms: lastOkTarget.at_ms,
+            provider,
+            rebuild_reading: true,
+          }, consent);
         }
         if (lastRes && lastRes.reading) {
           state.reading = { reading: lastRes.reading, stale_reason: null };
@@ -1458,15 +1482,17 @@ function renderReadingView() {
         const seq = state.selectSeq;
         const name = state.current;
         const provider = ($('hd-ocr-provider') && $('hd-ocr-provider').value) || 'auto';
-        const res = await api('/api/ocr/frame', {
-          method: 'POST',
-          body: JSON.stringify({
-            name,
-            slide_id: button.dataset.slide,
-            at_ms: Number(button.dataset.ms || 0),
-            provider,
-          }),
-        });
+        const res = await postOcrFrame({
+          name,
+          slide_id: button.dataset.slide,
+          at_ms: Number(button.dataset.ms || 0),
+          provider,
+        }, { allow: false });
+        if (!res) {
+          button.disabled = false;
+          button.textContent = origLabel;
+          return;
+        }
         if (seq !== state.selectSeq || name !== state.current) return;
         state.hdBust = Date.now();
         state.reading = { reading: res.reading, stale_reason: null };

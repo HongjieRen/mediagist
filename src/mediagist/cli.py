@@ -492,6 +492,7 @@ def ocr(
     ),
     force: bool = typer.Option(False, "--force"),
     resume: bool = typer.Option(True, "--resume/--no-resume"),
+    yes: bool = YES_OPTION,
 ) -> None:
     """Recognize text on representative slides or on-demand HD reading frames."""
     if reading_hd and at_ms is not None:
@@ -510,12 +511,16 @@ def ocr(
         cfg.ocr.max_slides = max_slides
     try:
         if reading_hd:
-            result = ocr_mod.ocr_reading_hd(
-                project_dir,
+            result = _with_download_consent(
+                lambda: ocr_mod.ocr_reading_hd(
+                    project_dir,
+                    cfg,
+                    scope=scope or "primary",
+                    force=force,
+                    progress=lambda msg: console.print(f"[dim]{escape(msg)}[/dim]"),
+                ),
                 cfg,
-                scope=scope or "primary",
-                force=force,
-                progress=lambda msg: console.print(f"[dim]{escape(msg)}[/dim]"),
+                yes,
             )
             console.print(
                 f"[green]✓[/green] HD OCR ({result.get('scope', 'primary')}) processed "
@@ -529,8 +534,12 @@ def ocr(
                 )
             return
         if at_ms is not None:
-            frame = ocr_mod.ocr_frame(
-                project_dir, cfg, at_ms=at_ms, slide_id=slide_id, force=force
+            frame = _with_download_consent(
+                lambda: ocr_mod.ocr_frame(
+                    project_dir, cfg, at_ms=at_ms, slide_id=slide_id, force=force
+                ),
+                cfg,
+                yes,
             )
             from . import reading as reading_mod
 
@@ -541,7 +550,11 @@ def ocr(
                 f"{'cached' if frame.get('cached') else 'fresh'})"
             )
             return
-        result = ocr_mod.ocr_project(project_dir, cfg, force=force, resume=resume)
+        result = _with_download_consent(
+            lambda: ocr_mod.ocr_project(project_dir, cfg, force=force, resume=resume),
+            cfg,
+            yes,
+        )
     except Exception as exc:
         _handle(exc)
         return

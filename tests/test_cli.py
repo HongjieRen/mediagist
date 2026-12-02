@@ -292,3 +292,24 @@ def test_cli_revisions_prune_rebuilds_evidence_notes(evidence_project: Path) -> 
     assert "removed 1 orphaned corrections" in result.output
     assert runner.invoke(cli.app, ["export", str(root)]).exit_code == 0
     assert runner.invoke(cli.app, ["verify", str(root)]).exit_code == 0
+
+
+def test_cli_ocr_requires_download_consent_unless_yes(evidence_project: Path, monkeypatch) -> None:
+    from mediagist import downloads
+
+    seen: list[bool] = []
+
+    def fake_ocr(project_dir, cfg, **kwargs):
+        seen.append(cfg.downloads.allow_model_downloads)
+        if not cfg.downloads.allow_model_downloads:
+            raise downloads.ModelDownloadRequired(
+                "PaddleOCR", downloads.PADDLE_MODELS, "PaddleOCR's model hosts"
+            )
+        return {"slides": 2, "warnings": []}
+
+    monkeypatch.setattr(ocr, "ocr_project", fake_ocr)
+    declined = runner.invoke(cli.app, ["ocr", str(evidence_project)])
+    assert declined.exit_code == 1 and "--yes" in declined.output
+    accepted = runner.invoke(cli.app, ["ocr", str(evidence_project), "--yes"])
+    assert accepted.exit_code == 0, accepted.output
+    assert seen == [False, False, True]

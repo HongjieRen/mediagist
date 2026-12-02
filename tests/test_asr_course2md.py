@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -21,7 +22,7 @@ from mediagist.models import AudioInfo
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="fake executable uses a shebang")
 
-FAKE = r'''#!{python}
+FAKE = r'''
 import json, os, sys, time
 from pathlib import Path
 args = sys.argv[1:]
@@ -32,8 +33,8 @@ if args == ["--version"]:
 with open(os.environ["FAKE_C2M_LOG"], "a", encoding="utf-8") as log:
     log.write(json.dumps(args) + "\n")
 if mode == "model_required":
-    print(json.dumps({{"type": "error", "code": "model_required",
-                       "message": "Qwen3-ASR-1.7B is not downloaded"}}))
+    print(json.dumps({"type": "error", "code": "model_required",
+                      "message": "Qwen3-ASR-1.7B is not downloaded"}))
     sys.exit(3)
 if mode == "sleep":
     time.sleep(30)
@@ -44,22 +45,28 @@ if mode == "crash":
 out = Path(args[args.index("-o") + 1]) / "local" / "clip" / "abc123"
 out.mkdir(parents=True)
 events = [
-    {{"type": "speech", "start": 0.5, "end": 2.25, "text": "大家好"}},
-    {{"type": "screenshot", "start": 1.0, "path": "a.jpg"}},
-    {{"type": "speech", "start": 3.0, "end": 6.4, "text": "今天讲注意力机制"}},
+    {"type": "speech", "start": 0.5, "end": 2.25, "text": "大家好"},
+    {"type": "screenshot", "start": 1.0, "path": "a.jpg"},
+    {"type": "speech", "start": 3.0, "end": 6.4, "text": "今天讲注意力机制"},
 ]
 (out / "timeline.jsonl").write_text(
     "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in events), encoding="utf-8")
 (out / "a.jpg").write_bytes(b"jpg")
-print(json.dumps({{"type": "done"}}))
+print(json.dumps({"type": "done"}))
 '''
 
 
 @pytest.fixture()
 def fake_c2m(tmp_path: Path, monkeypatch) -> Path:
     tool = tmp_path / "bin" / "course2md"
+    script = tool.with_suffix(".py")
     tool.parent.mkdir()
-    tool.write_text(FAKE.format(python=sys.executable), encoding="utf-8")
+    script.write_text(FAKE, encoding="utf-8")
+    # Wrapper via /bin/sh so paths with spaces in sys.executable work in shebangs.
+    tool.write_text(
+        f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(script))} \"$@\"\n",
+        encoding="utf-8",
+    )
     tool.chmod(0o755)
     monkeypatch.setenv("FAKE_C2M_LOG", str(tmp_path / "calls.log"))
     return tool
