@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib.metadata
+import importlib.util
 import shutil
 import subprocess
 import sys
@@ -845,6 +847,23 @@ def verify(project_dir: Path = typer.Argument(..., help="Output directory to che
     console.print("[green]verification passed[/green]")
 
 
+def _package_version(module: str, distributions: tuple[str, ...]) -> str | None:
+    """Inspect an optional package without importing it (avoids loading ML runtimes)."""
+    if module in sys.modules:
+        return str(getattr(sys.modules[module], "__version__", "installed"))
+    try:
+        if importlib.util.find_spec(module) is None:
+            return None
+    except (ImportError, ValueError):
+        return None
+    for dist in distributions:
+        try:
+            return importlib.metadata.version(dist)
+        except importlib.metadata.PackageNotFoundError:
+            continue
+    return "installed"
+
+
 @app.command()
 def doctor(config_file: Optional[Path] = typer.Option(None, "--config", "-c")) -> None:
     """Report available media tools and optional model providers."""
@@ -854,20 +873,19 @@ def doctor(config_file: Optional[Path] = typer.Option(None, "--config", "-c")) -
     for name in ("ffmpeg", "ffprobe"):
         path = shutil.which(name)
         table.add_row(name, path or "[red]missing[/red]")
-    for module, label in (
-        ("cv2", "opencv"),
-        ("numpy", "numpy"),
-        ("pydantic", "pydantic"),
-        ("mlx_whisper", "mlx-whisper (ASR, Apple Silicon)"),
-        ("faster_whisper", "faster-whisper (ASR, Linux/Windows)"),
-        ("paddleocr", "paddleocr (OCR)"),
-        ("paddle", "paddlepaddle (OCR engine)"),
+    for module, distributions, label in (
+        ("cv2", ("opencv-contrib-python", "opencv-python", "opencv-python-headless"), "opencv"),
+        ("numpy", ("numpy",), "numpy"),
+        ("pydantic", ("pydantic",), "pydantic"),
+        ("mlx_whisper", ("mlx-whisper",), "mlx-whisper (ASR, Apple Silicon)"),
+        ("faster_whisper", ("faster-whisper",), "faster-whisper (ASR, Linux/Windows)"),
+        ("paddleocr", ("paddleocr",), "paddleocr (OCR)"),
+        ("paddle", ("paddlepaddle", "paddlepaddle-gpu"), "paddlepaddle (OCR engine)"),
     ):
-        try:
-            imported = __import__(module)
-            version = getattr(imported, "__version__", "installed")
-            table.add_row(label, f"ok ({version})")
-        except Exception:
+        version = _package_version(module, distributions)
+        if version is not None:
+            table.add_row(label, f"ok ({escape(version)})")
+        else:
             table.add_row(label, "[yellow]not installed[/yellow]")
     console.print(table)
 

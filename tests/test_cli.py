@@ -224,11 +224,24 @@ def test_provider_wrappers_without_model_download(monkeypatch, tmp_path: Path) -
 
 
 def test_cli_doctor_does_not_load_real_models(monkeypatch) -> None:
+    import importlib.metadata
+    import importlib.util
     import sys
-    for name in ("mlx_whisper", "paddleocr", "paddle"):
-        monkeypatch.setitem(sys.modules, name, SimpleNamespace(__version__="fixture"))
-    result = runner.invoke(cli.app, ["doctor"])
+
+    for name in ("mlx_whisper", "faster_whisper", "paddleocr", "paddle"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: object() if name == "paddleocr" else None)
+    monkeypatch.setattr(
+        importlib.metadata, "version",
+        lambda dist: "3.7.0-test" if dist == "paddleocr" else (_ for _ in ()).throw(
+            importlib.metadata.PackageNotFoundError(dist)
+        ),
+    )
+    result = runner.invoke(cli.app, ["doctor"], env={"COLUMNS": "300"})
     assert result.exit_code == 0, result.output
+    assert "ok (3.7.0-test)" in result.output
+    for name in ("mlx_whisper", "faster_whisper", "paddleocr", "paddle"):
+        assert name not in sys.modules
 
 
 def test_cli_knowledge_surfaces_edit_conflict(tmp_path: Path, monkeypatch) -> None:
