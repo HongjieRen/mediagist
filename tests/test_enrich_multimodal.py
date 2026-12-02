@@ -112,9 +112,9 @@ def test_multimodal_visual_grounding_and_export(evidence_project: Path, vision_s
     # Clear OCR text on slide_001 so _is_noise / empty OCR would apply if not visual.
     ocr_file = root / "ocr" / f"{slide_id}.json"
     if ocr_file.is_file():
-        data = json.loads(ocr_file.read_text())
+        data = json.loads(ocr_file.read_text(encoding="utf-8"))
         data["text"] = ""
-        ocr_file.write_text(json.dumps(data))
+        ocr_file.write_text(json.dumps(data), encoding="utf-8")
 
     _VisionStub.response_payload = {
         "units": [
@@ -174,7 +174,7 @@ def test_multimodal_visual_grounding_and_export(evidence_project: Path, vision_s
     assert verify.verify(root).ok
 
     # Audit log must store metadata only, never base64.
-    req_audit = (root / "enrich" / "call_0001.request.json").read_text()
+    req_audit = (root / "enrich" / "call_0001.request.json").read_text(encoding="utf-8")
     assert "data:image/" not in req_audit
     audit_obj = json.loads(req_audit)
     assert audit_obj["input_mode"] == "multimodal"
@@ -187,8 +187,8 @@ def test_multimodal_visual_grounding_and_export(evidence_project: Path, vision_s
 
     # Export renders 画面读图 badge and image even when OCR is empty.
     paths = export.export_all(root)
-    md = Path(paths["markdown"]).read_text()
-    html = Path(paths["html"]).read_text()
+    md = Path(paths["markdown"]).read_text(encoding="utf-8")
+    html = Path(paths["html"]).read_text(encoding="utf-8")
     assert "图文多模态" in md
     assert "画面读图" in md
     assert "【画面读图】" in md

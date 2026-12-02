@@ -75,7 +75,7 @@ def fake_c2m(tmp_path: Path, monkeypatch) -> Path:
 @pytest.fixture()
 def project(evidence_project: Path) -> Path:
     root = evidence_project
-    payload = json.loads((root / "manifest.json").read_text())
+    payload = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     payload["audio"] = AudioInfo(
         file="audio/full.mp3", duration_ms=6000, sample_rate=16000, bitrate="64k",
     ).model_dump()
@@ -100,7 +100,7 @@ def _calls(tmp_path: Path) -> list[list[str]]:
     log = tmp_path / "calls.log"
     if not log.exists():
         return []
-    return [json.loads(line) for line in log.read_text().splitlines()]
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
 
 
 def test_version_probe_accepts_3x_and_rejects_others(fake_c2m: Path, monkeypatch) -> None:
@@ -154,7 +154,7 @@ def test_transcribe_project_runs_course2md_once_on_the_original_video(
     assert transcript.request_config["provider"] == "course2md"
 
     calls = _calls(tmp_path)
-    source = json.loads((project / "manifest.json").read_text())["source"]["path"]
+    source = json.loads((project / "manifest.json").read_text(encoding="utf-8"))["source"]["path"]
     assert len(calls) == 1 and calls[0][0] == source
     kept = project / "transcript" / "course2md-timeline.jsonl"
     assert transcript.request_config["timeline_sha256"] and kept.is_file()
@@ -208,7 +208,7 @@ def test_cancel_stops_the_subprocess(project: Path, fake_c2m: Path, monkeypatch)
 
 
 def test_moved_original_video_fails_clearly(project: Path, fake_c2m: Path) -> None:
-    source = Path(json.loads((project / "manifest.json").read_text())["source"]["path"])
+    source = Path(json.loads((project / "manifest.json").read_text(encoding="utf-8"))["source"]["path"])
     source.unlink()
     with pytest.raises(transcribe.TranscriptError, match="original video not found"):
         transcribe.transcribe_project(project, _cfg(fake_c2m))

@@ -29,19 +29,19 @@ def test_repeated_slides_follow_all_occurrences(evidence_project: Path, with_tra
         ("slide_0001", 0, 2000), ("slide_0002", 2000, 4000),
         ("slide_0001", 4000, 6000),
     ]
-    html = export.export_html(evidence_project).read_text()
+    html = export.export_html(evidence_project).read_text(encoding="utf-8")
     assert 'data-ms="4000"' in html
     assert "00:00:04</figcaption>" in html
 
 
 def test_persistent_slide_carried_into_next_chapter(evidence_project: Path) -> None:
     root = evidence_project
-    manifest = json.loads((root / "manifest.json").read_text())
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     manifest["source"]["duration_ms"] = 480000
     manifest["slides"] = manifest["slides"][:1]
     manifest["slides"][0]["occurrences"] = [{"ts_ms": 0, "thumbnail": "slide_0001.png"}]
     checkpoint.atomic_write_json(root / "manifest.json", manifest)
-    transcript = json.loads((root / "transcript/transcript.json").read_text())
+    transcript = json.loads((root / "transcript/transcript.json").read_text(encoding="utf-8"))
     transcript["segments"] = [
         {"id": f"seg_{i}", "start_ms": i * 60000, "end_ms": (i + 1) * 60000, "text": "讲解"}
         for i in range(8)
@@ -55,7 +55,7 @@ def test_persistent_slide_carried_into_next_chapter(evidence_project: Path) -> N
 def test_knowledge_cache_tracks_manifest_and_profile(evidence_project: Path) -> None:
     root = evidence_project
     knowledge.build(root)
-    manifest = json.loads((root / "manifest.json").read_text())
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     manifest["slides"][1]["ts_ms"] = 3000
     manifest["slides"][1]["occurrences"][0]["ts_ms"] = 3000
     manifest["config"]["profile"] = "talk"
@@ -72,7 +72,7 @@ def test_manual_knowledge_edits_require_force_and_are_backed_up(evidence_project
     path = root / "knowledge/knowledge.json"
     checkpoint.atomic_write_json(path, package.model_dump(mode="json"))
     before = path.read_bytes()
-    transcript = json.loads((root / "transcript/transcript.json").read_text())
+    transcript = json.loads((root / "transcript/transcript.json").read_text(encoding="utf-8"))
     transcript["segments"][0]["text"] = "识别修正"
     checkpoint.atomic_write_json(root / "transcript/transcript.json", transcript)
     with pytest.raises(knowledge.KnowledgeError, match="(?i)(edit|修订)"):
@@ -103,7 +103,7 @@ def test_ocr_recomputes_when_same_id_image_changes(evidence_project: Path) -> No
     Image.new("RGB", (80, 60), "green").save(root / "slide_0002.png")
     ocr.ocr_project(root, Config(), provider=provider)
     assert provider.calls > before
-    assert "128" in json.loads((root / "ocr/slide_0002.json").read_text())["text"]
+    assert "128" in json.loads((root / "ocr/slide_0002.json").read_text(encoding="utf-8"))["text"]
 
 
 def test_knowledge_does_not_load_stale_ocr(evidence_project: Path) -> None:
@@ -138,7 +138,7 @@ def test_verify_rejects_invalid_evidence(evidence_project: Path, broken: str) ->
 
 def test_dedup_cache_tracks_image_content(evidence_project: Path) -> None:
     root = evidence_project
-    manifest = json.loads((root / "manifest.json").read_text())
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     source = SourceInfo.model_validate(manifest["source"])
     Image.new("RGB", (80, 60), "red").save(root / "slide_0002.png")
     candidates = [{"ts_ms": ts, "thumbnail": name} for ts, name in [(0, "slide_0001.png"), (2000, "slide_0002.png")]]
@@ -168,15 +168,15 @@ def test_checkpoint_rejects_modified_nonempty_artifact(evidence_project: Path) -
     root = evidence_project
     state = checkpoint.load(root)
     path = root / "artifact.txt"
-    path.write_text("original")
+    path.write_text("original", encoding="utf-8")
     checkpoint.complete(root, state, "test", "fingerprint", [path])
-    path.write_text("modified")
+    path.write_text("modified", encoding="utf-8")
     assert not checkpoint.is_complete(root, state, "test", "fingerprint")
 
 
 def test_toml_profile_is_applied_before_explicit_overrides(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
-    path.write_text('profile="talk"\n[scenes]\nperiodic_sec=30\n')
+    path.write_text('profile="talk"\n[scenes]\nperiodic_sec=30\n', encoding="utf-8")
     cfg = Config.load(path)
     assert cfg.scenes.periodic_sec == 30
     assert cfg.scenes.threshold == 0.45
@@ -185,7 +185,7 @@ def test_toml_profile_is_applied_before_explicit_overrides(tmp_path: Path) -> No
 
 def test_cli_inherits_audio_config(evidence_project: Path) -> None:
     root = evidence_project
-    payload = json.loads((root / "manifest.json").read_text())
+    payload = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     payload["config"]["audio"]["chunk_minutes"] = 30
     checkpoint.atomic_write_json(root / "manifest.json", payload)
     assert _project_config(root, None).audio.chunk_minutes == 30
@@ -208,13 +208,13 @@ def test_delayed_audio_preserves_source_playback_time(tmp_path: Path, ffmpeg_ava
 
 def test_transcript_corrections_not_silently_overwritten(evidence_project: Path, monkeypatch) -> None:
     root = evidence_project
-    payload = json.loads((root / "manifest.json").read_text())
+    payload = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     payload["audio"] = AudioInfo(file="audio/full.mp3", duration_ms=6000, sample_rate=16000, bitrate="64k").model_dump()
     checkpoint.atomic_write_json(root / "manifest.json", payload)
     (root / "audio").mkdir()
     (root / "audio/full.mp3").write_bytes(b"audio fixture")
     transcript_path = root / "transcript/transcript.json"
-    data = json.loads(transcript_path.read_text())
+    data = json.loads(transcript_path.read_text(encoding="utf-8"))
     data["segments"][0]["original_text"] = "错字"
     data["segments"][0]["revision_note"] = "人工纠正"
     checkpoint.atomic_write_json(transcript_path, data)
@@ -226,7 +226,7 @@ def test_transcript_corrections_not_silently_overwritten(evidence_project: Path,
 
 def test_force_transcript_keeps_correction_backup(evidence_project: Path, monkeypatch) -> None:
     root = evidence_project
-    payload = json.loads((root / "manifest.json").read_text())
+    payload = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     payload["audio"] = AudioInfo(file="audio/full.mp3", duration_ms=6000, sample_rate=16000, bitrate="64k").model_dump()
     checkpoint.atomic_write_json(root / "manifest.json", payload)
     (root / "audio").mkdir()
@@ -252,7 +252,7 @@ def test_export_refuses_invalid_evidence(evidence_project: Path) -> None:
 
 def test_repeated_sampling_does_not_duplicate_units(evidence_project: Path) -> None:
     root = evidence_project
-    payload = json.loads((root / "manifest.json").read_text())
+    payload = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     payload["slides"] = payload["slides"][:1]
     payload["slides"][0]["occurrences"] = [
         {"ts_ms": t, "thumbnail": "slide_0001.png"} for t in (0, 1000, 2000, 4000)
@@ -265,7 +265,7 @@ def test_ocr_corrections_require_force_and_backup(evidence_project: Path) -> Non
     root = evidence_project
     ocr.ocr_project(root, Config(), provider=ColorOcr())
     path = root / "ocr/slide_0001.json"
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding="utf-8"))
     data["text"] = "人工校正"
     data["user_edited"] = True
     checkpoint.atomic_write_json(path, data)
@@ -281,7 +281,7 @@ def test_verify_detects_stale_knowledge_after_transcript_edit(evidence_project: 
     root = evidence_project
     knowledge.build(root)
     path = root / "transcript/transcript.json"
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding="utf-8"))
     data["segments"][0]["text"] = "更正后的原文"
     checkpoint.atomic_write_json(path, data)
     assert not verify.verify(root).ok
@@ -300,7 +300,7 @@ def test_profile_change_invalidates_titles(evidence_project: Path) -> None:
     first = knowledge.build(root)
     assert first.chapters[0].title_origin == "slide_ocr"
     path = root / "manifest.json"
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding="utf-8"))
     data["config"]["profile"] = "talk"
     checkpoint.atomic_write_json(path, data)
     assert knowledge.build(root).chapters[0].title_origin == "time_range"
@@ -308,7 +308,7 @@ def test_profile_change_invalidates_titles(evidence_project: Path) -> None:
 
 def test_unknown_toml_profile_is_rejected(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
-    path.write_text('profile="typo"\n')
+    path.write_text('profile="typo"\n', encoding="utf-8")
     with pytest.raises(ValueError, match="unknown profile"):
         Config.load(path)
 
@@ -337,7 +337,7 @@ def test_skip_slides_does_not_import_foreign_candidates(evidence_project: Path, 
 def test_knowledge_cache_tracks_occurrences_only(evidence_project: Path) -> None:
     root = evidence_project
     knowledge.build(root)
-    data = json.loads((root / "manifest.json").read_text())
+    data = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     data["slides"][0]["occurrences"][-1]["ts_ms"] = 5000
     checkpoint.atomic_write_json(root / "manifest.json", data)
     assert slide_refs(knowledge.build(root))[-1].start_ms == 5000
@@ -354,7 +354,7 @@ def test_resume_preserves_quality_warnings(synthetic_video: Path, tmp_path: Path
 def test_cached_frame_fallback_keeps_missing_status(evidence_project: Path, monkeypatch) -> None:
     from mediagist import scenes
     root = evidence_project
-    source = SourceInfo.model_validate(json.loads((root / "manifest.json").read_text())["source"])
+    source = SourceInfo.model_validate(json.loads((root / "manifest.json").read_text(encoding="utf-8"))["source"])
     state = checkpoint.load(root)
     monkeypatch.setattr(scenes, "extract_frame", lambda *a, **kw: False)
     def slides():

@@ -69,7 +69,7 @@ def test_ocr_only_point_has_precise_quote_coverage_and_overview(evidence_project
     assert package.overview.evidence[0] == ref
     paths = export.export_all(root)
     for name in ("markdown", "html"):
-        document = Path(paths[name]).read_text()
+        document = Path(paths[name]).read_text(encoding="utf-8")
         assert "【逐字引文】" in document
         assert "硬件、软件、基础数据" in document
     assert verify.verify(root).ok
@@ -242,7 +242,7 @@ def test_overview_uses_effective_summary_and_chapter_title(evidence_project):
     assert package.overview.thesis == "人工确认后的章节"
     paths = export.export_all(root)
     for name in ("markdown", "html"):
-        overview = Path(paths[name]).read_text().split("原文证据")[0]
+        overview = Path(paths[name]).read_text(encoding="utf-8").split("原文证据")[0]
         assert "人工确认后的正确摘要" in overview
     assert verify.verify(root).ok
 
@@ -274,7 +274,7 @@ def test_overview_refs_come_from_the_actual_excerpt_not_chapter_start(evidence_p
     )
     assert [r.ref_id for r in package.overview.evidence if r.kind == "transcript"] == ["seg_003"]
     assert package.overview.evidence[0].quote == "后半段重点"
-    markdown = export.export_markdown(evidence_project).read_text()
+    markdown = export.export_markdown(evidence_project).read_text(encoding="utf-8")
     overview_link = next(line for line in markdown.splitlines() if "[总览依据]" in line)
     assert "#t=3.0" in overview_link
 
@@ -353,4 +353,4 @@ def test_all_rejected_candidates_keep_existing_package_and_raw_audit(evidence_pr
         )
     assert path.read_bytes() == before
     response = root / "enrich/call_0001.response.json"
-    assert "不存在的引文" in json.loads(response.read_text())["raw"]
+    assert "不存在的引文" in json.loads(response.read_text(encoding="utf-8"))["raw"]

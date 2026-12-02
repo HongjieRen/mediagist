@@ -227,7 +227,7 @@ def test_unverified_quote_drops_candidate_and_keeps_audit(evidence_project: Path
     revisions.add_edit(evidence_project, kind="unit", key=package.units[0].key, field="title", value="只改标题")
     package = knowledge.build(evidence_project, provider=FakeProvider(quote="不存在的逐字引用"), cfg=_cfg())
     assert package.units[0].title == "只改标题"
-    html = export.export_html(evidence_project).read_text()
+    html = export.export_html(evidence_project).read_text(encoding="utf-8")
     assert "只改标题" in html
 
 
@@ -313,7 +313,7 @@ def test_export_shows_corrected_and_original_transcript(evidence_project: Path) 
     revisions.add_edit(evidence_project, kind="transcript", key=revisions.transcript_key(transcript.source_hash, segment.start_ms, segment.end_ms), field="text", value="正确转写", note="纠正术语")
     knowledge.build(evidence_project)
     for path in export.export_all(evidence_project).values():
-        text = Path(path).read_text()
+        text = Path(path).read_text(encoding="utf-8")
         assert "正确转写" in text and "原始转写" in text and "纠正术语" in text
 
 

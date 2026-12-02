@@ -47,9 +47,9 @@ def test_library_meta_sorting_and_search(evidence_project: Path, tmp_path: Path)
 
     # Give proj_b distinct transcript and bookmark content.
     tr_b = proj_b / "transcript" / "transcript.json"
-    tr_data = json.loads(tr_b.read_text())
+    tr_data = json.loads(tr_b.read_text(encoding="utf-8"))
     tr_data["segments"][0]["text"] = "向量检索与注意力机制讲解"
-    tr_b.write_text(json.dumps(tr_data, ensure_ascii=False))
+    tr_b.write_text(json.dumps(tr_data, ensure_ascii=False), encoding="utf-8")
     knowledge.build(proj_a, cfg=Config())
     ev_b = load_manifest(proj_b)
     revisions.add_edit(
@@ -92,15 +92,15 @@ def test_unified_reading_overlay_and_offline_math(evidence_project: Path) -> Non
     # Skeleton project exports cleanly without semantic overview.
     knowledge.build(root, cfg=Config())
     skel_paths = export.export_all(root)
-    skel_md = Path(skel_paths["reading_markdown"]).read_text()
+    skel_md = Path(skel_paths["reading_markdown"]).read_text(encoding="utf-8")
     assert "## 语义总览" not in skel_md
 
     # Enriched project overlays semantic overview and per-section insights into reading.md/html.
     knowledge.build(root, force=True, provider=_MathEnrichProvider(), cfg=Config())
     paths = export.export_all(root)
-    reading_md = Path(paths["reading_markdown"]).read_text()
-    reading_html = Path(paths["reading_html"]).read_text()
-    index_html = Path(paths["html"]).read_text()
+    reading_md = Path(paths["reading_markdown"]).read_text(encoding="utf-8")
+    reading_html = Path(paths["reading_html"]).read_text(encoding="utf-8")
+    index_html = Path(paths["html"]).read_text(encoding="utf-8")
 
     assert "## 语义总览" in reading_md
     assert "### 本节要点" in reading_md

@@ -123,9 +123,9 @@ def test_selection_config_change_invalidates_reading(
     root = _write_project(tmp_path, slides=[_slide("a", 1000, [(1000, "frame.jpg")])])
     reading.build(root)
     path = root / "manifest.json"
-    evidence = json.loads(path.read_text())
+    evidence = json.loads(path.read_text(encoding="utf-8"))
     evidence["config"][section][option] = value
-    path.write_text(json.dumps(evidence))
+    path.write_text(json.dumps(evidence), encoding="utf-8")
 
     with pytest.raises(reading.ReadingError, match="out of date"):
         reading.load_current(root)

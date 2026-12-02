@@ -13,7 +13,7 @@ from mediagist.config import Config
 
 
 def _transcript(root: Path, texts: list[str]) -> None:
-    payload = json.loads((root / "transcript/transcript.json").read_text())
+    payload = json.loads((root / "transcript/transcript.json").read_text(encoding="utf-8"))
     payload["segments"] = [
         {
             "id": f"seg_{index + 1:03d}",
@@ -23,7 +23,7 @@ def _transcript(root: Path, texts: list[str]) -> None:
         }
         for index, text in enumerate(texts)
     ]
-    (root / "transcript/transcript.json").write_text(json.dumps(payload, ensure_ascii=False))
+    (root / "transcript/transcript.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
 def _request_blocks(user: str) -> list[dict]:
@@ -126,7 +126,7 @@ def test_enrichment_splits_calls_and_writes_audit(evidence_project: Path) -> Non
     requests = sorted((root / "enrich").glob("call_*.request.json"))
     responses = sorted((root / "enrich").glob("call_*.response.json"))
     assert len(requests) == len(responses) == 4
-    assert json.loads(requests[0].read_text())["model"] == "fake-1"
+    assert json.loads(requests[0].read_text(encoding="utf-8"))["model"] == "fake-1"
 
 
 def test_enrichment_budget_is_labeled(evidence_project: Path) -> None:
@@ -194,8 +194,8 @@ def test_enriched_export_renders_overview_units_and_quotes(evidence_project: Pat
     root = evidence_project
     knowledge.build(root, provider=FakeProvider(), cfg=_cfg())
     paths = export.export_all(root)
-    html = Path(paths["html"]).read_text()
-    markdown = Path(paths["markdown"]).read_text()
+    html = Path(paths["html"]).read_text(encoding="utf-8")
+    markdown = Path(paths["markdown"]).read_text(encoding="utf-8")
     assert "总览" in html and "主要结论" in html
     assert "【逐字引文】" in markdown
     assert "逐字引文" in html

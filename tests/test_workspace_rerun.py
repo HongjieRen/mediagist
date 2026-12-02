@@ -114,9 +114,9 @@ def test_rerun_keeps_semantic_notes_instead_of_calling_the_model(
 def test_retranscribe_job_keeps_project_chunking_and_switches_engine(
     evidence_project: Path, monkeypatch
 ) -> None:
-    payload = json.loads((evidence_project / "manifest.json").read_text())
+    payload = json.loads((evidence_project / "manifest.json").read_text(encoding="utf-8"))
     payload["config"]["audio"]["chunk_minutes"] = 3.0
-    (evidence_project / "manifest.json").write_text(json.dumps(payload))
+    (evidence_project / "manifest.json").write_text(json.dumps(payload), encoding="utf-8")
     seen: dict = {}
 
     def fake_transcribe(project_dir, cfg, **kwargs):

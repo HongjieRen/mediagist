@@ -35,7 +35,7 @@ class Asr:
 @pytest.fixture()
 def asr_project(evidence_project: Path, monkeypatch) -> Path:
     root = evidence_project
-    payload = json.loads((root / "manifest.json").read_text())
+    payload = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     payload["audio"] = AudioInfo(
         file="audio/full.mp3", duration_ms=6000, sample_rate=16000, bitrate="64k",
     ).model_dump()
@@ -103,17 +103,17 @@ def test_untrustworthy_saved_chunk_is_recognized_again(asr_project: Path, damage
         transcribe.transcribe_project(root, Config(), provider=Asr(fail_on="chunk_0001"))
     path = _cache(root, 0)
     if damage == "edited_text":
-        payload = json.loads(path.read_text())
+        payload = json.loads(path.read_text(encoding="utf-8"))
         payload["segments"][0]["text"] = "手改的识别"
-        path.write_text(json.dumps(payload, ensure_ascii=False))
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     elif damage == "invalid_json":
-        path.write_text("{not json")
+        path.write_text("{not json", encoding="utf-8")
     elif damage == "wrong_types":
-        payload = json.loads(path.read_text())
+        payload = json.loads(path.read_text(encoding="utf-8"))
         payload["segments"][0]["start_ms"] = "100"
-        path.write_text(json.dumps(payload, ensure_ascii=False))
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     else:
-        path.write_text("")
+        path.write_text("", encoding="utf-8")
     asr = Asr()
     transcript = transcribe.transcribe_project(root, Config(), provider=asr)
     assert asr.calls == ["chunk_0000", "chunk_0001"]
@@ -148,7 +148,7 @@ def test_saved_results_for_removed_chunks_are_pruned(asr_project: Path) -> None:
     root = asr_project
     stale = _cache(root, 7)
     stale.parent.mkdir(parents=True)
-    stale.write_text("{}")
+    stale.write_text("{}", encoding="utf-8")
     transcribe.transcribe_project(root, Config(), provider=Asr())
     assert not stale.exists()
     assert _cache(root, 0).is_file() and _cache(root, 1).is_file()

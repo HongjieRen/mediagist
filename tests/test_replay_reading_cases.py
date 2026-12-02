@@ -202,9 +202,9 @@ def test_baseline_never_overwrites_external_source(
     fixtures = _write_fixture(tmp_path, [case])
     source = (root / "source.fixture").rename(tmp_path / "external-source.fixture")
     manifest = root / "manifest.json"
-    data = json.loads(manifest.read_text())
+    data = json.loads(manifest.read_text(encoding="utf-8"))
     data["source"]["path"] = str(source)
-    manifest.write_text(json.dumps(data))
+    manifest.write_text(json.dumps(data), encoding="utf-8")
     original = source.read_bytes()
     assert _main(monkeypatch, archive, fixtures, source) == 2
     assert "must be a new file" in capsys.readouterr().err
@@ -234,9 +234,9 @@ def test_bad_manifest_config_is_structural(
 ) -> None:
     archive, root, case = _project(tmp_path)
     path = root / "manifest.json"
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding="utf-8"))
     data["config"]["scenes"]["periodic_sec"] = "invalid"
-    path.write_text(json.dumps(data))
+    path.write_text(json.dumps(data), encoding="utf-8")
     fixtures = _write_fixture(tmp_path, [case])
     baseline = tmp_path / "baseline.json"
     assert _main(monkeypatch, archive, fixtures, baseline) == 2

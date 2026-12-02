@@ -43,7 +43,7 @@ def test_cli_transcribe_persists_choices_and_ocr_options(tmp_path: Path, monkeyp
     )
     path = root / "transcript/transcript.json"
     path.parent.mkdir()
-    path.write_text(transcript.model_dump_json())
+    path.write_text(transcript.model_dump_json(), encoding="utf-8")
     def fake_transcribe(project, cfg, **kwargs):
         calls.append(cfg.transcribe.model_dump())
         return transcript
@@ -57,13 +57,13 @@ def test_cli_transcribe_persists_choices_and_ocr_options(tmp_path: Path, monkeyp
         return {"slides": 2, "warnings": [{"message": "limited"}]}
     monkeypatch.setattr(ocr, "ocr_project", fake_ocr)
     assert runner.invoke(cli.app, ["ocr", str(root), "--max-slides", "2", "--provider", "paddleocr"]).exit_code == 0
-    path.write_text("invalid json")
+    path.write_text("invalid json", encoding="utf-8")
     assert runner.invoke(cli.app, ["transcribe", str(root)]).exit_code == 0
 
 
 def test_cli_explicit_config_wins(tmp_path: Path) -> None:
     path = tmp_path / "custom.toml"
-    path.write_text('[audio]\nchunk_minutes=25\n')
+    path.write_text('[audio]\nchunk_minutes=25\n', encoding="utf-8")
     assert cli._project_config(tmp_path, path).audio.chunk_minutes == 25
 
 
@@ -188,7 +188,7 @@ def test_cli_transcribe_does_not_inherit_external_provider(tmp_path: Path, monke
     )
     path = root / "transcript/transcript.json"
     path.parent.mkdir()
-    path.write_text(transcript.model_dump_json())
+    path.write_text(transcript.model_dump_json(), encoding="utf-8")
 
     def fake_transcribe(project, cfg, **kwargs):
         calls.append(cfg.transcribe.model_dump())

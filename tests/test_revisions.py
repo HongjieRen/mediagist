@@ -18,7 +18,7 @@ def _transcript(root: Path) -> Transcript:
 
 
 def _source_hash(root: Path) -> str:
-    return json.loads((root / "manifest.json").read_text())["source"]["content_hash"]
+    return json.loads((root / "manifest.json").read_text(encoding="utf-8"))["source"]["content_hash"]
 
 
 def _segment_key(root: Path) -> str:
@@ -31,9 +31,9 @@ def _segment_key(root: Path) -> str:
 
 def _rewrite_segment_text(root: Path, text: str) -> None:
     """Simulate a re-import: same time key, new recognized text."""
-    payload = json.loads((root / "transcript/transcript.json").read_text())
+    payload = json.loads((root / "transcript/transcript.json").read_text(encoding="utf-8"))
     payload["segments"][0]["text"] = text
-    (root / "transcript/transcript.json").write_text(json.dumps(payload))
+    (root / "transcript/transcript.json").write_text(json.dumps(payload), encoding="utf-8")
 
 
 def test_transcript_revision_applied_and_original_kept(evidence_project: Path) -> None:
@@ -71,10 +71,10 @@ def test_transcript_revision_orphaned_when_timing_changes(evidence_project: Path
     revisions.add_edit(
         root, kind="transcript", key=_segment_key(root), field="text", value="改正"
     )
-    payload = json.loads((root / "transcript/transcript.json").read_text())
+    payload = json.loads((root / "transcript/transcript.json").read_text(encoding="utf-8"))
     payload["segments"][0]["start_ms"] = 1000
     payload["segments"][0]["end_ms"] = 6000
-    (root / "transcript/transcript.json").write_text(json.dumps(payload))
+    (root / "transcript/transcript.json").write_text(json.dumps(payload), encoding="utf-8")
     package = knowledge.build(root, force=True)
     assert any(issue.code == "revision_orphaned" for issue in package.quality)
     assert not verify.verify(root).ok
@@ -97,9 +97,9 @@ def test_unit_revision_survives_rebuild(evidence_project: Path) -> None:
     assert rebuilt.units[0].origin == "user"
     assert not revisions.uncovered_edits(rebuilt, revisions.load(root))
 
-    transcript = json.loads((root / "transcript/transcript.json").read_text())
+    transcript = json.loads((root / "transcript/transcript.json").read_text(encoding="utf-8"))
     transcript["segments"][0]["text"] = "识别修正"
-    (root / "transcript/transcript.json").write_text(json.dumps(transcript))
+    (root / "transcript/transcript.json").write_text(json.dumps(transcript), encoding="utf-8")
     again = knowledge.build(root)
     assert again.units[0].title == "人工标题"
     assert verify.verify(root).ok
@@ -315,11 +315,11 @@ def test_duplicate_time_key_is_never_resolved_arbitrarily(evidence_project: Path
     revision = revisions.add_edit(
         root, kind="transcript", key=key, field="text", value="修订B"
     )
-    payload = json.loads((root / "transcript/transcript.json").read_text())
+    payload = json.loads((root / "transcript/transcript.json").read_text(encoding="utf-8"))
     duplicate = dict(payload["segments"][0])
     duplicate["id"] = "seg_2"
     payload["segments"].append(duplicate)
-    (root / "transcript/transcript.json").write_text(json.dumps(payload))
+    (root / "transcript/transcript.json").write_text(json.dumps(payload), encoding="utf-8")
 
     with pytest.raises(ValueError):
         revisions.add_edit(

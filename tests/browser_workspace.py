@@ -140,7 +140,7 @@ def launch(root: Path, video: Path, mode: str):
             "XDG_CONFIG_HOME": str(root.parent / "user-config"),
             "APPDATA": str(root.parent / "user-config"),
         },
-        stdout=subprocess.PIPE, text=True,
+        stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
     )
     assert proc.stdout is not None
     return proc, json.loads(proc.stdout.readline())["url"]
@@ -272,11 +272,11 @@ def main(browser_name="chrome"):
             assert response.value.ok
             paths = response.value.json()["paths"]
             for name in ("markdown", "html"):
-                document = Path(paths[name]).read_text()
+                document = Path(paths[name]).read_text(encoding="utf-8")
                 assert "原文：第一段正确文字" in document and "纠正术语" in document
                 assert "【逐字引文】" in document and "硬件、软件、基础数据" in document
             for name in ("reading_markdown", "reading_html"):
-                document = Path(paths[name]).read_text()
+                document = Path(paths[name]).read_text(encoding="utf-8")
                 assert "第一段人工纠正文字" in document and "纠正术语" in document
                 assert "第一段正确文字" in document
             page.set_viewport_size({"width": 375, "height": 812})
@@ -396,7 +396,7 @@ def main(browser_name="chrome"):
             page.close()
         except Exception:
             page.screenshot(path=str(temp / f"failure-{browser_name}.png"))
-            (temp / f"failure-{browser_name}.json").write_text(json.dumps(errors, ensure_ascii=False, indent=2))
+            (temp / f"failure-{browser_name}.json").write_text(json.dumps(errors, ensure_ascii=False, indent=2), encoding="utf-8")
             print(f"Failure evidence: {temp}")
             raise
         finally:
@@ -527,7 +527,7 @@ def main(browser_name="chrome"):
         except Exception:
             (temp / f"failure-reading-{browser_name}.json").write_text(
                 json.dumps(errors, ensure_ascii=False, indent=2)
-            )
+            , encoding="utf-8")
             print(f"Failure evidence: {temp}")
             raise
         finally:

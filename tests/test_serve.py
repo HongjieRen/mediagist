@@ -65,7 +65,7 @@ def test_health_needs_no_token(workspace) -> None:
 
 
 def _write_subtitle_transcript(root: Path) -> Transcript:
-    source_hash = json.loads((root / "manifest.json").read_text())["source"]["content_hash"]
+    source_hash = json.loads((root / "manifest.json").read_text(encoding="utf-8"))["source"]["content_hash"]
     transcript = Transcript(
         source_hash=source_hash,
         provider="subtitle",
