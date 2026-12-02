@@ -747,7 +747,7 @@ M5 第 1 项在 Linux 上的**无模型部分**。环境：Ubuntu aarch64，系�
 
 **没有覆盖到（仍需完成 M5）**
 - 安装 `asr`、`ocr` 组件，以及下载模型后跑真实的语音识别和 OCR：见下一节，已补上。
-- macOS 和 Windows。
+- macOS 和 Windows：macOS 带模型的无缓存首装已于 2026-12-02 补上（见下文）；Windows 仍未实测。
 - 从 PyPI 安装：rc 还没有发布。
 
 ## 3.0.0rc1 Linux 带模型的无缓存首装（2026-12-01）
@@ -782,3 +782,46 @@ M5 第 1 项在 Linux 上的**带模型部分**，由维护者同意在虚拟机
 `clean_install_check.py` 也相应调整：前几次运行加 `--no-ocr`，模型只在最后一步下载；装了 PaddleOCR 时，检查不加 `--yes` 会被拒绝；不带模型时，也检查 PaddleOCR 的缓存是空的。
 
 **跑完后**删除了整个测试目录（模型、venv、uv 的 Python、缓存，约 2 GB）。
+
+## 3.0.0rc1 Mac 门禁（2026-12-02）
+
+在提交 `c9e5657` 上运行 `sh scripts/release_gate.sh v3.0.0rc1`（macOS arm64，Python 3.12.11）。摘要在 `.work/release-gate/v3.0.0rc1/summary.txt`。
+
+| 检查项 | 结果 | 耗时 / 关键指标 |
+|---|---|---|
+| `version` | `exit=1`（预期） | `CHANGELOG.md` 仍为 `## 3.0.0rc1 (unreleased)`，按 `RELEASE.md` 留到打标签前再填日期 |
+| `ruff` | `exit=0` | 0 秒 |
+| `mypy` | `exit=0` | 2 秒 |
+| `pytest` | `exit=0` | **505 passed**，覆盖率 **88.56%**（7560 语句，865 未覆盖），62 秒 |
+| `chrome` | `exit=0` | Chrome 工作台浏览器回归全通，15 秒 |
+| `replay` | `exit=0` | `windows=15, unexpected=0, missing=34, structural_errors=0`，2 秒 |
+| `wheel` | `exit=0` | 构建 `dist/mediagist-3.0.0rc1-py3-none-any.whl`，1 秒 |
+
+## 3.0.0rc1 macOS 带模型的无缓存首装（2026-12-02）
+
+M5 第 1 项在 macOS Apple Silicon 上的无缓存首装（含真实语音识别与 OCR 模型下载）。
+
+**环境与做法**
+- `macOS-27.2.1-arm64-arm-64bit`，Python 3.12.11，基于 `c9e5657` 构建的 `dist/mediagist-3.0.0rc1-py3-none-any.whl`。
+- 运行 `python3 scripts/clean_install_check.py --wheel dist/mediagist-3.0.0rc1-py3-none-any.whl --extras asr,ocr --allow-downloads`；`HOME`、`HF_HOME`、`XDG_CONFIG_HOME` 与模型缓存均指向空临时目录。
+- 安装包版本：`mediagist 3.0.0rc1`、`mlx-whisper 0.4.3`、`paddleocr 3.7.0`、`paddlepaddle 3.3.1`。
+- 素材为脚本生成的 24 秒三页纯色合成视频与英文 SRT 字幕。
+
+**结果**
+
+| 步骤 | 结果 |
+|---|---|
+| `create venv` / `pip install` | 通过（5.5 秒 / 234.6 秒） |
+| `doctor` | 通过（84.5 秒）；识别出 Apple Vision、PaddleOCR（未下载，约 200 MB）与 `mlx-whisper` |
+| `run --subtitles --no-ocr` / 再跑一次 | 通过（1.6 秒 / 0.7 秒，所有阶段复用） |
+| `run --asr none --no-ocr` / `revisions replace` / `export` / `verify` / `reading.html written` | 通过 |
+| 不加 `--yes` 的 `run --asr none --ocr`（`OCR asks before downloading`） | 按预期以 1 退出，提示需要同意下载 `PP-OCR pipeline (about 200 MB)` 并加 `--yes`（3.3 秒） |
+| `run --ocr --yes`（下载模型并真实运行 `mlx-whisper` + `PaddleOCR`） | 通过（231.1 秒）；`verify ASR project` 通过（0.7 秒，1 段转写、3 页 OCR、3 单元） |
+| `serve`（页面、`/api/doctor`、`/api/projects`） | 通过（页面 119720 字节，`ready=True`，列出 `['asr', 'none', 'subs']`） |
+
+**跑完后**删除了整个临时测试目录（共 4.3 GB，含 venv 与下载的模型）。
+
+**仍待完成（M4 / M5）**
+- 推送 `main` 跑通 GitHub Actions 三平台 CI（含 Windows）。
+- Mac 上用真片补跑 `course2md` 实跑与 `scripts/ts_check.py` 时间戳精度测量。
+- 发布 `3.0.0rc1` 后用真实留出课程做 M4 内容验收，并在 macOS / Linux 上验证从 PyPI 安装。

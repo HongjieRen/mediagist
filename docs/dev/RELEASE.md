@@ -4,15 +4,15 @@
 
 推送、强推、打标签、公开仓库、在 PyPI 上配置，都由维护者本人操作。Claude 会话只准备代码和文档。
 
-## 0. 现状（2026-12-01）
+## 0. 现状（2026-12-02）
 
 - `main` 上的代码已经是 3.0.0rc1：版本号、CHANGELOG、发布工作流都已就绪，**还没有推送**。
-- Linux（Ubuntu aarch64，Python 3.14）上，ruff、mypy（三个平台加 3.10）、pytest 和 Chrome 工作台回归都通过。
-- **从未运行过：**
-  - Windows；
-  - GitHub Actions（CI 和发布工作流）；
-  - 冻结回放（需要 Mac 上的原片路径）；
-  - macOS、Windows 上的无缓存首装。Linux 上不带模型和带模型（faster-whisper + PaddleOCR，Python 3.13）的首装都已通过（见 ACCEPTANCE）。
+- Linux（Ubuntu aarch64，Python 3.14）上，ruff、mypy（三个平台加 3.10）、pytest 和 Chrome 工作台回归都通过；Mac 门禁（`c9e5657`，除 `CHANGELOG.md` 仍为 `(unreleased)` 外，`ruff`/`mypy`/`pytest` 505 passed 88.56%/`chrome`/`replay`/`wheel` 全部通过）也已通过。
+- Linux（faster-whisper + PaddleOCR，Python 3.13）和 macOS Apple Silicon（mlx-whisper + PaddleOCR，Python 3.12）带模型的无缓存首装均已通过（见 ACCEPTANCE）。
+- **尚未运行：**
+  - Windows 与 GitHub Actions（CI 和发布工作流）；
+  - Mac 上 `course2md` 实跑与 `ts_check.py` 时间戳测量；
+  - 从 PyPI 安装（rc 尚未发布）与 M4 留出素材验收。
 
 ## 1. 推送并第一次跑 CI
 
@@ -156,7 +156,7 @@ python scripts/clean_install_check.py --spec "mediagist[asr,ocr]" --pre --allow-
 另外在浏览器里打开 `reading.html`，在工作台里修订一处，记下截图。
 
 - **Linux：** 已在 2026-12-01 完成，不带模型和带模型（faster-whisper + PaddleOCR，Python 3.13）两次，见 ACCEPTANCE。
-- **macOS：** 用空缓存，接受重新下载模型。
+- **macOS：** 已在 2026-12-02 完成带模型（mlx-whisper + PaddleOCR，Python 3.12，基于 wheel）的无缓存首装，见 ACCEPTANCE；发布 rc 后仍需在干净环境复测一次从 PyPI 安装。
 - **Windows：** 没有机器，只靠 CI；README 写明 Windows 未做首装验证。
 
 ## 9. 发布 3.0.0
