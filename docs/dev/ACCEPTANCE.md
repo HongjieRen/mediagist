@@ -836,3 +836,21 @@ M5 第 1 项在 macOS Apple Silicon 上的无缓存首装（含真实语音识�
 - 首次推送发现并修复的两个问题：
   1. `ci.yml` 原先的 `macos-14` runner 在当前仓库配置下不可用，已改为 `macos-latest`。
   2. Windows 默认 `cp1252` 编码下，`tests/` 中未显式传 `encoding="utf-8"` 的 `read_text()` / `write_text()` 以及 `browser_workspace.py` 子进程管道触发 `UnicodeEncodeError`/`UnicodeDecodeError`；已为测试补齐显式 UTF-8 编码声明。
+
+## 3.0.0rc1 标签提交上的 Mac 门禁（2026-12-02）
+
+在 `CHANGELOG.md` 写上日期的提交 `7a55110` 上重跑 `sh scripts/release_gate.sh v3.0.0rc1`（macOS arm64，Python 3.12.11），随后在同一提交上创建附注标签 `v3.0.0rc1`。摘要在 `.work/release-gate/v3.0.0rc1/summary.txt`。
+
+| 检查项 | 结果 | 耗时 / 关键指标 |
+|---|---|---|
+| `version` | `exit=0` | 标签、`pyproject.toml`、`__init__.py` 和 CHANGELOG 一致 |
+| `ruff` | `exit=0` | 1 秒 |
+| `mypy` | `exit=0` | 7 秒 |
+| `pytest` | `exit=0` | **505 passed**，覆盖率 **88.53%**，76 秒 |
+| `chrome` | `exit=0` | Chrome 工作台浏览器回归全通，20 秒 |
+| `replay` | `exit=0` | `windows=15, unexpected=0, missing=34, structural_errors=0` |
+| `wheel` | `exit=0` | `mediagist-3.0.0rc1-py3-none-any.whl`，sha256 `404eddaae299d0a2f59cff76c071048842f2f26092546aa3fdf0bf0de029287e` |
+
+同一提交在 Linux（Ubuntu aarch64，Python 3.14）上复核：ruff、mypy（linux/darwin/win32 和 3.10）、pytest（505 passed，88.33%）和 Chrome 工作台回归都通过；全部历史和已跟踪文件里都没有旧的个人邮箱。
+
+`7a55110` 与 CI 全绿的 `54bcb70` 之间只改了文档（ACCEPTANCE、CHANGELOG 的日期）。

@@ -8,11 +8,23 @@
 
 - `main` 上的代码已经是 3.0.0rc1：全历史邮箱已改写为 noreply（`27752302+HongjieRen@users.noreply.github.com`）并强推至 GitHub，首次三平台 GitHub Actions CI（[46849665361](https://github.com/HongjieRen/mediagist/actions/runs/46849665361)，10 个任务含 Windows 与 Playwright Chromium）全部通过。
 - Linux（Ubuntu aarch64）与 Mac 门禁（`ruff`/`mypy`/`pytest` 505 passed 88.56%/`chrome`/`replay`/`wheel`），以及 Linux（faster-whisper + PaddleOCR，Python 3.13）和 macOS Apple Silicon（mlx-whisper + PaddleOCR，Python 3.12）带模型的无缓存首装均已通过（见 ACCEPTANCE）。
-- **仍待完成：**
-  - PyPI Pending Publisher 与 GitHub `pypi` 环境配置（网页端确认）；
-  - Mac 上 `course2md` 实跑与 `ts_check.py` 时间戳测量；
-  - 给 `CHANGELOG.md` 填上日期、重跑门禁并打 `v3.0.0rc1` 标签、公开仓库；
-  - 从 PyPI 验证安装与 M4 留出素材验收。
+- `CHANGELOG.md` 已写上日期（`## 3.0.0rc1 (2026-12-02)`），门禁在这个提交（`7a55110`）上重跑，7 项全部通过（含 `version`），随后在同一提交上创建了附注标签 `v3.0.0rc1`。
+
+**各步进度**
+
+| 步骤 | 状态 |
+|---|---|
+| 1. 推送并第一次跑 CI | 完成（2026-12-02） |
+| 2. Mac 门禁 | 门禁完成；手动检查中的 Mac 无缓存首装完成，**course2md 实跑和 Qwen3 时间戳测量未做** |
+| 3. PyPI 与 GitHub 的一次性配置 | 未确认（网页端操作） |
+| 4. 改写提交历史中的邮箱 | 完成（2026-12-02） |
+| 5. 打 rc 标签 | 标签已在本地创建；**推送标签**后发布工作流才会运行，之后验证从 PyPI 安装 |
+| 6. 公开仓库 | 未做 |
+| 7. M4 内容验收 | 未做 |
+| 8. M5 三平台无缓存首装 | Linux、macOS 完成（基于 wheel）；Windows 只靠 CI；从 PyPI 安装待 rc 发布后复测 |
+| 9. 发布 3.0.0 | 未做 |
+
+Qwen3 时间戳如果不达标（中位数超过 0.5 秒），`auto` 要改为中文优先 Whisper，这是 rc 之后的代码改动，在 3.0.0 之前完成。
 
 ## 1. 推送并第一次跑 CI
 
