@@ -853,6 +853,44 @@ def test_reading_4_cache_is_stale(tmp_path: Path, monkeypatch) -> None:
         reading.load_current(root)
 
 
+def test_reading_5_cache_is_stale(tmp_path: Path, monkeypatch) -> None:
+    root = _write_project(tmp_path, segments=[("s1", 0, 1000, "你好")])
+    with monkeypatch.context() as patch:
+        patch.setattr(reading, "RULES_VERSION", "reading-5")
+        reading.build(root)
+    with pytest.raises(reading.ReadingError, match="out of date"):
+        reading.load_current(root)
+
+
+def test_no_slides_reading_preserves_bookmarks(tmp_path: Path) -> None:
+    root = _write_project(
+        tmp_path,
+        slides=[],
+        segments=[("s1", 0, 2000, "第一句"), ("s2", 2000, 4000, "第二句")],
+    )
+    source_hash = json.loads((root / "manifest.json").read_text(encoding="utf-8"))["source"]["content_hash"]
+    bm1 = revisions.add_edit(
+        root,
+        kind="bookmark",
+        key=revisions.transcript_key(source_hash, 0, 2000),
+        field="note",
+        value="重要结论",
+    )
+    bm2 = revisions.add_edit(
+        root,
+        kind="bookmark",
+        key=revisions.transcript_key(source_hash, 2000, 4000),
+        field="note",
+        value="",
+    )
+    document = reading.build(root)
+    members = [m for s in document.sections for p in s.paragraphs for m in p.segments]
+    assert [(m.id, m.starred, m.bookmark_note, m.bookmark_id) for m in members] == [
+        ("s1", True, "重要结论", bm1.id),
+        ("s2", True, None, bm2.id),
+    ]
+
+
 def test_static_alternates_deduplicated_against_previous_alternate(tmp_path: Path) -> None:
     # sample[0] & [1] are identical (stable primary), sample[2..5] are identical
     # toolbar-moved frames (should collapse to 1 alternate), sample[6] adds a new mark.

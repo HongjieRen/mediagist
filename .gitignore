@@ -17,4 +17,5 @@ build/
 *.wav
 *.jpg
 *.png
+!tests/fixtures/reading_behavior/**/*.png
 .coverage

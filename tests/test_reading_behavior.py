@@ -13,13 +13,26 @@ import json
 from pathlib import Path
 
 import pytest
-from make_reading_behavior_cases import OUT, expected_for
+from tests.make_reading_behavior_cases import OUT, expected_for
 
 CASES = sorted(path for path in OUT.iterdir() if path.is_dir())
 
 
 def test_cases_exist() -> None:
     assert len(CASES) >= 11
+
+
+def test_case_fixture_images_present() -> None:
+    pngs = list(OUT.glob("*/frames/*.png"))
+    assert len(pngs) >= 50
+    for case in CASES:
+        manifest = json.loads((case / "manifest.json").read_text(encoding="utf-8"))
+        for slide in manifest.get("slides", []):
+            paths = [slide["file"], *(occ["thumbnail"] for occ in slide.get("occurrences", []))]
+            for rel in paths:
+                if "missing" in Path(rel).name:
+                    continue
+                assert (case / rel).is_file(), f"missing fixture image: {case.name}/{rel}"
 
 
 @pytest.mark.parametrize("case", CASES, ids=[path.name for path in CASES])
