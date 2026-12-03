@@ -143,7 +143,7 @@ def models_status(
     table.add_column("Engine")
     table.add_column("Status")
     table.add_row(
-        "course2md (Qwen3-ASR, Chinese)",
+        "course2md (Qwen3-ASR, optional)",
         f"[green]ready[/green] {c2m['version']} ({c2m['binary']}, model {cfg.course2md.asr_model})"
         if c2m["ready"]
         else f"[yellow]unavailable[/yellow] ({escape(str(c2m['error']))})",
@@ -163,7 +163,7 @@ def models_status(
         )
     else:
         whisper_status = "[yellow]not installed[/yellow] " + escape("(python -m pip install 'mediagist[asr]')")
-    table.add_row("Whisper turbo (other languages)", whisper_status)
+    table.add_row("Whisper turbo (default)", whisper_status)
     console.print(table)
     console.print(
         "[dim]course2md downloads its model only with `course2md models prepare` "

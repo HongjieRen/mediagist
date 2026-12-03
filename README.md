@@ -43,12 +43,11 @@ notes they can trust, rather than a general note-taking app.
 
 | Platform | Chinese speech | Other languages | Slide text (OCR) |
 |---|---|---|---|
-| macOS, Apple Silicon | course2md Qwen3-ASR (recommended), Whisper turbo (MLX) as fallback | Whisper turbo (MLX) | Apple Vision or PaddleOCR |
+| macOS, Apple Silicon | Whisper turbo (MLX) | Whisper turbo (MLX) | Apple Vision or PaddleOCR |
 | Linux, Windows | Whisper turbo (faster-whisper) | Whisper turbo (faster-whisper) | PaddleOCR |
 | macOS, Intel | should work, untested | | |
 
-On Linux and Windows, `auto` also uses course2md for Chinese if you have installed it
-yourself (it needs llama-server there); that setup is not supported by this project.
+Optional: `course2md` (Qwen3-ASR) can be selected manually with `--asr course2md` (on Linux and Windows it also needs `llama-server`, and that setup is not supported by this project). Its timestamp accuracy has not been benchmarked.
 
 How each platform has been tested: macOS on real lectures; Linux with a clean install
 and real Whisper and PaddleOCR runs (ARM, Python 3.13); Windows only by the automated
@@ -79,7 +78,7 @@ sudo apt install ffmpeg       # Debian/Ubuntu
 winget install ffmpeg         # Windows
 ```
 
-For Chinese on macOS, install course2md (recommended):
+Optional on macOS (only needed if you choose `--asr course2md`):
 
 ```bash
 brew install mizorewww/tap/course2md
@@ -210,10 +209,11 @@ models did not pass the quality bar.
   and one English slide lecture; it has not been done yet. A frozen replay has 34
   known missing images, guarded so it cannot get worse.
 - **Semantic notes are unverified.** No human has checked their content quality yet.
-- **Chinese speech on macOS** uses Qwen3-ASR through course2md; its timestamp accuracy
-  is still being measured. Whisper turbo uses anti-hallucination settings for Chinese.
-  Language detection samples about 30 seconds; set `--language` for videos with long
-  silent intros.
+- **Speech recognition defaults to Whisper turbo** on all platforms (using
+  anti-hallucination settings for Chinese). `course2md` (Qwen3-ASR) is available as a
+  manual option (`--asr course2md`) and as a fallback if Whisper is not installed; its
+  timestamp accuracy has not been benchmarked. Language detection samples about 30 seconds;
+  set `--language` for videos with long silent intros.
 - **Not included:** speaker diarization, fact checking, multi-video knowledge bases,
   collaboration, URL input.
 

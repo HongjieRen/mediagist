@@ -153,8 +153,8 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
       </select>
       <div class="sub">课程预设（默认）不限识别张数，路演预设最多识别 120 张；要保留配置文件中的识别上限，请选「按配置文件」。</div>
       <select id="text-source" aria-label="文字来源">
-        <option value="asr:auto" selected>语音识别 · 自动（中文优先 course2md Qwen3）</option>
-        <option value="asr:course2md">语音识别 · course2md Qwen3（中文推荐）</option>
+        <option value="asr:auto" selected>语音识别 · 自动（优先 Whisper turbo）</option>
+        <option value="asr:course2md">语音识别 · course2md Qwen3（可选）</option>
         <option value="asr:whisper">语音识别 · Whisper turbo</option>
         <option value="subtitle">导入本地 VTT/SRT 字幕</option>
         <option value="none">不生成文字（仅提取画面）</option>
@@ -266,7 +266,7 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
       <h4>语音识别</h4>
       <label for="set-asr-provider">引擎</label>
       <select id="set-asr-provider">
-        <option value="auto">自动：中文用 course2md Qwen3，其他语言用 Whisper turbo</option>
+        <option value="auto">自动：优先 Whisper turbo（中文自动启用防幻觉参数）</option>
         <option value="course2md">course2md Qwen3</option>
         <option value="whisper">Whisper turbo（本机可用的后端）</option>
         <option value="mlx-whisper">Whisper · MLX（Apple Silicon）</option>
@@ -328,7 +328,7 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
       <h4>语音</h4>
       <label for="rerun-source">文字来源</label>
       <select id="rerun-source">
-        <option value="auto">语音识别 · 自动（中文优先 course2md Qwen3）</option>
+        <option value="auto">语音识别 · 自动（优先 Whisper turbo）</option>
         <option value="course2md">语音识别 · course2md Qwen3</option>
         <option value="whisper">语音识别 · Whisper turbo</option>
         <option value="subtitle">导入本地 VTT/SRT 字幕</option>
@@ -412,7 +412,6 @@ const I18N_EN = {
   "下载源": "Download source",
   "不使用": "Off",
   "不生成文字（仅提取画面）": "No text (frames only)",
-  "中文推荐安装 course2md（Qwen3）：brew install mizorewww/tap/course2md，再运行 course2md models prepare。": "For Chinese, install course2md (Qwen3): brew install mizorewww/tap/course2md, then run course2md models prepare.",
   "中文（zh）": "Chinese (zh)",
   "主要结论": "Main conclusions",
   "书签笔记（可选，直接确定仅标星）": "Bookmark note (optional; OK to just star)",
@@ -556,7 +555,7 @@ const I18N_EN = {
   "自动": "Auto",
   "自动 OCR": "Auto OCR",
   "自动检测": "Detect",
-  "自动：中文用 course2md Qwen3，其他语言用 Whisper turbo": "Auto: course2md Qwen3 for Chinese, Whisper turbo for other languages",
+  "自动：优先 Whisper turbo（中文自动启用防幻觉参数）": "Auto: Whisper turbo first (anti-hallucination settings for Chinese)",
   "自定义（未测试）": "Custom (untested)",
   "节目录（{n} 节）": "Sections ({n})",
   "英文（en）": "English (en)",
@@ -579,8 +578,8 @@ const I18N_EN = {
   "语音识别": "Speech recognition",
   "语音识别 · Whisper turbo": "Speech · Whisper turbo",
   "语音识别 · course2md Qwen3": "Speech · course2md Qwen3",
-  "语音识别 · course2md Qwen3（中文推荐）": "Speech · course2md Qwen3 (recommended for Chinese)",
-  "语音识别 · 自动（中文优先 course2md Qwen3）": "Speech · auto (Chinese prefers course2md Qwen3)",
+  "语音识别 · course2md Qwen3（可选）": "Speech · course2md Qwen3 (optional)",
+  "语音识别 · 自动（优先 Whisper turbo）": "Speech · auto (Whisper turbo first)",
   "语音转写（本地）": "Local speech transcription",
   "请手动复制": "Copy it manually",
   "课程预设（默认）不限识别张数，路演预设最多识别 120 张；要保留配置文件中的识别上限，请选「按配置文件」。": "The slides preset (default) has no slide limit; talk keeps at most 120. To keep the limit from your config file, choose “From config file”.",
@@ -2006,15 +2005,12 @@ function applyCapabilities() {
   const c2m = document.querySelector('#text-source option[value="asr:course2md"]');
   if (c2m) {
     c2m.disabled = !asr.course2md_ready;
-    c2m.textContent = `${tr('语音识别 · course2md Qwen3（中文推荐）')}${asr.course2md_ready ? '' : tr('（未安装）')}`;
+    c2m.textContent = `${tr('语音识别 · course2md Qwen3（可选）')}${asr.course2md_ready ? '' : tr('（未安装）')}`;
   }
   const whisper = document.querySelector('#text-source option[value="asr:whisper"]');
   if (whisper) {
     whisper.disabled = !asr.whisper_backend;
     whisper.textContent = `${tr('语音识别 · Whisper turbo')}${asr.whisper_backend ? '' : tr('（未安装）')}`;
-  }
-  if (!asr.course2md_ready && (!caps.platform || caps.platform === 'darwin')) {
-    hints.push(tr('中文推荐安装 course2md（Qwen3）：brew install mizorewww/tap/course2md，再运行 course2md models prepare。'));
   }
   if (!asr.whisper_backend) hints.push(tr('未安装 Whisper：{cmd}。', { cmd: "python -m pip install 'mediagist[asr]'" }));
   else if (asr.whisper_model_cached === false) hints.push(tr('Whisper 模型还没下载（约 1.6 GB），第一次使用时会先征求你的同意。'));

@@ -54,22 +54,22 @@ def checks(cfg: Config) -> list[dict[str, Any]]:
 
     c2m = asr_course2md.status(cfg)
     if sys.platform == "darwin":
-        c2m_hint = "brew install mizorewww/tap/course2md, then `course2md models prepare`"
-        c2m_hint_zh = "brew install mizorewww/tap/course2md，然后运行 `course2md models prepare`"
+        c2m_hint = "optional manual engine (--asr course2md): brew install mizorewww/tap/course2md, then `course2md models prepare`"
+        c2m_hint_zh = "可选的手动引擎（--asr course2md）：brew install mizorewww/tap/course2md，然后运行 `course2md models prepare`"
     else:
         c2m_hint = (
             "optional on Linux/Windows: course2md also needs llama-server there; "
-            "Whisper turbo is the supported Chinese path"
+            "Whisper turbo is the default speech engine"
         )
-        c2m_hint_zh = "Linux/Windows 上可选：那里的 course2md 还需要 llama-server；中文默认用 Whisper turbo"
+        c2m_hint_zh = "Linux/Windows 上可选：那里的 course2md 还需要 llama-server；默认使用 Whisper turbo"
     c2m_detail = f"{c2m['version']} at {c2m['binary']}" if c2m["ready"] else str(c2m["error"])
     results.append(_check(
-        "course2md", "course2md (Qwen3-ASR, Chinese)", bool(c2m["ready"]),
+        "course2md", "course2md (Qwen3-ASR, optional)", bool(c2m["ready"]),
         c2m_detail,
         hint="" if c2m["ready"] else c2m_hint,
-        level="recommended" if sys.platform == "darwin" else "optional",
+        level="optional",
         zh=(
-            "course2md（Qwen3-ASR，中文）",
+            "course2md（Qwen3-ASR，可选）",
             f"{c2m['version']}，位于 {c2m['binary']}" if c2m["ready"] else c2m_detail,
             "" if c2m["ready"] else c2m_hint_zh,
         ),
@@ -99,9 +99,9 @@ def checks(cfg: Config) -> list[dict[str, Any]]:
                 f"第一次使用时经你同意后从 {downloads.hf_source()} 下载",
             )
     results.append(_check(
-        "whisper", "Whisper turbo (other languages; Chinese fallback)", backend is not None,
+        "whisper", "Whisper turbo (default speech engine)", backend is not None,
         whisper_detail, hint=whisper_hint, level="recommended",
-        zh=("Whisper turbo（其他语言；中文后备）", *whisper_zh),
+        zh=("Whisper turbo（默认语音识别引擎）", *whisper_zh),
     ))
     any_ready = backend is not None or bool(c2m["ready"])
     results.append(_check(

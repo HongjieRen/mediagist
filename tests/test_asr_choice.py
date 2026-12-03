@@ -75,9 +75,17 @@ def test_sensevoice_is_removed_with_a_pointer(monkeypatch) -> None:
         transcribe.choose_provider(_cfg("sensevoice"))
 
 
-def test_chinese_prefers_course2md(monkeypatch) -> None:
-    Host(monkeypatch, whisper="mlx-whisper", c2m=True)
+def test_chinese_prefers_whisper_over_course2md(monkeypatch) -> None:
+    host = Host(monkeypatch, whisper="mlx-whisper", c2m=True)
     active, language = transcribe.choose_provider(_cfg(language="zh"))
+    assert isinstance(active, FakeWhisper) and language == "zh"
+    assert host.whisper_calls == [("zh", "mlx-whisper")]
+    assert host.status_calls == 0
+
+
+def test_explicit_course2md_uses_course2md(monkeypatch) -> None:
+    Host(monkeypatch, whisper="mlx-whisper", c2m=True)
+    active, language = transcribe.choose_provider(_cfg("course2md", "zh"))
     assert active.name == "c2m" and language == "zh"
 
 
@@ -94,13 +102,14 @@ def test_other_languages_use_whisper_without_probing_course2md(monkeypatch) -> N
     assert host.status_calls == 0
 
 
-def test_detected_chinese_goes_to_course2md(monkeypatch, tmp_path: Path) -> None:
+def test_detected_chinese_uses_whisper_with_zh_options(monkeypatch, tmp_path: Path) -> None:
     host = Host(monkeypatch, whisper="mlx-whisper", c2m=True, detected="zh")
     messages: list[str] = []
     active, language = transcribe.choose_provider(
         _cfg(), tmp_path / "full.mp3", 600_000, progress=messages.append
     )
-    assert active.name == "c2m" and language == "zh"
+    assert isinstance(active, FakeWhisper) and active.language == "zh" and language == "zh"
+    assert host.status_calls == 0
     assert host.cuts == [(tmp_path / "full.mp3", 60.0, 30.0)]  # past the intro
     assert "detecting the spoken language" in messages
 
@@ -126,10 +135,13 @@ def test_detected_language_is_reused_for_the_same_audio(monkeypatch, tmp_path) -
     audio_file.write_bytes(b"audio")
     cache = tmp_path / "transcript" / "language-detection.json"
     first = transcribe.choose_provider(_cfg(), audio_file, 600_000, detection_cache=cache)
+    assert isinstance(first[0], FakeWhisper) and first[0].language == "zh"
     assert first[1] == "zh" and len(host.cuts) == 1 and cache.is_file()
+    assert host.whisper_calls == [(None, "mlx-whisper"), ("zh", "mlx-whisper")]
     again = transcribe.choose_provider(_cfg(), audio_file, 600_000, detection_cache=cache)
-    assert again[0].name == "c2m" and again[1] == "zh"
-    assert len(host.cuts) == 1 and host.whisper_calls == [(None, "mlx-whisper")]  # not loaded again
+    assert isinstance(again[0], FakeWhisper) and again[0].language == "zh" and again[1] == "zh"
+    assert len(host.cuts) == 1
+    assert host.whisper_calls == [(None, "mlx-whisper"), ("zh", "mlx-whisper"), ("zh", "mlx-whisper")]
     audio_file.write_bytes(b"other audio")  # new audio: detect again
     transcribe.choose_provider(_cfg(), audio_file, 600_000, detection_cache=cache)
     assert len(host.cuts) == 2

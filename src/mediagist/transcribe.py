@@ -1,7 +1,7 @@
 """Speech recognition adapters and transcript generation.
 
-Engines: course2md (Qwen3-ASR, whole video, recommended for Chinese) and
-Whisper turbo (MLX on Apple Silicon, faster-whisper elsewhere); see
+Engines: Whisper turbo (MLX on Apple Silicon, faster-whisper elsewhere) and
+course2md (Qwen3-ASR, whole video, optional manual engine); see
 ``choose_provider`` for the ``auto`` rule.  A provider is never fabricated: if
 its dependency or model is unavailable, the command fails with actionable
 instructions and leaves existing evidence untouched.
@@ -319,10 +319,11 @@ def choose_provider(
 ) -> tuple[AsrProvider, str | None]:
     """Pick the engine and the language passed to it.
 
-    ``auto``: Chinese goes to course2md (Qwen3-ASR) when it is installed, else
-    to Whisper with the Chinese anti-hallucination options; other languages go
-    to Whisper.  With ``language = "auto"`` Whisper first detects the language
-    on a 30 s sample.  When only course2md is installed it takes everything.
+    ``auto``: uses Whisper turbo (MLX on Apple Silicon, faster-whisper
+    elsewhere) for all languages, including Chinese (with the Chinese
+    anti-hallucination options).  With ``language = "auto"`` Whisper first
+    detects the language on a 30 s sample.  When no local Whisper backend is
+    installed and ``course2md`` is ready, ``auto`` falls back to ``course2md``.
     ``detection_cache`` keeps that result, so re-running a finished project
     does not load Whisper again just to detect the same language.
     """
@@ -352,8 +353,6 @@ def choose_provider(
 
     backend = whisper_backend()
     if language is not None:
-        if _is_zh(language) and c2m_ready():
-            return _course2md(cfg), language
         if backend is not None:
             return _whisper(cfg, language, backend), language
         if c2m_ready():
@@ -390,8 +389,6 @@ def choose_provider(
             if detection_cache is not None and key is not None:
                 checkpoint.atomic_write_json(detection_cache, {"key": key, "language": detected})
     if _is_zh(detected):
-        if c2m_ready():
-            return _course2md(cfg), "zh"
         return _whisper(cfg, "zh", backend), "zh"
     return detector or _whisper(cfg, None, backend), None
 

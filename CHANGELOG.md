@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- **`auto` speech recognition now prefers Whisper turbo for Chinese as well.** Because
+  `course2md` (Qwen3-ASR) timestamp accuracy has not been benchmarked, `auto` uses
+  Whisper turbo (with Chinese anti-hallucination settings) whenever a local Whisper
+  backend is installed, and falls back to `course2md` only when Whisper is absent.
+  `--asr course2md` remains available as a manual option.
+
 ### Fixes
 
 - **Bookmarks show in the reading view of projects without slides.** Before, a

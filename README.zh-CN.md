@@ -36,12 +36,12 @@ mediagist 按画面变化和讲话内容切分本地视频，生成阅读版：�
 
 | 平台 | 中文语音识别 | 其他语言 | 画面文字（OCR） |
 |---|---|---|---|
-| macOS Apple Silicon | course2md Qwen3-ASR（推荐），后备 Whisper turbo（MLX） | Whisper turbo（MLX） | Apple Vision 或 PaddleOCR |
+| macOS Apple Silicon | Whisper turbo（MLX） | Whisper turbo（MLX） | Apple Vision 或 PaddleOCR |
 | Linux、Windows | Whisper turbo（faster-whisper） | Whisper turbo（faster-whisper） | PaddleOCR |
 | macOS Intel | 应该能用，未验证 | | |
 
-在 Linux 和 Windows 上，如果你自己装好了 course2md（那里还需要 llama-server），`auto`
-也会对中文使用它；这种配置本项目不提供支持。
+可选：`course2md`（Qwen3-ASR）可通过 `--asr course2md` 手动选用（在 Linux 和 Windows 上它还需要
+`llama-server`，那种配置本项目不提供支持）；其时间戳精度尚未做基准验收。
 
 各平台的测试情况：macOS 用真实讲座测过；Linux 做过无缓存首装，并实际跑过 Whisper 和
 PaddleOCR（ARM，Python 3.13）；Windows 只在 CI 里跑过自动测试，没有人工测过。
@@ -71,7 +71,7 @@ sudo apt install ffmpeg       # Debian/Ubuntu
 winget install ffmpeg         # Windows
 ```
 
-macOS 上处理中文，推荐安装 course2md：
+macOS 上可选安装 course2md（仅在手动使用 `--asr course2md` 时需要）：
 
 ```bash
 brew install mizorewww/tap/course2md
@@ -188,9 +188,10 @@ input_mode = "text"                       # text | multimodal（附带关键帧�
   通过。3.0 的验收包括纯 PPT 课程、讲者与 PPT 交替的讲座、几乎没有幻灯片的讲解，
   以及一段英文 PPT 讲座，尚未进行。冻结回放有 34 张已知漏图，门禁保证不会变多。
 - **语义整理未经验证。** 还没有人工核对过它的内容质量。
-- **macOS 上的中文语音**通过 course2md 使用 Qwen3-ASR，时间戳精度仍在测量。Whisper
-  turbo 在中文上启用了防幻觉参数。语言自动检测只取约 30 秒样本，片头很长或开头不说话
-  的视频请用 `--language` 指定语言。
+- **各平台默认使用 Whisper turbo 进行语音识别**（中文自动启用防幻觉参数）。`course2md`
+  （Qwen3-ASR）保留为手动选项（`--asr course2md`），以及未安装 Whisper 时的后备；其时间戳
+  精度尚未做基准验收。语言自动检测只取约 30 秒样本，片头很长或开头不说话的视频请用
+  `--language` 指定语言。
 - **不包含：** 说话人分离、事实核查、跨视频知识库、多人协作、链接输入。
 
 ## 致谢
