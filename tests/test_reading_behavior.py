@@ -1,11 +1,11 @@
-"""The reading-view behavior cases shared with mediagist-desktop.
+"""The reading-view behavior cases shared with reelbind-desktop.
 
 ``tests/fixtures/reading_behavior/<case>/expected.json`` is what these rules
 produce; the Rust engine must produce the same (its test is
-``crates/mediagist-core/tests/reading_behavior.rs``).  A failure here means a
+``crates/reelbind-core/tests/reading_behavior.rs``).  A failure here means a
 reading rule changed: if on purpose, regenerate with
 ``tests/make_reading_behavior_cases.py`` and copy the directory to
-mediagist-desktop.
+reelbind-desktop.
 """
 from __future__ import annotations
 

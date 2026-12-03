@@ -8,8 +8,8 @@ import pytest
 from test_reading import _png, _slide, _write_project
 
 import replay_reading_cases as replay
-from mediagist import reading
-from mediagist.fingerprint import file_hash
+from reelbind import reading
+from reelbind.fingerprint import file_hash
 
 SHA_A = "aa" * 32
 SHA_B = "bb" * 32

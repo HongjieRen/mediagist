@@ -7,10 +7,10 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw
 
-from mediagist import dedup, reading, revisions
-from mediagist.config import Config
-from mediagist.fingerprint import file_hash, sha256_content
-from mediagist.models import Transcript
+from reelbind import dedup, reading, revisions
+from reelbind.config import Config
+from reelbind.fingerprint import file_hash, sha256_content
+from reelbind.models import Transcript
 
 
 def _png(path: Path, marks: tuple = (), noise: int = 0, seed: int = 0) -> None:
@@ -49,8 +49,8 @@ def _write_project(
     request_config: dict | None = None,
     provider: str = "fixture",
 ) -> Path:
-    from mediagist import checkpoint
-    from mediagist.models import (
+    from reelbind import checkpoint
+    from reelbind.models import (
         EvidenceManifest,
         SlideInfo,
         SlideOccurrence,

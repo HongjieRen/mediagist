@@ -62,7 +62,7 @@ def _load_ocr(
         return {}, [
             QualityIssue(
                 code="ocr_source_mismatch",
-                message="OCR results belong to another source; rerun `mediagist ocr`",
+                message="OCR results belong to another source; rerun `reelbind ocr`",
                 severity="warning",
             )
         ]
@@ -75,7 +75,7 @@ def _load_ocr(
         if not path.is_file() or slide is None:
             quality.append(QualityIssue(
                 code="ocr_artifact_missing", ref=slide_id,
-                message=f"OCR page or slide missing for {slide_id}; rerun `mediagist ocr`",
+                message=f"OCR page or slide missing for {slide_id}; rerun `reelbind ocr`",
             ))
             continue
         payload = json.loads(path.read_text(encoding="utf-8"))
@@ -89,7 +89,7 @@ def _load_ocr(
         ):
             quality.append(QualityIssue(
                 code="ocr_image_mismatch", ref=slide_id,
-                message=f"OCR image identity changed for {slide_id}; rerun `mediagist ocr`",
+                message=f"OCR image identity changed for {slide_id}; rerun `reelbind ocr`",
                 severity="warning",
             ))
             continue
@@ -603,7 +603,7 @@ def validate_current(
         or record.fingerprint != expected
         or not checkpoint.is_complete(project_root, state, "knowledge", expected)
     ):
-        raise KnowledgeError("knowledge is out of date; run `mediagist knowledge` before export")
+        raise KnowledgeError("knowledge is out of date; run `reelbind knowledge` before export")
 
 
 def build(
@@ -625,7 +625,7 @@ def build(
         and raw_transcript.source_hash != evidence.source.content_hash
     ):
         raise KnowledgeError(
-            "transcript belongs to a different source; rerun `mediagist transcribe`"
+            "transcript belongs to a different source; rerun `reelbind transcribe`"
         )
     store = revisions.load(project_root, evidence.source.content_hash)
     transcript = raw_transcript
@@ -635,7 +635,7 @@ def build(
     ocr, ocr_quality = _load_ocr(project_root, evidence)
     state = checkpoint.load(project_root)
     if state is None:
-        raise KnowledgeError("run state missing; run `mediagist process` first")
+        raise KnowledgeError("run state missing; run `reelbind process` first")
 
     generator = {
         "mode": "enriched" if provider is not None else "skeleton",

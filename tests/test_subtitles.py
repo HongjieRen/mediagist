@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from mediagist.subtitles import SubtitleError, load_subtitles, segments_from_cues
+from reelbind.subtitles import SubtitleError, load_subtitles, segments_from_cues
 
 DURATION = 60_000
 

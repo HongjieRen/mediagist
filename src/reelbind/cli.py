@@ -23,7 +23,7 @@ from .models import Transcript
 from .timeutil import ms_to_hms
 
 app = typer.Typer(
-    name="mediagist",
+    name="reelbind",
     help="Evidence-grounded learning material from long videos.",
     add_completion=False,
 )
@@ -111,7 +111,7 @@ def _refresh_reading(project_dir: Path) -> None:
     if paths is not None:
         console.print(
             f"[dim]reading view refreshed: {paths['reading_html']} "
-            "(run `mediagist knowledge` to update the notes)[/dim]"
+            "(run `reelbind knowledge` to update the notes)[/dim]"
         )
 
 
@@ -162,7 +162,7 @@ def models_status(
             f"from {downloads.hf_source()}, asked before first use)"
         )
     else:
-        whisper_status = "[yellow]not installed[/yellow] " + escape("(python -m pip install 'mediagist[asr]')")
+        whisper_status = "[yellow]not installed[/yellow] " + escape("(python -m pip install 'reelbind[asr]')")
     table.add_row("Whisper turbo (default)", whisper_status)
     console.print(table)
     console.print(
@@ -197,7 +197,7 @@ def terms_suggest(
 def import_course2md_cmd(
     note_dir: Path = typer.Argument(..., help="course2md published note directory"),
     media: Path = typer.Option(..., "--media", help="Source video the note belongs to"),
-    output_dir: Path = typer.Option(..., "--output", "-o", help="mediagist project directory"),
+    output_dir: Path = typer.Option(..., "--output", "-o", help="reelbind project directory"),
     receipt: Optional[Path] = typer.Option(
         None, "--receipt", help="Task run.json used to verify the media binding"
     ),
@@ -263,7 +263,7 @@ def run(
         except Exception as exc:
             _handle(exc)
             return
-    out = output_dir or video.parent / f"{video.stem}_mediagist"
+    out = output_dir or video.parent / f"{video.stem}_reelbind"
     options = pipeline.PipelineOptions(
         asr=asr, language=language, subtitles=subtitles, rolling_vtt=rolling_vtt,
         ocr=ocr_flag, ocr_provider=ocr_provider, profile=profile, force=force,
@@ -285,7 +285,7 @@ def run(
     reading_html = result.exports.get("reading_html")
     if reading_html:
         console.print(f"  reading view: {reading_html}")
-    console.print(f"  open it in the workspace: mediagist serve --root {out.parent}")
+    console.print(f"  open it in the workspace: reelbind serve --root {out.parent}")
 
 
 @app.command()
@@ -647,7 +647,7 @@ def _after_edit(project_dir: Path) -> None:
         if stale:
             console.print(
                 "[yellow]semantic notes are now out of date;[/yellow] rebuild them with "
-                "`mediagist knowledge --enrich` (calls the model again)"
+                "`reelbind knowledge --enrich` (calls the model again)"
             )
     except Exception as exc:  # the correction itself is saved
         console.print(f"[yellow]warning:[/yellow] notes not rebuilt: {escape(str(exc))}")
@@ -867,7 +867,7 @@ def _package_version(module: str, distributions: tuple[str, ...]) -> str | None:
 @app.command()
 def doctor(config_file: Optional[Path] = typer.Option(None, "--config", "-c")) -> None:
     """Report available media tools and optional model providers."""
-    table = Table(title=f"mediagist {__version__} · environment")
+    table = Table(title=f"reelbind {__version__} · environment")
     table.add_column("Check")
     table.add_column("Status")
     for name in ("ffmpeg", "ffprobe"):

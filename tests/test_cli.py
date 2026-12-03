@@ -7,9 +7,9 @@ from types import SimpleNamespace
 import pytest
 from typer.testing import CliRunner
 
-from mediagist import cli, knowledge, ocr, transcribe
-from mediagist.config import Config
-from mediagist.models import Transcript, TranscriptSegment
+from reelbind import cli, knowledge, ocr, transcribe
+from reelbind.config import Config
+from reelbind.models import Transcript, TranscriptSegment
 
 
 runner = CliRunner()
@@ -110,7 +110,7 @@ def test_cli_transcribe_from_subtitles(synthetic_video: Path, tmp_path: Path) ->
 
 
 def test_cli_transcribe_rolling_vtt(synthetic_video: Path, tmp_path: Path) -> None:
-    from mediagist.fingerprint import file_hash
+    from reelbind.fingerprint import file_hash
 
     root = tmp_path / "out"
     assert runner.invoke(cli.app, ["process", str(synthetic_video), "-o", str(root)]).exit_code == 0
@@ -254,7 +254,7 @@ def test_cli_knowledge_surfaces_edit_conflict(tmp_path: Path, monkeypatch) -> No
 
 
 def test_cli_prints_extras_and_config_tables_literally(monkeypatch) -> None:
-    from mediagist import asr_course2md, doctor
+    from reelbind import asr_course2md, doctor
 
     monkeypatch.setattr(doctor.shutil, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(transcribe, "whisper_backend", lambda: None)
@@ -263,7 +263,7 @@ def test_cli_prints_extras_and_config_tables_literally(monkeypatch) -> None:
         "error": "course2md not found (set [course2md].binary or add it to PATH)"})
     result = runner.invoke(cli.app, ["doctor"], env={"COLUMNS": "300"})
     assert result.exit_code == 0, result.output
-    assert "mediagist[asr]" in result.output and "[course2md].binary" in result.output
+    assert "reelbind[asr]" in result.output and "[course2md].binary" in result.output
     result = runner.invoke(cli.app, ["transcribe", "/no/such/project"], env={"COLUMNS": "300"})
     assert result.exit_code == 1
 
@@ -287,7 +287,7 @@ def test_cli_correction_rebuilds_evidence_notes(evidence_project: Path) -> None:
 
 
 def test_cli_revisions_prune_rebuilds_evidence_notes(evidence_project: Path) -> None:
-    from mediagist import revisions
+    from reelbind import revisions
 
     root = evidence_project
     assert runner.invoke(cli.app, ["knowledge", str(root)]).exit_code == 0
@@ -308,7 +308,7 @@ def test_cli_revisions_prune_rebuilds_evidence_notes(evidence_project: Path) -> 
 
 
 def test_cli_ocr_requires_download_consent_unless_yes(evidence_project: Path, monkeypatch) -> None:
-    from mediagist import downloads
+    from reelbind import downloads
 
     seen: list[bool] = []
 

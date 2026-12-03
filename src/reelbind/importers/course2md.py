@@ -159,7 +159,7 @@ def import_course2md(
     *,
     receipt: Path | None = None,
 ) -> Transcript:
-    """Import the raw course2md timeline for *media* into a mediagist project."""
+    """Import the raw course2md timeline for *media* into a reelbind project."""
     note_dir = note_dir.expanduser()
     if not note_dir.is_dir():
         raise TranscriptError(f"course2md note directory not found: {note_dir}")

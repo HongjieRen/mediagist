@@ -55,7 +55,7 @@ step() {
 # The tag, both version strings and the changelog must agree (release.yml checks it too).
 step version "$PY" -c "
 import re, sys
-init = re.search(r'__version__ = \"(.+)\"', open('src/mediagist/__init__.py').read()).group(1)
+init = re.search(r'__version__ = \"(.+)\"', open('src/reelbind/__init__.py').read()).group(1)
 changelog = open('CHANGELOG.md', encoding='utf-8').read()
 problems = []
 if init != '${VERSION}': problems.append(f'__init__ {init} != pyproject ${VERSION}')
@@ -65,9 +65,9 @@ if not re.search(r'^## ' + re.escape('${VERSION}') + r' \(\d{4}-\d{2}-\d{2}\)', 
 print('\n'.join(problems) or 'ok'); sys.exit(1 if problems else 0)
 "
 step ruff    "$PY" -m ruff check src tests
-step mypy    "$PY" -m mypy src/mediagist --ignore-missing-imports
-step pytest  "$PY" -m pytest -q --cov=mediagist --cov-report=term
-step chrome  env MEDIAGIST_SERVER_PY="$PY" "$CHROME_PY" tests/browser_workspace.py --browser chrome
+step mypy    "$PY" -m mypy src/reelbind --ignore-missing-imports
+step pytest  "$PY" -m pytest -q --cov=reelbind --cov-report=term
+step chrome  env REELBIND_SERVER_PY="$PY" "$CHROME_PY" tests/browser_workspace.py --browser chrome
 step replay  "$PY" -c "
 import json, subprocess, sys
 REPLAY_WINDOWS = ${REPLAY_WINDOWS}
@@ -86,7 +86,7 @@ if errs or unexpected > 0 or missing > REPLAY_MISSING_MAX or windows != REPLAY_W
     print(p.stdout); sys.exit(1)
 "
 
-WHEEL="dist/mediagist-${VERSION}-py3-none-any.whl"
+WHEEL="dist/reelbind-${VERSION}-py3-none-any.whl"
 rm -f "$WHEEL"
 step wheel   "$PY" -m pip wheel --no-deps --no-build-isolation -w dist .
 if [ -f "$WHEEL" ]; then

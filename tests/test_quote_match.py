@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from mediagist import enrich, knowledge, verify
+from reelbind import enrich, knowledge, verify
 from tests.test_enrich import _cfg, _transcript
 from tests.test_review_fixes import PayloadProvider, _ocr, _unit
 

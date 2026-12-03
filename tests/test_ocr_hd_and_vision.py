@@ -10,11 +10,11 @@ import pytest
 from PIL import Image
 from typer.testing import CliRunner
 
-from mediagist import checkpoint, manifest, ocr as ocr_mod, ocr_vision, reading, suggest, verify
-from mediagist.cli import app
-from mediagist.config import Config
-from mediagist.fingerprint import file_hash, sha256_content
-from mediagist.models import (
+from reelbind import checkpoint, manifest, ocr as ocr_mod, ocr_vision, reading, suggest, verify
+from reelbind.cli import app
+from reelbind.config import Config
+from reelbind.fingerprint import file_hash, sha256_content
+from reelbind.models import (
     EvidenceManifest,
     SlideInfo,
     SlideOccurrence,
@@ -125,7 +125,7 @@ def test_apple_vision_provider_queries_worker_and_parses_lines(monkeypatch, tmp_
     fake_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     fake_bin.chmod(0o755)
     monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setenv("MEDIAGIST_VISION_BIN", str(fake_bin))
+    monkeypatch.setenv("REELBIND_VISION_BIN", str(fake_bin))
 
     class _FakeProc:
         def __init__(self) -> None:
@@ -399,7 +399,7 @@ def test_ocr_reading_hd_scope_shown_includes_additional(
 
 def test_mlx_whisper_decode_options_and_fingerprint(monkeypatch) -> None:
     import types
-    from mediagist import transcribe
+    from reelbind import transcribe
 
     fake_mlx = types.ModuleType("mlx_whisper")
     calls: list[dict] = []
@@ -559,8 +559,8 @@ def test_extract_frame_agrees_with_scene_cut_labels(
 
     import cv2
 
-    from mediagist import scenes
-    from mediagist.config import SceneConfig
+    from reelbind import scenes
+    from reelbind.config import SceneConfig
 
     video = synthetic_video
     if offset is not None:

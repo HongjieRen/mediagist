@@ -16,9 +16,9 @@ from pathlib import Path
 
 import pytest
 
-from mediagist import asr_course2md, checkpoint, downloads, transcribe
-from mediagist.config import Config
-from mediagist.models import AudioInfo
+from reelbind import asr_course2md, checkpoint, downloads, transcribe
+from reelbind.config import Config
+from reelbind.models import AudioInfo
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="fake executable uses a shebang")
 

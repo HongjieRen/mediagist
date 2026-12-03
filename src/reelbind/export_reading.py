@@ -92,7 +92,7 @@ def _reading_markdown(
         lines.append(f"author: {_yaml_str(document.author)}")
     if document.origin_url:
         lines.append(f"origin_url: {_yaml_str(document.origin_url)}")
-    lines.extend(["tags:", "  - mediagist", "  - video-notes", "---", ""])
+    lines.extend(["tags:", "  - reelbind", "  - video-notes", "---", ""])
 
     lines.extend([f"# {document.title}", ""])
     lines.append(f"> {L('来源：')}{source_text} · {L('时长')} {ms_to_hms(document.duration_ms)}")

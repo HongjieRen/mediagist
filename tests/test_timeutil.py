@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from mediagist.timeutil import hms_to_ms, ms_to_hms
+from reelbind.timeutil import hms_to_ms, ms_to_hms
 
 
 def test_ms_to_hms() -> None:

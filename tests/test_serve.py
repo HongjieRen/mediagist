@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from mediagist import export as export_mod
-from mediagist import knowledge, project, revisions, serve
-from mediagist.config import Config
-from mediagist.models import Transcript, TranscriptSegment
+from reelbind import export as export_mod
+from reelbind import knowledge, project, revisions, serve
+from reelbind.config import Config
+from reelbind.models import Transcript, TranscriptSegment
 
 
 def _call(base: str, path: str, *, token: str | None = None, method: str = "GET",
@@ -382,8 +382,8 @@ def test_rebuild_job_runs_and_reports(workspace) -> None:
 def test_webapp_is_served(workspace) -> None:
     status, payload, headers = _call(workspace["base"], "/")
     assert status == 200
-    assert b"mediagist" in payload
-    assert b"X-Mediagist-Token" in payload
+    assert b"Reelbind" in payload
+    assert b"X-Reelbind-Token" in payload
     assert b"import-c2m-btn" in payload
     assert b"subtitle-path" in payload
     assert b"reading-hd-all" in payload
@@ -501,7 +501,7 @@ def test_capabilities_and_course2md_notes_and_imports(
 def test_serve_ocr_frame_and_reading_hd(
     tmp_path: Path, synthetic_video: Path, monkeypatch
 ) -> None:
-    from mediagist import ocr as ocr_mod
+    from reelbind import ocr as ocr_mod
     from tests.test_ocr_hd_and_vision import _FakeProvider, _make_hd_project
 
     ws_root = tmp_path / "ws"
@@ -582,7 +582,7 @@ def test_serve_ocr_frame_and_reading_hd(
 
 
 def test_revision_endpoints_rebuild_existing_reading_json(workspace) -> None:
-    from mediagist import reading as reading_mod
+    from reelbind import reading as reading_mod
 
     root = workspace["root"] / "demo"
     _write_subtitle_transcript(root)
@@ -639,7 +639,7 @@ def test_revision_endpoints_rebuild_existing_reading_json(workspace) -> None:
 def test_revision_survives_reading_rebuild_failure(workspace, monkeypatch) -> None:
     """The revision is durable before the reading rebuild; a rebuild failure
     is reported next to it, not as a failed request."""
-    from mediagist import reading as reading_mod
+    from reelbind import reading as reading_mod
 
     root = workspace["root"] / "demo"
     _write_subtitle_transcript(root)

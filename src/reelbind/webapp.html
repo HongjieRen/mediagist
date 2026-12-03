@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>mediagist · 学习工作台</title>
+<title>Reelbind · 学习工作台</title>
 <style>
 :root { --ink:#1d2329; --muted:#5d6a75; --line:#dde3e8; --bg:#f7f8f6; --card:#fff; --accent:#0b6b5d; }
 * { box-sizing:border-box; }
@@ -124,7 +124,7 @@ pre { white-space:pre-wrap; word-break:break-word; background:#f6f7f5; padding:1
 <div class="layout">
   <aside>
     <div class="row" style="justify-content:space-between;align-items:center">
-      <h1 style="margin:0">mediagist</h1>
+      <h1 style="margin:0">Reelbind</h1>
       <div class="row" style="gap:6px">
         <button class="action" id="lang-btn" type="button" title="English / 中文">EN</button>
         <button class="action" id="settings-btn" type="button" title="识别引擎、云端整理、模型下载">设置</button>
@@ -395,7 +395,7 @@ const I18N_EN = {
   "course2md 笔记目录（可选）": "course2md notes folder (optional)",
   "course2md 识别模型": "course2md speech model",
   "hf-mirror.com（国内镜像）": "hf-mirror.com (mirror in China)",
-  "mediagist · 学习工作台": "mediagist · study workspace",
+  "Reelbind · 学习工作台": "Reelbind · study workspace",
   "qwen3-0.6b（更快）": "qwen3-0.6b (faster)",
   "qwen3-1.7b（推荐）": "qwen3-1.7b (recommended)",
   "slides · 讲座/课程/PPT": "slides · lectures/courses/slides",
@@ -641,7 +641,7 @@ const I18N_EN = {
 };
 const LANG = (() => {
   try {
-    const saved = localStorage.getItem('mediagist.lang');
+    const saved = localStorage.getItem('reelbind.lang');
     if (saved === 'zh' || saved === 'en') return saved;
   } catch (_) {}
   return /^zh\b/i.test(navigator.language || '') ? 'zh' : 'en';
@@ -657,7 +657,7 @@ function tr(key, vars) {
   const button = document.getElementById('lang-btn');
   button.textContent = LANG === 'en' ? '中文' : 'EN';
   button.addEventListener('click', () => {
-    try { localStorage.setItem('mediagist.lang', LANG === 'en' ? 'zh' : 'en'); } catch (_) {}
+    try { localStorage.setItem('reelbind.lang', LANG === 'en' ? 'zh' : 'en'); } catch (_) {}
     location.reload();
   });
   if (LANG !== 'en') return;
@@ -692,7 +692,7 @@ const hms = (ms) => {
 async function api(path, options = {}) {
   const response = await fetch(path, {
     ...options,
-    headers: { 'Content-Type': 'application/json', 'X-Mediagist-Token': token, ...(options.headers || {}) },
+    headers: { 'Content-Type': 'application/json', 'X-Reelbind-Token': token, ...(options.headers || {}) },
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -2012,7 +2012,7 @@ function applyCapabilities() {
     whisper.disabled = !asr.whisper_backend;
     whisper.textContent = `${tr('语音识别 · Whisper turbo')}${asr.whisper_backend ? '' : tr('（未安装）')}`;
   }
-  if (!asr.whisper_backend) hints.push(tr('未安装 Whisper：{cmd}。', { cmd: "python -m pip install 'mediagist[asr]'" }));
+  if (!asr.whisper_backend) hints.push(tr('未安装 Whisper：{cmd}。', { cmd: "python -m pip install 'reelbind[asr]'" }));
   else if (asr.whisper_model_cached === false) hints.push(tr('Whisper 模型还没下载（约 1.6 GB），第一次使用时会先征求你的同意。'));
   $('asr-hint').textContent = hints.join(' ');
   $('asr-hint').classList.toggle('hidden', !hints.length);
@@ -2085,7 +2085,7 @@ async function saveSettings() {
     enrich: {
       backend: $('set-enrich-backend').value, base_url: $('set-enrich-base-url').value.trim(),
       model: $('set-enrich-model').value.trim(), input_mode: $('set-enrich-mode').value,
-      api_key_env: $('set-key-env').value.trim() || 'MEDIAGIST_API_KEY',
+      api_key_env: $('set-key-env').value.trim() || 'REELBIND_API_KEY',
     },
   };
   const body = { values };
@@ -2147,7 +2147,7 @@ function renderOnboarding(report) {
     <h2 style="margin-top:0">${tr('开始使用')}</h2>
     <p>${report.ready ? tr('必需的工具都已就绪。在左侧填入本地视频路径并导入，就能得到可核对、可纠错的阅读版。') : tr('还缺少必需的工具，先按下面的提示安装，再刷新本页。')}</p>
     <ul style="list-style:none;padding-left:0">${items}</ul>
-    <p class="muted">${tr('模型不会自动下载：第一次需要时会先告诉你大小和来源。识别引擎、下载源和云端整理可以在「设置」里调整。命令行里运行')} <code>mediagist doctor</code> ${tr('可以看到同样的检查。')}</p>
+    <p class="muted">${tr('模型不会自动下载：第一次需要时会先告诉你大小和来源。识别引擎、下载源和云端整理可以在「设置」里调整。命令行里运行')} <code>reelbind doctor</code> ${tr('可以看到同样的检查。')}</p>
   </div>`;
 }
 

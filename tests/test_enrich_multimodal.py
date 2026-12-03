@@ -10,10 +10,10 @@ import numpy as np
 import pytest
 from typer.testing import CliRunner
 
-from mediagist import cli, enrich as enrich_mod, export, knowledge, serve, verify
-from mediagist.config import Config
-from mediagist.enrich_images import prepare_group_images
-from mediagist.manifest import load as load_manifest
+from reelbind import cli, enrich as enrich_mod, export, knowledge, serve, verify
+from reelbind.config import Config
+from reelbind.enrich_images import prepare_group_images
+from reelbind.manifest import load as load_manifest
 
 
 def _write_slide(path: Path, width: int, height: int, label: str) -> None:
@@ -146,7 +146,7 @@ def test_multimodal_visual_grounding_and_export(evidence_project: Path, vision_s
     cfg.enrich.backend = "cloud"
     cfg.enrich.base_url = vision_server
     cfg.enrich.model = "vision-model"
-    cfg.enrich.api_key_env = "MEDIAGIST_TEST_KEY"
+    cfg.enrich.api_key_env = "REELBIND_TEST_KEY"
     cfg.enrich.input_mode = "multimodal"
 
     provider = enrich_mod.OpenAICompatibleProvider(

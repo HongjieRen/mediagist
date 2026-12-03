@@ -1,4 +1,4 @@
-"""Environment checks shared by `mediagist doctor` and the workspace first-run guide.
+"""Environment checks shared by `reelbind doctor` and the workspace first-run guide.
 
 Each check says what it found and, when something is missing, how to fix it.
 Nothing here downloads, installs or loads a model.
@@ -76,7 +76,7 @@ def checks(cfg: Config) -> list[dict[str, Any]]:
     ))
 
     backend = transcribe_mod.whisper_backend()
-    install = "python -m pip install 'mediagist[asr]'"
+    install = "python -m pip install 'reelbind[asr]'"
     if backend is None:
         whisper_detail, whisper_hint = "not installed", install
         whisper_zh = ("未安装", install)
@@ -122,17 +122,17 @@ def checks(cfg: Config) -> list[dict[str, Any]]:
         vision = bool(ocr_vision.vision_available())
     paddle = _module("paddleocr")
     engines = [name for name, ok in (("Apple Vision", vision), ("PaddleOCR", paddle)) if ok]
-    ocr_hint = "" if engines else "python -m pip install 'mediagist[ocr]'"
+    ocr_hint = "" if engines else "python -m pip install 'reelbind[ocr]'"
     ocr_hint_zh = ocr_hint
     if not engines and sys.version_info >= (3, 14):
         # PaddlePaddle publishes no 3.14 wheels yet, so the ocr extra is empty here.
         ocr_hint = (
             "PaddleOCR needs Python 3.13 or earlier: "
-            "pipx install --python python3.13 'mediagist[asr,ocr]'"
+            "pipx install --python python3.13 'reelbind[asr,ocr]'"
         )
         ocr_hint_zh = (
             "PaddleOCR 需要 Python 3.13 或更早版本："
-            "pipx install --python python3.13 'mediagist[asr,ocr]'"
+            "pipx install --python python3.13 'reelbind[asr,ocr]'"
         )
     ocr_detail = ", ".join(engines) if engines else "no OCR engine"
     ocr_detail_zh = "、".join(engines) if engines else "没有 OCR 引擎"

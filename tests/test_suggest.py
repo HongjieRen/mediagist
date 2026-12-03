@@ -18,10 +18,10 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from mediagist import checkpoint, knowledge, manifest, revisions, suggest
-from mediagist.config import Config
-from mediagist.fingerprint import file_hash, sha256_content
-from mediagist.models import (
+from reelbind import checkpoint, knowledge, manifest, revisions, suggest
+from reelbind.config import Config
+from reelbind.fingerprint import file_hash, sha256_content
+from reelbind.models import (
     EvidenceManifest,
     SlideInfo,
     SlideOccurrence,
@@ -31,7 +31,7 @@ from mediagist.models import (
 )
 
 # The terms acceptance runs in an isolated environment with pypinyin installed
-# (`pip install 'mediagist[terms]'`); the base suite skips it.
+# (`pip install 'reelbind[terms]'`); the base suite skips it.
 pytest.importorskip("pypinyin")
 
 
@@ -491,7 +491,7 @@ def test_no_ocr_or_no_transcript_is_an_explicit_empty_state(tmp_path: Path) -> N
 def test_missing_pypinyin_is_a_clear_error(tmp_path: Path, monkeypatch) -> None:
     root = _single(tmp_path / "no-pinyin", "程序调式", "程序调试")
     monkeypatch.setitem(sys.modules, "pypinyin", None)
-    with pytest.raises(suggest.SuggestError, match="mediagist\\[terms\\]"):
+    with pytest.raises(suggest.SuggestError, match="reelbind\\[terms\\]"):
         suggest.refresh(root)
-    with pytest.raises(suggest.SuggestError, match="mediagist\\[terms\\]"):
+    with pytest.raises(suggest.SuggestError, match="reelbind\\[terms\\]"):
         suggest.accept(root, ["unknown"])

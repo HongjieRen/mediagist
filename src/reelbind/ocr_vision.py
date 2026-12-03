@@ -171,8 +171,8 @@ def _source_digest() -> str:
 
 def _default_cache_dir() -> Path:
     candidates = [
-        Path.home() / ".cache" / "mediagist",
-        Path(tempfile.gettempdir()) / "mediagist",
+        Path.home() / ".cache" / "reelbind",
+        Path(tempfile.gettempdir()) / "reelbind",
     ]
     for directory in candidates:
         try:
@@ -185,7 +185,7 @@ def _default_cache_dir() -> Path:
 
 
 def vision_binary_path() -> Path:
-    override = os.environ.get("MEDIAGIST_VISION_BIN", "").strip()
+    override = os.environ.get("REELBIND_VISION_BIN", "").strip()
     if override:
         return Path(override).expanduser()
     return _default_cache_dir() / f"vision-ocr-{_source_digest()}"
@@ -194,7 +194,7 @@ def vision_binary_path() -> Path:
 def vision_available() -> bool:
     if sys.platform != "darwin":
         return False
-    override = os.environ.get("MEDIAGIST_VISION_BIN", "").strip()
+    override = os.environ.get("REELBIND_VISION_BIN", "").strip()
     if override and os.access(Path(override).expanduser(), os.X_OK):
         return True
     binary = vision_binary_path()

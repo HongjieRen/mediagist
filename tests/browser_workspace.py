@@ -5,7 +5,7 @@
     python3 tests/browser_workspace.py --browser webkit
     python3 tests/browser_workspace.py --browser chromium   # Playwright's bundled build (CI)
 
-The server runs under the same Python as this script (or MEDIAGIST_SERVER_PY),
+The server runs under the same Python as this script (or REELBIND_SERVER_PY),
 with synthetic media, a fake model and a fake OCR engine. No network model calls.
 """
 
@@ -25,10 +25,10 @@ ROOT = Path(__file__).resolve().parents[1]
 SERVER = '''
 import json, shutil, sys
 from pathlib import Path
-from mediagist import checkpoint, knowledge, manifest, project, serve
-from mediagist import export as export_mod
-from mediagist.fingerprint import file_hash
-from mediagist.models import SlideInfo, SlideOccurrence, Transcript, TranscriptSegment
+from reelbind import checkpoint, knowledge, manifest, project, serve
+from reelbind import export as export_mod
+from reelbind.fingerprint import file_hash
+from reelbind.models import SlideInfo, SlideOccurrence, Transcript, TranscriptSegment
 from tests.test_enrich import FakeProvider, _cfg, _request_blocks
 root, video, mode = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 root.mkdir()
@@ -109,7 +109,7 @@ class BrowserOcr:  # no real OCR engine: the test runs the same on every OS
         return [{"text": OCR_TEXT, "score": 0.99, "box": [[1, 1], [10, 1], [10, 10], [1, 10]]}]
     def close(self):
         pass
-from mediagist import ocr as ocr_mod
+from reelbind import ocr as ocr_mod
 ocr_mod.resolve_provider = lambda cfg: BrowserOcr()
 server = serve.Server(("127.0.0.1",0),serve.Handler,root,cfg,config_file=root.parent / f"{mode}-settings.toml")
 print(json.dumps({"url":f"http://127.0.0.1:{server.server_port}/?token={server.token}"}),flush=True)
@@ -118,8 +118,8 @@ server.serve_forever()
 
 
 def server_python() -> str:
-    """The app's Python; MEDIAGIST_SERVER_PY when Playwright lives in another one."""
-    value = os.environ.get("MEDIAGIST_SERVER_PY")
+    """The app's Python; REELBIND_SERVER_PY when Playwright lives in another one."""
+    value = os.environ.get("REELBIND_SERVER_PY")
     if not value:
         return sys.executable
     path = Path(value)
@@ -168,7 +168,7 @@ def rebuild(page, button="#rebuild-btn", *, enrich=True):
 def main(browser_name="chrome"):
     temp_base = Path(tempfile.gettempdir()) / "opencode"
     temp_base.mkdir(exist_ok=True)
-    temp = Path(tempfile.mkdtemp(prefix="mediagist-browser-", dir=temp_base))
+    temp = Path(tempfile.mkdtemp(prefix="reelbind-browser-", dir=temp_base))
     video = temp / "sample.mp4"
     subprocess.run([
         "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=320x240:r=25:d=6",

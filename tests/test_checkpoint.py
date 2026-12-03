@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from mediagist import checkpoint
-from mediagist.config import Config
-from mediagist.fingerprint import sha256_content, source_info, stage_fingerprint
+from reelbind import checkpoint
+from reelbind.config import Config
+from reelbind.fingerprint import sha256_content, source_info, stage_fingerprint
 
 
 def test_content_hash_changes_with_content(tmp_path: Path) -> None:

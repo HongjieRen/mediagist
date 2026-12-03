@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from mediagist import checkpoint, export, i18n, knowledge, reading
-from mediagist.models import Transcript, TranscriptSegment
+from reelbind import checkpoint, export, i18n, knowledge, reading
+from reelbind.models import Transcript, TranscriptSegment
 
 
 def test_material_language() -> None:

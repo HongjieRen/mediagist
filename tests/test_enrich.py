@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from mediagist import enrich as enrich_mod
-from mediagist import export, knowledge, verify
-from mediagist.config import Config
+from reelbind import enrich as enrich_mod
+from reelbind import export, knowledge, verify
+from reelbind.config import Config
 
 
 def _transcript(root: Path, texts: list[str]) -> None:

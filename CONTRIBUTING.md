@@ -1,10 +1,10 @@
 # Contributing
 
-Thanks for your interest in mediagist. Issues and pull requests are welcome, in
+Thanks for your interest in reelbind. Issues and pull requests are welcome, in
 English or Chinese (中文也可以).
 
 For questions and open-ended ideas, start a thread in
-[Discussions](https://github.com/HongjieRen/mediagist/discussions); keep Issues for bugs
+[Discussions](https://github.com/HongjieRen/reelbind/discussions); keep Issues for bugs
 and concrete feature requests.
 
 This is a small project maintained in spare time, so there is no promised response
@@ -16,8 +16,8 @@ contribution is licensed under the project's [MIT License](LICENSE).
 Please include:
 
 - what you ran (CLI command or workspace steps) and what you expected;
-- the output of `mediagist doctor`;
-- your OS, Python version and mediagist version;
+- the output of `reelbind doctor`;
+- your OS, Python version and reelbind version;
 - for a wrong transcript, OCR result or reading view: the timestamp, and if you can
   share it, a short clip that reproduces it.
 
@@ -28,8 +28,8 @@ those projects.
 ## Development setup
 
 ```bash
-git clone https://github.com/HongjieRen/mediagist.git
-cd mediagist
+git clone https://github.com/HongjieRen/reelbind.git
+cd reelbind
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 python -m pip install -e ".[dev,terms]"
@@ -44,8 +44,8 @@ request:
 
 ```bash
 ruff check src tests
-mypy src/mediagist --ignore-missing-imports
-pytest -q --cov=mediagist            # coverage must stay at 80% or above
+mypy src/reelbind --ignore-missing-imports
+pytest -q --cov=reelbind            # coverage must stay at 80% or above
 ```
 
 The workspace browser regression needs Playwright:

@@ -153,7 +153,7 @@ class Labels:
 def runtime_js(default_lang: str) -> str:
     """Script for an offline page: switch `.ui` labels to the reader's language.
 
-    The page is written in *default_lang*; a saved choice ("mediagist.lang") or
+    The page is written in *default_lang*; a saved choice ("reelbind.lang") or
     the browser language decides what is shown.  Expects a ``#lang-btn``.
     """
     table = json.dumps(EXPORT_EN, ensure_ascii=False).replace("</", "<\\/")
@@ -161,7 +161,7 @@ def runtime_js(default_lang: str) -> str:
         "const UI_EN = " + table + ";\n"
         "const LANG = (() => {\n"
         "  try {\n"
-        "    const saved = localStorage.getItem('mediagist.lang');\n"
+        "    const saved = localStorage.getItem('reelbind.lang');\n"
         "    if (saved === 'zh' || saved === 'en') return saved;\n"
         "  } catch (_) {}\n"
         "  return /^zh\\b/i.test(navigator.language || '') ? 'zh' : 'en';\n"
@@ -176,7 +176,7 @@ def runtime_js(default_lang: str) -> str:
         "  if (button) {\n"
         "    button.textContent = LANG === 'en' ? '中文' : 'EN';\n"
         "    button.addEventListener('click', () => {\n"
-        "      try { localStorage.setItem('mediagist.lang', LANG === 'en' ? 'zh' : 'en'); } catch (_) {}\n"
+        "      try { localStorage.setItem('reelbind.lang', LANG === 'en' ? 'zh' : 'en'); } catch (_) {}\n"
         "      location.reload();\n"
         "    });\n"
         f"  }}\n  if (LANG === {json.dumps(default_lang)}) return;\n"

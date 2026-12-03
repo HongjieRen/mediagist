@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from mediagist import enrich as enrich_mod, export, knowledge, library, math_render, revisions, serve
-from mediagist.config import Config
-from mediagist.manifest import load as load_manifest
+from reelbind import enrich as enrich_mod, export, knowledge, library, math_render, revisions, serve
+from reelbind.config import Config
+from reelbind.manifest import load as load_manifest
 
 
 class _MathEnrichProvider:
@@ -127,7 +127,7 @@ def test_serve_library_meta_and_search_endpoints(evidence_project: Path, tmp_pat
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     base = f"http://127.0.0.1:{server.server_port}"
-    headers = {"Content-Type": "application/json", "X-Mediagist-Token": server.token}
+    headers = {"Content-Type": "application/json", "X-Reelbind-Token": server.token}
     try:
         req = urllib.request.Request(
             f"{base}/api/project/meta",

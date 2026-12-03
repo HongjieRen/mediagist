@@ -172,6 +172,8 @@ python scripts/clean_install_check.py --spec "mediagist[asr,ocr]" --pre --allow-
 
 ## 9. 发布 3.0.0
 
+> 注：`3.0.0rc1` 之后项目已由 `mediagist` 更名为 `reelbind`。发布 `3.0.0` 前需在 PyPI 为 `reelbind` 新增 Pending Publisher（Owner `HongjieRen`、Repository `reelbind`、Workflow `release.yml`、Environment `pypi`）。
+
 **发布标准（2026-12-01 定）**，全部满足才发 3.0.0：
 
 - CI 三个平台全绿；
@@ -185,12 +187,12 @@ python scripts/clean_install_check.py --spec "mediagist[asr,ocr]" --pre --allow-
 
 
 1. 修完 rc 阶段发现的问题。
-2. 把版本号改为 `3.0.0`，`pyproject.toml` 和 `src/mediagist/__init__.py` 两处都要改。
+2. 把版本号改为 `3.0.0`，`pyproject.toml` 和 `src/reelbind/__init__.py` 两处都要改。
 3. 在 CHANGELOG 加上 `## 3.0.0 (日期)` 一节：先写相对 rc 的变化，再把 rc 那一节的内容并进来。
 4. 更新两份 README：删去「安装候选版」的说明；根据 M4 的结果改写「状态」和「当前限制」。
 5. 在干净提交上跑门禁（第 2 步），通过后打标签并推送：
    ```bash
-   git tag -a v3.0.0 -m "mediagist 3.0.0"
+   git tag -a v3.0.0 -m "reelbind 3.0.0"
    git push origin v3.0.0
    ```
-6. 发布完成后，在一台干净的机器上运行 `pipx install "mediagist[asr,ocr]"`，再运行 `mediagist doctor`，确认安装正常。
+6. 发布完成后，在一台干净的机器上运行 `pipx install "reelbind[asr,ocr]"`，再运行 `reelbind doctor`，确认安装正常。

@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from mediagist import ocr
-from mediagist.config import Config
+from reelbind import ocr
+from reelbind.config import Config
 
 
 class _RecordingPaddle:
@@ -95,7 +95,7 @@ def test_options_are_recorded_and_invalidate_previous_ocr(evidence_project: Path
 
 
 def test_paddle_asks_before_its_first_model_download(monkeypatch, tmp_path) -> None:
-    from mediagist import downloads
+    from reelbind import downloads
 
     recorder = _fake_paddleocr(monkeypatch)
     monkeypatch.setenv("PADDLE_PDX_CACHE_HOME", str(tmp_path / "pdx"))

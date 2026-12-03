@@ -110,7 +110,7 @@ def open_run(
     manifest = root / "manifest.json"
     if manifest.exists() and not force:
         raise ProjectConflictError(
-            "output directory contains mediagist results without run.json "
+            "output directory contains reelbind results without run.json "
             "(likely an older version). Choose a new output directory, or pass "
             "--force to back up manifest.json and rebuild."
         )

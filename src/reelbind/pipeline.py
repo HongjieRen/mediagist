@@ -1,4 +1,4 @@
-"""One processing flow shared by `mediagist run` and the workspace import job.
+"""One processing flow shared by `reelbind run` and the workspace import job.
 
 process -> transcript (ASR, local subtitles, or none) -> OCR -> knowledge ->
 exports -> verify.  Every stage keeps its own checkpoint, so a re-run after a

@@ -169,7 +169,7 @@ class FasterWhisperProvider:
         except ImportError as exc:  # pragma: no cover - depends on host
             raise TranscriptError(
                 "faster-whisper is not installed. Install the ASR extra with: "
-                "python -m pip install 'mediagist[asr]'"
+                "python -m pip install 'reelbind[asr]'"
             ) from exc
         self.model = faster_whisper_model_name(model)
         self.options = dict(MLX_WHISPER_OPTIONS if options is None else options)
@@ -280,7 +280,7 @@ def _whisper(cfg: Config, language: str | None, backend: str | None = None) -> A
         return FasterWhisperProvider(cfg.transcribe.model, options=options)
     raise TranscriptError(
         "no local Whisper backend is installed. Install the ASR extra with: "
-        "python -m pip install 'mediagist[asr]' (MLX on Apple Silicon, faster-whisper elsewhere); "
+        "python -m pip install 'reelbind[asr]' (MLX on Apple Silicon, faster-whisper elsewhere); "
         "or use a subtitle file, or no transcript (CLI: --subtitles FILE or --asr none)"
     )
 
@@ -331,7 +331,7 @@ def choose_provider(
     language = _language(cfg)
     if name in REMOVED_NAMES:
         raise TranscriptError(
-            "SenseVoice was removed in mediagist 3.0; use provider = \"auto\", "
+            "SenseVoice was removed in reelbind 3.0; use provider = \"auto\", "
             "\"course2md\" or \"whisper\""
         )
     if name in COURSE2MD_NAMES:
@@ -380,7 +380,7 @@ def choose_provider(
             if progress is not None:
                 progress("detecting the spoken language")
             try:
-                with tempfile.TemporaryDirectory(prefix="mediagist-lang-") as tmp:
+                with tempfile.TemporaryDirectory(prefix="reelbind-lang-") as tmp:
                     sample = Path(tmp) / "sample.wav"
                     audio_mod.cut_sample(audio_path, sample, start, end - start)
                     detected = detect(sample)
@@ -607,7 +607,7 @@ def transcribe_project(
 ) -> Transcript:
     evidence: EvidenceManifest = manifest.load(project_root)
     if evidence.audio is None:
-        raise TranscriptError("manifest has no audio track; run `mediagist process` first")
+        raise TranscriptError("manifest has no audio track; run `reelbind process` first")
     from .settings import apply_download_source
 
     apply_download_source(cfg)
@@ -634,7 +634,7 @@ def transcribe_project(
     transcript_path = project_root / "transcript" / "transcript.json"
     state = checkpoint.load(project_root)
     if state is None:
-        raise TranscriptError("run state missing; run `mediagist process` first")
+        raise TranscriptError("run state missing; run `reelbind process` first")
     if resume and not force and checkpoint.is_complete(
         project_root, state, "transcribe", fingerprint
     ):
@@ -798,11 +798,11 @@ def _transcribe_whole_file(
     if not video.is_file():
         raise TranscriptError(
             f"original video not found at {video}; {active.name} reads the video itself. "
-            "Move it back or re-run `mediagist process` with its new path"
+            "Move it back or re-run `reelbind process` with its new path"
         )
     if video.stat().st_size != evidence.source.size_bytes:
         raise TranscriptError(
-            f"original video changed since `mediagist process`: {video}"
+            f"original video changed since `reelbind process`: {video}"
         )
     if progress is not None:
         progress(f"transcribing with {active.name} ({active.model}); this runs in one pass")
@@ -859,7 +859,7 @@ def save_external_transcript(
     evidence: EvidenceManifest = manifest.load(project_root)
     state = checkpoint.load(project_root)
     if state is None:
-        raise TranscriptError("run state missing; run `mediagist process` first")
+        raise TranscriptError("run state missing; run `reelbind process` first")
     if transcript.source_hash != evidence.source.content_hash:
         raise TranscriptError(
             "external transcript source hash does not match the project source"

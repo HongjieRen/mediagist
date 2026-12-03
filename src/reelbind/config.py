@@ -104,7 +104,7 @@ class EnrichConfig(Section):
     backend: str = "none"  # none | local | cloud
     base_url: str = ""
     model: str = ""
-    api_key_env: str = "MEDIAGIST_API_KEY"
+    api_key_env: str = "REELBIND_API_KEY"
     timeout_sec: float = 180.0
     max_retries: int = 2
     temperature: float = 0.2
@@ -189,7 +189,7 @@ class Config(BaseModel):
         paths: list[Path] = []
         if config_path:
             paths.append(config_path)
-        paths.append(Path.home() / ".mediagist.toml")
+        paths.append(Path.home() / ".reelbind.toml")
         paths.append(Path("config.toml"))
         return paths
 

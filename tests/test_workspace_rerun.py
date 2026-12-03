@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from mediagist import asr_course2md, doctor, knowledge, ocr as ocr_mod, serve, transcribe as transcribe_mod
-from mediagist.config import Config
+from reelbind import asr_course2md, doctor, knowledge, ocr as ocr_mod, serve, transcribe as transcribe_mod
+from reelbind.config import Config
 from tests.test_enrich import _transcript
 from tests.test_serve import _call
 
@@ -59,7 +59,7 @@ def test_retranscribe_and_reocr_jobs_keep_the_notes_mode(workspace) -> None:
 def test_rerun_keeps_semantic_notes_instead_of_calling_the_model(
     workspace, monkeypatch
 ) -> None:
-    from mediagist import verify as verify_mod
+    from reelbind import verify as verify_mod
     from tests.test_enrich import FakeProvider, _cfg
 
     server, base, project, _ = workspace
@@ -76,8 +76,8 @@ def test_rerun_keeps_semantic_notes_instead_of_calling_the_model(
     manager = serve.JobManager(project.parent, Config())
 
     def fake_ocr(root, cfg, force=False):
-        from mediagist import manifest
-        from mediagist.fingerprint import file_hash
+        from reelbind import manifest
+        from reelbind.fingerprint import file_hash
 
         evidence = manifest.load(root)
         slide = evidence.slides[0]
@@ -211,7 +211,7 @@ def test_job_warnings_known_to_the_workspace_match_the_server() -> None:
     import inspect
     import re
 
-    from mediagist import pipeline
+    from reelbind import pipeline
 
     page = (Path(serve.__file__).parent / "webapp.html").read_text(encoding="utf-8")
     table = page.split("const JOB_WARNINGS_ZH = {", 1)[1].split("};", 1)[0]
@@ -226,7 +226,7 @@ def test_job_warnings_known_to_the_workspace_match_the_server() -> None:
 def test_doctor_points_python_314_users_to_python_313_for_ocr(monkeypatch) -> None:
     monkeypatch.setattr(doctor.sys, "version_info", (3, 14, 0))
     monkeypatch.setattr(doctor, "_module", lambda name: False)
-    from mediagist import ocr_vision
+    from reelbind import ocr_vision
 
     monkeypatch.setattr(ocr_vision, "vision_available", lambda: False)
     ocr = next(item for item in doctor.checks(Config()) if item["id"] == "ocr")
@@ -234,7 +234,7 @@ def test_doctor_points_python_314_users_to_python_313_for_ocr(monkeypatch) -> No
 
 
 def test_ocr_frame_returns_download_prompt_and_retries_with_consent(workspace, monkeypatch) -> None:
-    from mediagist import downloads
+    from reelbind import downloads
 
     server, base, project, _ = workspace
     seen: list[bool] = []

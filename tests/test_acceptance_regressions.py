@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from mediagist import checkpoint, enrich, export, knowledge, revisions, serve, verify
-from mediagist.models import Chapter, EvidenceRef, KnowledgeUnit
+from reelbind import checkpoint, enrich, export, knowledge, revisions, serve, verify
+from reelbind.models import Chapter, EvidenceRef, KnowledgeUnit
 from tests.test_enrich import FakeProvider, _cfg, _request_blocks, _transcript
 from tests.test_serve import _call
 

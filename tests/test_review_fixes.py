@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from mediagist import checkpoint, enrich, export, knowledge, manifest, revisions, verify
-from mediagist.fingerprint import file_hash
-from mediagist.models import Chapter, EvidenceRef, KnowledgeUnit, TranscriptSegment
+from reelbind import checkpoint, enrich, export, knowledge, manifest, revisions, verify
+from reelbind.fingerprint import file_hash
+from reelbind.models import Chapter, EvidenceRef, KnowledgeUnit, TranscriptSegment
 from tests.test_enrich import FakeProvider, _cfg, _request_blocks, _transcript
 
 

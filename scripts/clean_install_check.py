@@ -1,6 +1,6 @@
 """Clean-install check for a release (M5): macOS, Linux and Windows.
 
-Installs mediagist into a new venv with an empty home, config folder and
+Installs reelbind into a new venv with an empty home, config folder and
 model cache, then runs the user path and records each step:
 
     doctor -> run --subtitles -> re-run (resumes) -> run --asr none
@@ -12,8 +12,8 @@ The first runs pass --no-ocr, so only the last one may download models.
 
 Examples (from the repo root; needs Python 3.10+ and ffmpeg on PATH):
 
-    python scripts/clean_install_check.py --wheel dist/mediagist-3.0.0rc1-py3-none-any.whl
-    python scripts/clean_install_check.py --spec "mediagist[asr,ocr]" --pre --allow-downloads \\
+    python scripts/clean_install_check.py --wheel dist/reelbind-3.0.0rc1-py3-none-any.whl
+    python scripts/clean_install_check.py --spec "reelbind[asr,ocr]" --pre --allow-downloads \\
         --video lecture.mp4
 
 Without --video a 24 s synthetic three-slide video with English subtitles
@@ -89,10 +89,10 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def _check_serve(runner: Runner, mediagist: Path, root: Path) -> None:
+def _check_serve(runner: Runner, reelbind: Path, root: Path) -> None:
     port = _free_port()
     proc = subprocess.Popen(
-        [str(mediagist), "serve", "--root", str(root), "--port", str(port), "--no-open"],
+        [str(reelbind), "serve", "--root", str(root), "--port", str(port), "--no-open"],
         cwd=runner.workdir, env={**runner.env, "PYTHONUNBUFFERED": "1"},
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
         errors="replace",
@@ -111,12 +111,12 @@ def _check_serve(runner: Runner, mediagist: Path, root: Path) -> None:
             return
         base = f"http://127.0.0.1:{port}"
         page = urllib.request.urlopen(f"{base}/?token={token}", timeout=30).read().decode("utf-8")
-        request = urllib.request.Request(f"{base}/api/doctor", headers={"X-Mediagist-Token": token})
+        request = urllib.request.Request(f"{base}/api/doctor", headers={"X-Reelbind-Token": token})
         doctor = json.loads(urllib.request.urlopen(request, timeout=60).read().decode("utf-8"))
-        request = urllib.request.Request(f"{base}/api/projects", headers={"X-Mediagist-Token": token})
+        request = urllib.request.Request(f"{base}/api/projects", headers={"X-Reelbind-Token": token})
         projects = json.loads(urllib.request.urlopen(request, timeout=60).read().decode("utf-8"))
         names = sorted(str(item.get("name")) for item in projects.get("projects", []))
-        ok = "mediagist" in page and doctor.get("ready") is True and bool(names)
+        ok = "reelbind" in page.lower() and doctor.get("ready") is True and bool(names)
         runner.record("serve", ok, f"page {len(page)} bytes; doctor ready={doctor.get('ready')}; projects {names}")
     except Exception as exc:  # report and continue
         runner.record("serve", False, f"{type(exc).__name__}: {exc}")
@@ -132,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--wheel", type=Path, help="a built wheel (extras via --extras)")
-    source.add_argument("--spec", help='a pip requirement, e.g. "mediagist[asr,ocr]"')
+    source.add_argument("--spec", help='a pip requirement, e.g. "reelbind[asr,ocr]"')
     parser.add_argument("--extras", default="", help='with --wheel, e.g. "asr,ocr"')
     parser.add_argument("--pre", action="store_true", help="allow pre-releases (rc) from PyPI")
     parser.add_argument("--video", type=Path, help="a short local lecture (default: synthetic)")
@@ -141,12 +141,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--workdir", type=Path, help="default: a new temporary folder")
     args = parser.parse_args(argv)
 
-    workdir = (args.workdir or Path(tempfile.mkdtemp(prefix="mediagist-clean-"))).resolve()
+    workdir = (args.workdir or Path(tempfile.mkdtemp(prefix="reelbind-clean-"))).resolve()
     workdir.mkdir(parents=True, exist_ok=True)
     home = workdir / "home"
     home.mkdir(exist_ok=True)
     env = {key: value for key, value in os.environ.items()
-           if not key.startswith(("HF_", "MEDIAGIST_", "XDG_", "PYTHON"))}
+           if not key.startswith(("HF_", "REELBIND_", "XDG_", "PYTHON"))}
     env.update({
         "HOME": str(home), "USERPROFILE": str(home), "APPDATA": str(home / "AppData"),
         "XDG_CONFIG_HOME": str(home / ".config"), "XDG_CACHE_HOME": str(home / ".cache"),
@@ -160,14 +160,14 @@ def main(argv: list[str] | None = None) -> int:
     python = _bin(venv, "python")
     if args.wheel is not None:
         wheel = str(args.wheel.resolve())
-        target = f"mediagist[{args.extras}] @ {Path(wheel).as_uri()}" if args.extras else wheel
+        target = f"reelbind[{args.extras}] @ {Path(wheel).as_uri()}" if args.extras else wheel
     else:
         target = args.spec
     install = [str(python), "-m", "pip", "install", "--disable-pip-version-check", target]
     if args.pre:
         install.insert(4, "--pre")
     runner.step("pip install", install, timeout=7200)
-    mediagist = _bin(venv, "mediagist")
+    reelbind = _bin(venv, "reelbind")
 
     if args.video is not None:
         video = args.video.resolve()
@@ -187,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
     projects = workdir / "projects"
     subs_out, none_out, asr_out = projects / "subs", projects / "none", projects / "asr"
 
-    m = str(mediagist)
+    m = str(reelbind)
     runner.step("doctor", [m, "doctor"])
     subs_run = [m, "run", str(video), "-o", str(subs_out), "--subtitles", str(subtitles), "--no-ocr"]
     runner.step("run --subtitles", subs_run)
@@ -214,7 +214,7 @@ def main(argv: list[str] | None = None) -> int:
         runner.step("run with ASR + OCR (downloads models)",
                     [m, "run", str(video), "-o", str(asr_out), "--ocr", "--yes"], timeout=7200)
         runner.step("verify ASR project", [m, "verify", str(asr_out)], contains="verification passed")
-    _check_serve(runner, mediagist, projects)
+    _check_serve(runner, reelbind, projects)
     if not args.allow_downloads:
         cache = home / "hf"
         runner.record("no model downloads", not cache.exists() or not any(cache.rglob("*")),

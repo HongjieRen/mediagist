@@ -4,8 +4,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from mediagist import dedup, filter as filter_mod
-from mediagist.config import DedupConfig, FilterConfig
+from reelbind import dedup, filter as filter_mod
+from reelbind.config import DedupConfig, FilterConfig
 
 
 def _pattern(path: Path, offset: int) -> None:

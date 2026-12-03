@@ -4,6 +4,7 @@
 
 ### Changed
 
+- **Renamed from `mediagist` to `reelbind`.** Package, CLI (`reelbind`), config file (`~/.reelbind.toml`), user config directory (`~/.config/reelbind/`), environment variables (`REELBIND_API_KEY`, `REELBIND_VISION_BIN`, `REELBIND_SERVER_PY`), workspace jobs directory (`.reelbind/`), API token header (`X-Reelbind-Token`), browser storage key (`reelbind.lang`), and Markdown export tag (`reelbind`) all use the new name without legacy fallbacks.
 - **`auto` speech recognition now prefers Whisper turbo for Chinese as well.** Because
   `course2md` (Qwen3-ASR) timestamp accuracy has not been benchmarked, `auto` uses
   Whisper turbo (with Chinese anti-hallucination settings) whenever a local Whisper

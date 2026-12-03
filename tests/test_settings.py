@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from mediagist import downloads, enrich, serve, settings
-from mediagist.config import Config
+from reelbind import downloads, enrich, serve, settings
+from reelbind.config import Config
 from tests.test_serve import _call
 
 # Bound at import, before the autouse fixture stubs it out for other tests.
@@ -23,7 +23,7 @@ except ImportError:  # pragma: no cover
 
 
 def test_save_merges_into_the_explicit_file_and_keeps_a_backup(tmp_path: Path) -> None:
-    path = tmp_path / "mediagist.toml"
+    path = tmp_path / "reelbind.toml"
     path.write_text('# my notes\nprofile = "talk"\n[audio]\nchunk_minutes = 5.0\n', encoding="utf-8")
     written = settings.save({
         "general": {"profile": "slides"},
@@ -36,7 +36,7 @@ def test_save_merges_into_the_explicit_file_and_keeps_a_backup(tmp_path: Path) -
     assert data["profile"] == "slides" and data["audio"]["chunk_minutes"] == 5.0
     assert data["transcribe"] == {"provider": "course2md", "language": "zh"}
     assert data["enrich"]["model"] == 'Kimi "Latest" 名称'
-    assert (tmp_path / "mediagist.toml.bak").read_text(encoding="utf-8").startswith("# my notes")
+    assert (tmp_path / "reelbind.toml.bak").read_text(encoding="utf-8").startswith("# my notes")
     cfg = Config.load(path)
     assert cfg.transcribe.provider == "course2md" and cfg.downloads.allow_model_downloads is True
     assert cfg.audio.chunk_minutes == 5.0

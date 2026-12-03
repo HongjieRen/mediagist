@@ -2,7 +2,7 @@
 
 ## 目标
 
-`mediagist` 的输出必须同时满足三件事：
+`reelbind` 的输出必须同时满足三件事：
 
 1. **可核对**：任何知识单元都能回到原视频、转写片段或画面。
 2. **可恢复**：中断、改配置或换模型后，不会把旧结果当新结果。
@@ -185,10 +185,10 @@ AND 输出的完整内容哈希匹配
 
 两条入口，都不跑 ASR、不改动 `transcript/chunks/`：
 
-- `mediagist transcribe OUT --from-subtitles FILE [--rolling-vtt]`：解析本地 VTT/SRT。时间是媒体播放毫秒，不减容器时间；尾端最多 500ms 容器舍入并钳到 `duration_ms`，其余越界、负数、倒序/零长、同时间键不同文本一律拒绝；精确同时间同文去重，时间相邻或重叠且整句相同才合并，滚动重叠保留；`seg_00001` 起按开始/结束/输入顺序稳定编号。来源记 `provider=subtitle`、`model=本地字幕`，`request_config` 只存文件名与 SHA-256，不存绝对路径；启用 `--rolling-vtt` 时另存 `subtitle_rolling_vtt: true`，开关变化计入 resume 指纹，可用原文件重跑触发重新导入。
+- `reelbind transcribe OUT --from-subtitles FILE [--rolling-vtt]`：解析本地 VTT/SRT。时间是媒体播放毫秒，不减容器时间；尾端最多 500ms 容器舍入并钳到 `duration_ms`，其余越界、负数、倒序/零长、同时间键不同文本一律拒绝；精确同时间同文去重，时间相邻或重叠且整句相同才合并，滚动重叠保留；`seg_00001` 起按开始/结束/输入顺序稳定编号。来源记 `provider=subtitle`、`model=本地字幕`，`request_config` 只存文件名与 SHA-256，不存绝对路径；启用 `--rolling-vtt` 时另存 `subtitle_rolling_vtt: true`，开关变化计入 resume 指纹，可用原文件重跑触发重新导入。
 - VTT 专有清理（SRT 正文不动）：`WEBVTT` 行后到首个空行（或直接到首条时间行）之间的 `Kind:`/`Language:` 等头部行跳过，不当字幕块；时间行后、首个正文行之前的纯空白占位行保留在块内，真正空行仍分隔块；原始文本中严格符合 VTT 时间语法（分钟/秒范围同 `_vtt_timestamp`）的 `<MM:SS.mmm>`/`<HH:MM:SS.mmm>` 行内标签在 HTML 解码前移除，不替换成空格、不改 cue 起止；转义的 `&lt;…&gt;` 与无效时间形状保留字面。
 - `--rolling-vtt` 只处理 YouTube 滚动自动字幕的去重，且必须配 `--from-subtitles`（内容识别为 SRT 时报 `SubtitleError`）。仅当上一 cue 起点 < 当前起点 ≤ 上一 cue 终点、上一 cue 未裁剪的最后非空显示行与当前第一条非空显示行完全相同（区分大小写与标点）、当前首行无有效行内时间标签、且至少一条后续可见行含有效行内时间标签时，才去掉一条首行；按尾端钳制规则计算后时间键重复的 cue 一律不裁，留给原合并/冲突逻辑。单行过渡 cue 不猜，仍走整 cue 合并；不做模糊去重或时间重分配。
-- `mediagist import course2md NOTE_DIR --media VIDEO -o OUT [--receipt run.json]`：只读固定文件名（`manifest.json`/`meta.json`/`timeline.jsonl`），`schema=2` 且非空 `task_id`；只取 `type=speech` 的 `start/end/text`，四舍五入到毫秒，忽略 `raw`/`frame`，不读加工后的 `document.json`。相邻或重叠的同文事件仍保留各自时间，只有时间和文本完全相同才去重。提取前校验所有事件：尾端漂移最多容许 1000ms，钳到时长并记 `course2md_tail_clamp`；超过容差或起点越界则拒绝。提供回执时要求 `success=true`、两边 `task_id` 一致、任务目录 `media.sha256` 与所给媒体全量哈希相同，才写 `media_verified=true` 与 `transcript_source`/来源字段；来源 URL 只接受带主机名、无用户凭据的 http(s)。无回执标“媒体由用户指定”。
+- `reelbind import course2md NOTE_DIR --media VIDEO -o OUT [--receipt run.json]`：只读固定文件名（`manifest.json`/`meta.json`/`timeline.jsonl`），`schema=2` 且非空 `task_id`；只取 `type=speech` 的 `start/end/text`，四舍五入到毫秒，忽略 `raw`/`frame`，不读加工后的 `document.json`。相邻或重叠的同文事件仍保留各自时间，只有时间和文本完全相同才去重。提取前校验所有事件：尾端漂移最多容许 1000ms，钳到时长并记 `course2md_tail_clamp`；超过容差或起点越界则拒绝。提供回执时要求 `success=true`、两边 `task_id` 一致、任务目录 `media.sha256` 与所给媒体全量哈希相同，才写 `media_verified=true` 与 `transcript_source`/来源字段；来源 URL 只接受带主机名、无用户凭据的 http(s)。无回执标“媒体由用户指定”。
 
 两者都经 `save_external_transcript` 落盘：阶段指纹区分 ASR 与 external（provider/model/输入全量哈希/规范化段），同输入重复导入保持字节与 mtime；未保存为修订的手工改写按原规则拒绝或 `--force` 备份。显示标签统一由 `reading.source_label` 从 provider 与已确认的 `transcript_source` 渲染，不凭文件名猜人工/自动。
 
@@ -200,7 +200,7 @@ AND 输出的完整内容哈希匹配
 - 相邻同 slide 出现聚为 run，A→B→A 是三个 run；run 内以首样本为基准比较 `changed_pixel_ratio`（阈值取 manifest dedup 配置）与 32×32 tile 规则（任一 tile ≥1% 像素灰阶差 >32）。该 1% 阈值按冻结英文短课圈注标定：真实手绘圈注为 1.3–1.9%，已验证未变化的帧对为 0。
 - 稳定主图要求 run 内至少两个间隔 ≥800ms 的未变化样本；其余实测图按时间折叠为“同期画面”。采样窗口到下一候选为止，尾窗最多延长一个 `scenes.periodic_sec`；文字不越过窗口继承图片。
 - `config.reading.roi`（`x1%,y1%-x2%,y2%`）只裁比较矩阵，输出仍引用未裁原文件；非法 ROI 直接报错。画中画或分屏位置固定的素材（左侧幻灯片、右侧讲者小窗），建议把 ROI 设在幻灯片区域并向内收 1%，避免讲者的动作让整段 run 判为"有变化"。五分钟路演的诊断显示，这样能补回漏掉的主图，且不多出主图，但这只是诊断性证据（见 ACCEPTANCE「reading-next 实验」）。ROI 对整个项目生效，分屏与全屏镜头交替的素材（如长路演）不适用。
-- 按需高清帧 OCR（`mediagist ocr --at-ms` / `--reading-hd`，结果在 `ocr/frames/`，帧图在 `slides/hd/`，只新增文件）：
+- 按需高清帧 OCR（`reelbind ocr --at-ms` / `--reading-hd`，结果在 `ocr/frames/`，帧图在 `slides/hd/`，只新增文件）：
   - 只接受实测采样时刻。代表图时刻直接使用 `slide.file`。
   - 其他时刻用 ffmpeg 按播放时间重新抽帧。抽出的帧先缩放到同一时刻实测缩略图的尺寸，再走 160×90 签名，按阅读版同一套变化规则（manifest 的 `changed_pixel_ratio` 加 32px tile 规则）核对。
   - 核对不一致就删除这一帧，抛出 `HdFrameMismatch`，不写 OCR。批量处理时只跳过并记录在 `rejected`，展示仍用原缩略图。
@@ -214,13 +214,13 @@ AND 输出的完整内容哈希匹配
 
 ## OCR 术语建议
 
-`mediagist terms suggest OUT` 与工作台“阅读版”tab 只做候选，不直接改文字：
+`reelbind terms suggest OUT` 与工作台“阅读版”tab 只做候选，不直接改文字：
 
 - 只使用通过 `_load_ocr` 校验的 OCR；证据区间从该代表图的采样时刻到下一候选采样，且不超过 `scenes.periodic_sec`，必须与目标语音严格相交，不搜索 ±60s、不把 OCR 概括成全时段事实。
 - 在有效转写与 OCR 文本中扫连续 2–6 个汉字的等长窗口，整窗无声调拼音完全相等且相差 1–2 个位置才成为候选；非汉字不参与比较，不做 `shen/sheng` 之类近音猜测。裁掉未变字符后，片段必须能在原段唯一确定。
 - 记录 `{id, segment_key, segment_id, start_char, end_char, before, after, base_hash, slide_id, at_ms, ocr_hash, ocr_text, risk}`，offset 为 Unicode 码点、半开区间。同槽不同值是冲突，不生成候选；同一修改的多个证据只保留最早画面。数字、单位、否定或公式符号附近标 `high`；数字和拉丁式公式不生成机器替换。
 - 持久化 `revisions/suggestions.json` 保存被拒 id；`list_current` 只返回仍然成立的候选且不写盘。接受必须显式传入用户勾选的一组同片段 id，服务端重读证据后按偏移降序作用在当前有效整句上，一次 `add_edit`（`expected_base` 指向当前原始底文），保留已有说明并追加画面时刻、OCR 原文与变更；任一失败不写任何内容。拒绝只记录 id。撤销沿用整句修订删除。
-- 工作台对建议 refresh/接受/拒绝、常规修订和删除使用同一项目级串行锁；两进程并发写同一项目不在支持范围。`pypinyin` 只属于可选依赖 `mediagist[terms]`，缺失时提示安装，不影响读取与导出。
+- 工作台对建议 refresh/接受/拒绝、常规修订和删除使用同一项目级串行锁；两进程并发写同一项目不在支持范围。`pypinyin` 只属于可选依赖 `reelbind[terms]`，缺失时提示安装，不影响读取与导出。
 
 ## 语义整理契约
 
@@ -265,7 +265,7 @@ ASR 的 `quote_ref_id` 可选；指定时，只返回覆盖该片段的匹配。
 
 ## 本地工作台
 
-`mediagist serve` 启动单进程 HTTP 服务：
+`reelbind serve` 启动单进程 HTTP 服务：
 
 - 只绑定 loopback；
 - 写请求需要本次启动的随机令牌，并校验 `Origin`；
@@ -275,7 +275,7 @@ ASR 的 `quote_ref_id` 可选；指定时，只返回覆盖该片段的匹配。
 - 请求取消后，在当前阶段/模型请求返回后停止，不发起后续请求或导出，不强杀进程；
 - 重建默认保留当前整理模式，切换需确认；知识读取返回 stale 状态，页面显示过期提示；
 - 阅读与导出显示单元不确定性、detail、有效修订文本、原始识别和修订说明；
-- 后台任务持久化到 `.mediagist/jobs.json`，重启后把未完成任务标为失败，交给可恢复的管线重跑；
+- 后台任务持久化到 `.reelbind/jobs.json`，重启后把未完成任务标为失败，交给可恢复的管线重跑；
 - 构建和导出仍复用 CLI 的同一套函数，不维护第二套业务逻辑。
 
 ## 失败与降级

@@ -41,8 +41,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from mediagist import manifest, reading  # noqa: E402
-from mediagist.fingerprint import source_matches  # noqa: E402
+from reelbind import manifest, reading  # noqa: E402
+from reelbind.fingerprint import source_matches  # noqa: E402
 
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "reading_cases"
 PROJECTS = ["mit-skeleton", "pitch-second-pass", "full-roadshow"]

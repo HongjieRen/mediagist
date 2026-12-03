@@ -5,11 +5,11 @@ from pathlib import Path
 from urllib.parse import quote
 
 
-from mediagist import audio as audio_mod
-from mediagist import checkpoint, export, knowledge, ocr as ocr_mod, project, transcribe as transcribe_mod
-from mediagist import reading as reading_mod
-from mediagist import verify as verify_mod
-from mediagist.config import Config
+from reelbind import audio as audio_mod
+from reelbind import checkpoint, export, knowledge, ocr as ocr_mod, project, transcribe as transcribe_mod
+from reelbind import reading as reading_mod
+from reelbind import verify as verify_mod
+from reelbind.config import Config
 
 
 class FakeAsr:

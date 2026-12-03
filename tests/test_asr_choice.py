@@ -8,8 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from mediagist import asr_course2md, audio, transcribe
-from mediagist.config import Config
+from reelbind import asr_course2md, audio, transcribe
+from reelbind.config import Config
 
 
 class FakeWhisper:
@@ -210,7 +210,7 @@ def test_faster_whisper_wrapper_passes_zh_options(monkeypatch) -> None:
 
 
 def test_faster_whisper_gets_ffmpeg_decoded_samples(tmp_path) -> None:
-    # faster-whisper's PyAV decoder breaks on new PyAV; mediagist decodes with ffmpeg.
+    # faster-whisper's PyAV decoder breaks on new PyAV; reelbind decodes with ffmpeg.
     import shutil
     import subprocess
 

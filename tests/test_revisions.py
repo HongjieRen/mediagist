@@ -7,8 +7,8 @@ import pytest
 from pydantic import ValidationError
 from typer.testing import CliRunner
 
-from mediagist import cli, knowledge, revisions, verify
-from mediagist.models import Transcript, TranscriptSegment
+from reelbind import cli, knowledge, revisions, verify
+from reelbind.models import Transcript, TranscriptSegment
 
 
 def _transcript(root: Path) -> Transcript:
@@ -387,7 +387,7 @@ def test_batch_transcript_replace_preview_apply_and_undo_batch(evidence_project:
 
 
 def test_bookmark_survives_rebuild_and_attaches_to_reading(evidence_project: Path) -> None:
-    from mediagist import reading
+    from reelbind import reading
 
     root = evidence_project
     key = _segment_key(root)

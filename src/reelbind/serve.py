@@ -34,7 +34,7 @@ from .enrich import EnrichmentCancelled, check_cancelled, resolve_provider
 from .importers import course2md as course2md_importer
 from .timeutil import ms_to_hms
 
-TOKEN_HEADER = "X-Mediagist-Token"
+TOKEN_HEADER = "X-Reelbind-Token"
 # Keys the job runner adds; everything else is the job's original request.
 RUNTIME_KEYS = frozenset({
     "id", "status", "stage", "created_at", "started_at", "finished_at", "error",
@@ -48,7 +48,7 @@ class JobManager:
     def __init__(self, root: Path, cfg: Config) -> None:
         self.root = root
         self.cfg = cfg
-        self.path = root / ".mediagist" / "jobs.json"
+        self.path = root / ".reelbind" / "jobs.json"
         self.lock = threading.Lock()
         self.queue: Queue[dict] = Queue()
         self.jobs: dict[str, dict] = self._load()
@@ -408,7 +408,7 @@ def _safe_project(root: Path, name: str) -> Path:
     if not candidate.is_dir() or root.resolve() not in candidate.parents:
         raise ValueError(f"unknown project: {name}")
     if not (candidate / "run.json").is_file():
-        raise ValueError(f"not a mediagist project: {name}")
+        raise ValueError(f"not a reelbind project: {name}")
     return candidate
 
 
@@ -1274,7 +1274,7 @@ def run(
         course2md_root=course2md_root, config_file=config_file,
     )
     url = f"http://{host}:{port}/?token={server.token}"
-    print(f"mediagist workspace: {url}")
+    print(f"reelbind workspace: {url}")
     print("keep this token private; the server stops when this process exits", flush=True)
     if open_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()

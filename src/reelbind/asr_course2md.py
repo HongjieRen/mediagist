@@ -1,7 +1,7 @@
 """Whole-file speech recognition through the course2md CLI (Qwen3-ASR).
 
 course2md (https://github.com/mizorewww/course2md, MIT) runs Qwen3-ASR locally
-and writes a raw ``timeline.jsonl``.  mediagist calls it as a subprocess on the
+and writes a raw ``timeline.jsonl``.  reelbind calls it as a subprocess on the
 original video, reads only the speech events from that timeline, and stores
 them as an ordinary ASR transcript.  Notes, summaries and screenshots made by
 course2md are discarded; the LLM stage is disabled with ``--no-llm``.
@@ -78,7 +78,7 @@ def probe_version(binary: Path) -> str:
     if int(match.group(1)) != SUPPORTED_MAJOR:
         raise Course2mdError(
             f"course2md {match.group(0)} is not supported; "
-            f"mediagist needs course2md {SUPPORTED_MAJOR}.x"
+            f"reelbind needs course2md {SUPPORTED_MAJOR}.x"
         )
     return match.group(0)
 

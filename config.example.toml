@@ -1,5 +1,5 @@
-# mediagist configuration
-# Copy to ~/.mediagist.toml or pass via --config flag.
+# reelbind configuration
+# Copy to ~/.reelbind.toml or pass via --config flag.
 # Times are stored as source playback milliseconds.
 # CLI --profile slides|talk applies a preset and overrides the relevant sections.
 
@@ -43,7 +43,7 @@ max_slides = 0             # 0 = all; talk profile caps this at 120
 # ignore_lines = ["My Channel"]  # your own watermarks/logos; CCTV, "Thank you", "Contents" etc. are built in
 
 # [course2md]
-# library_root = ""        # optional published course2md notes folder for `mediagist serve`
+# library_root = ""        # optional published course2md notes folder for `reelbind serve`
 # binary = ""              # course2md executable for [transcribe] provider = "course2md"; empty = PATH
 # asr_model = "qwen3-1.7b"  # or "qwen3-0.6b"
 # asr_provider = ""         # course2md --provider (coreml, gpu, cpu, ...); empty = its platform default
@@ -56,7 +56,7 @@ max_slides = 0             # 0 = all; talk profile caps this at 120
 backend = "none"           # none | local | cloud
 base_url = ""              # local defaults to http://127.0.0.1:8080/v1
 model = ""                 # e.g. your local or hosted model name
-api_key_env = "MEDIAGIST_API_KEY"
+api_key_env = "REELBIND_API_KEY"
 timeout_sec = 120
 max_retries = 2
 context_chars = 128000     # actual system + evidence input characters, not model tokens

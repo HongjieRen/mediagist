@@ -121,7 +121,7 @@
       "backend": "none",
       "base_url": "",
       "model": "",
-      "api_key_env": "MEDIAGIST_API_KEY",
+      "api_key_env": "REELBIND_API_KEY",
       "timeout_sec": 180.0,
       "max_retries": 2,
       "temperature": 0.2,

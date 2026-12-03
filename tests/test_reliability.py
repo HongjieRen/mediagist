@@ -7,11 +7,11 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from mediagist import audio, checkpoint, export, knowledge, ocr, project, transcribe, verify
-from mediagist.cli import _project_config
-from mediagist.config import Config
-from mediagist.fingerprint import sha256_content, source_info
-from mediagist.models import (
+from reelbind import audio, checkpoint, export, knowledge, ocr, project, transcribe, verify
+from reelbind.cli import _project_config
+from reelbind.config import Config
+from reelbind.fingerprint import sha256_content, source_info
+from reelbind.models import (
     AudioInfo, EvidenceRef, SourceInfo,
 )
 
@@ -352,7 +352,7 @@ def test_resume_preserves_quality_warnings(synthetic_video: Path, tmp_path: Path
 
 
 def test_cached_frame_fallback_keeps_missing_status(evidence_project: Path, monkeypatch) -> None:
-    from mediagist import scenes
+    from reelbind import scenes
     root = evidence_project
     source = SourceInfo.model_validate(json.loads((root / "manifest.json").read_text(encoding="utf-8"))["source"])
     state = checkpoint.load(root)

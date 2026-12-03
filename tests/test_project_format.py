@@ -1,7 +1,7 @@
-"""The project-folder contract shared with mediagist-desktop (docs/dev/PROJECT_FORMAT.md).
+"""The project-folder contract shared with reelbind-desktop (docs/dev/PROJECT_FORMAT.md).
 
-The same vectors are asserted in mediagist-desktop's Rust tests
-(crates/mediagist-core/src/compat.rs); change both together.
+The same vectors are asserted in reelbind-desktop's Rust tests
+(crates/reelbind-core/src/compat.rs); change both together.
 """
 
 from __future__ import annotations
@@ -9,9 +9,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from mediagist import checkpoint, manifest, revisions
-from mediagist.fingerprint import HASH_WINDOW, sha256_content, stable_hash
-from mediagist.models import RunState, SourceInfo, Transcript
+from reelbind import checkpoint, manifest, revisions
+from reelbind.fingerprint import HASH_WINDOW, sha256_content, stable_hash
+from reelbind.models import RunState, SourceInfo, Transcript
 
 FIXTURES = Path(__file__).parent / "fixtures" / "project_format"
 

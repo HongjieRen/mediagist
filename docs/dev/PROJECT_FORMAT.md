@@ -1,6 +1,6 @@
 # 与桌面版的约定（两个独立产品，同一套规则）
 
-mediagist 有两个产品：本仓库的 Python 版（CLI 和浏览器工作台），以及 `mediagist-desktop` 仓库里的桌面版（Rust 引擎、Tauri 应用和 `mediagist` 二进制）。
+reelbind 有两个产品：本仓库的 Python 版（CLI 和浏览器工作台），以及 `reelbind-desktop` 仓库里的桌面版（Rust 引擎、Tauri 应用和 `reelbind` 二进制）。
 
 2026-12-02 定下的关系：**两个独立产品，处理逻辑相同，各自用自己的语言实现**。前端、使用方式、配置文件、任务队列、密钥存放都各管各的。两边的规则靠**行为一致性测试**保持一致：同一份输入，两个引擎必须给出同样的结果。
 
@@ -14,7 +14,7 @@ mediagist 有两个产品：本仓库的 Python 版（CLI 和浏览器工作台�
 | `stable_hash` | 键排序、紧凑分隔符（`,` `:`）、非 ASCII 字符原样输出的 JSON，再取 SHA-256 | `fingerprint.stable_hash` | `compat::stable_hash`（不能用于浮点数） |
 | 讲稿段落的修订键 | `stable_hash({"kind":"transcript","source":<content_hash>,"start":<start_ms>,"end":<end_ms>})` 的前 20 个十六进制字符 | `revisions.transcript_key` | `revisions::transcript_key` |
 
-测试向量同时写在两边：`tests/test_project_format.py` 和 `crates/mediagist-core/src/compat.rs`。改算法必须两边一起改，向量一起换。
+测试向量同时写在两边：`tests/test_project_format.py` 和 `crates/reelbind-core/src/compat.rs`。改算法必须两边一起改，向量一起换。
 
 ## 2. 行为一致性测试
 
@@ -23,7 +23,7 @@ mediagist 有两个产品：本仓库的 Python 版（CLI 和浏览器工作台�
 - **用例：** `tests/fixtures/reading_behavior/<用例>/`。每个用例是一个小项目文件夹（`manifest.json`、讲稿、修订、PNG 画面），加上 `expected.json`。`expected.json` 是本仓库的阅读版结果，只保留两边必须一致的字段：`source_hash`、`duration_ms`、`transcript_label`、`sections`（主图、附图、段落、成员、修订、书签）。不比较的字段：`schema_version` 和 `input_fingerprint`（各自的缓存键），以及 `title`、`author`、`origin_url`（各产品从自己的地方取项目信息）。
 - **生成：** `tests/make_reading_behavior_cases.py`。输出是确定的，同样的代码生成同样的字节。
 - **Python 检查：** `tests/test_reading_behavior.py`，当前规则必须得出 `expected.json`。
-- **Rust 检查：** `mediagist-desktop/crates/mediagist-core/tests/reading_behavior.rs`，读的是原样复制过去的 `tests/fixtures/reading-behavior/`。
+- **Rust 检查：** `reelbind-desktop/crates/reelbind-core/tests/reading_behavior.rs`，读的是原样复制过去的 `tests/fixtures/reading-behavior/`。
 - **改规则的流程：**
   1. 改本仓库的 `reading.py`，并提升 `RULES_VERSION`。
   2. 重新生成用例，确认 `expected.json` 的变化符合预期。
@@ -92,18 +92,18 @@ mediagist 有两个产品：本仓库的 Python 版（CLI 和浏览器工作台�
 回归测试：
 
 - **Python 读桌面版的项目：** fixture 在 `tests/fixtures/project_format/desktop/`，测试是 `tests/test_project_format.py`。
-- **桌面版读 Python 的项目：** fixture 在 `crates/mediagist-core/tests/fixtures/python-project/`，测试是 `tests/python_project.rs`。
+- **桌面版读 Python 的项目：** fixture 在 `crates/reelbind-core/tests/fixtures/python-project/`，测试是 `tests/python_project.rs`。
 
 ## 4. 各管各的（不对齐，也不打算对齐）
 
 | 部分 | Python | 桌面版 |
 |---|---|---|
-| 配置文件 | `~/.mediagist.toml` | 系统配置目录下的 `mediagist-desktop/config.toml`。桌面版不读也不写 `~/.mediagist.toml`。 |
+| 配置文件 | `~/.reelbind.toml` | 系统配置目录下的 `reelbind-desktop/config.toml`。桌面版不读也不写 `~/.reelbind.toml`。 |
 | OCR 结果 | `ocr/index.json`、`ocr/slide_*.json`、`ocr/frames/` | `ocr/ocr.json`、`ocr/frames.json` |
 | 笔记 `knowledge/knowledge.json` | schema 3，有 `chapters` | schema 1，只有 `units`。桌面版 `verify` 认出 Python 的笔记后跳过检查。 |
 | 阅读版缓存 `knowledge/reading.json` | 各自的结构和缓存键 | 内容规则靠第 2 节保持一致 |
 | 阶段续跑、音频文件 | `run.json` 的 `stages`，`audio/` | 无 |
-| 任务队列 | `<工作区>/.mediagist/jobs.json` | `<工作区>/.mediagist-jobs.json` |
+| 任务队列 | `<工作区>/.reelbind/jobs.json` | `<工作区>/.reelbind-jobs.json` |
 | API key | 用户配置目录的 `secrets.toml`（0600） | 系统钥匙串 |
 
 原来计划的"第二阶段"（对齐 OCR、笔记和阅读版缓存的文件格式）**不做了**。两个产品不需要打开对方的项目；规则一致靠第 2 节的测试保证。
@@ -113,6 +113,6 @@ mediagist 有两个产品：本仓库的 Python 版（CLI 和浏览器工作台�
 桌面版还没有发布过。
 
 - **项目：** 2026-12-02 之前用桌面版做的项目，`content_hash` 是整文件哈希，修订键也是旧格式，需要重新导入。
-- **设置：** 桌面版原来的设置在 `~/.mediagist.toml`，现在不再读取，需要在设置页重新填写。
+- **设置：** 桌面版原来的设置在 `~/.reelbind.toml`，现在不再读取，需要在设置页重新填写。
 
 不做自动迁移。

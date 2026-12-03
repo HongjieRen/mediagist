@@ -4,7 +4,7 @@ Usage (from the repo root, after transcribing the same video with each engine):
 
     python scripts/ts_check.py captions.srt proj-course2md/ proj-whisper/ [--json out.json]
 
-Each PROJECT is a mediagist project directory with transcript/transcript.json.
+Each PROJECT is a reelbind project directory with transcript/transcript.json.
 REFERENCE is a human-made SRT/VTT of the same video, never ASR output.
 
 Segmentation differs between engines and subtitles, so only clear matches
@@ -91,7 +91,7 @@ def measure(
 
 def _load_reference(path: Path) -> list[Cue]:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-    from mediagist.subtitles import load_subtitles
+    from reelbind.subtitles import load_subtitles
 
     return [Cue(s.start_ms, s.end_ms, s.text) for s in load_subtitles(path, 10**9)]
 
@@ -109,7 +109,7 @@ def _load_project(project: Path) -> tuple[list[Cue], str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("reference", type=Path, help="human SRT/VTT of the same video")
-    parser.add_argument("projects", type=Path, nargs="+", help="mediagist project directories")
+    parser.add_argument("projects", type=Path, nargs="+", help="reelbind project directories")
     parser.add_argument("--window", type=float, default=3.0, help="seconds (default 3)")
     parser.add_argument("--min-similarity", type=float, default=0.6)
     parser.add_argument("--max-median", type=float, default=0.5, help="seconds (default 0.5)")

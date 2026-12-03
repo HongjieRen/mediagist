@@ -1,7 +1,7 @@
 """User settings for the workspace settings page, and the API key store.
 
 Settings are written to the file `Config.load` reads (``-c`` if given, else
-``~/.mediagist.toml``, else ``./config.toml``; a new ``~/.mediagist.toml``
+``~/.reelbind.toml``, else ``./config.toml``; a new ``~/.reelbind.toml``
 when none exists).  Only the fields in ``EDITABLE`` can be changed here;
 other keys in the file are kept, comments are not, and the previous file is
 saved next to it as ``.bak``.
@@ -71,7 +71,7 @@ def config_dir() -> Path:
         base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
     else:
         base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    return base / "mediagist"
+    return base / "reelbind"
 
 
 def secrets_path() -> Path:
@@ -116,7 +116,7 @@ def target_path(config_file: Path | None = None) -> Path:
     """An explicit ``-c`` file is always the target, even before it exists."""
     if config_file is not None:
         return config_file
-    return Config.source_path(None) or Path.home() / ".mediagist.toml"
+    return Config.source_path(None) or Path.home() / ".reelbind.toml"
 
 
 def read(cfg: Config, config_file: Path | None = None) -> dict:

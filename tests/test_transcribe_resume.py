@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from mediagist import audio, checkpoint, transcribe
-from mediagist.config import Config
-from mediagist.models import AudioInfo
+from reelbind import audio, checkpoint, transcribe
+from reelbind.config import Config
+from reelbind.models import AudioInfo
 
 CHUNKS = [
     {"index": 0, "file": "audio/chunks/chunk_0000.mp3", "start_ms": 0, "end_ms": 3000},

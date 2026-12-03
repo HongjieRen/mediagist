@@ -1,4 +1,4 @@
-"""Read-only integrity checks for a mediagist project."""
+"""Read-only integrity checks for a reelbind project."""
 
 from __future__ import annotations
 
@@ -117,7 +117,7 @@ def _check_transcript(
 ) -> Transcript | None:
     path = root / "transcript" / "transcript.json"
     if not path.is_file():
-        report.warnings.append("transcript not found; run `mediagist transcribe`")
+        report.warnings.append("transcript not found; run `reelbind transcribe`")
         return None
     try:
         transcript = Transcript.model_validate_json(path.read_text(encoding="utf-8"))
@@ -153,7 +153,7 @@ def _check_knowledge(
 ) -> KnowledgePackage | None:
     path = root / "knowledge" / "knowledge.json"
     if not path.is_file():
-        report.warnings.append("knowledge package not found; run `mediagist knowledge`")
+        report.warnings.append("knowledge package not found; run `reelbind knowledge`")
         return None
     try:
         package = knowledge_mod.load(root)
@@ -278,6 +278,6 @@ def verify(project_root: Path, *, allow_stale_knowledge: bool = False) -> Verify
         for name in ("notes.md", "index.html"):
             if not (project_root / "knowledge" / name).is_file():
                 report.warnings.append(
-                    f"export missing: knowledge/{name}; run `mediagist export`"
+                    f"export missing: knowledge/{name}; run `reelbind export`"
                 )
     return report

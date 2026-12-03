@@ -9,7 +9,7 @@ from typing import Any
 from . import checkpoint, knowledge, manifest, revisions
 from .timeutil import ms_to_hms
 
-META_FILE = ".mediagist-library.json"
+META_FILE = ".reelbind-library.json"
 MAX_TAGS = 16
 MAX_TAG_LEN = 32
 

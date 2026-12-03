@@ -4,8 +4,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from mediagist import dedup
-from mediagist.config import DedupConfig
+from reelbind import dedup
+from reelbind.config import DedupConfig
 
 
 def _slide(path: Path, text: str) -> None:

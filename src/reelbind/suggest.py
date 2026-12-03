@@ -94,7 +94,7 @@ def _require_pinyin() -> Callable[[str], list[str]]:
     except ImportError as exc:  # pragma: no cover - exercised via monkeypatch
         raise SuggestError(
             "OCR term suggestions need pypinyin; install it with: "
-            "pip install 'mediagist[terms]'"
+            "pip install 'reelbind[terms]'"
         ) from exc
     return lazy_pinyin
 

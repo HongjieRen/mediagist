@@ -242,7 +242,7 @@ def ocr_project(
     index_path = project_root / "ocr" / "index.json"
     state = checkpoint.load(project_root)
     if state is None:
-        raise OcrError("run state missing; run `mediagist process` first")
+        raise OcrError("run state missing; run `reelbind process` first")
     if resume and not force and checkpoint.is_complete(project_root, state, "ocr", fingerprint):
         existing = json.loads(index_path.read_text(encoding="utf-8"))
         return {
@@ -760,7 +760,7 @@ def load_frame_ocr(
                     code="ocr_frame_sample_mismatch",
                     message=(
                         f"HD frame {rel_file} does not match the measured sample at "
-                        f"{at_ms}ms; rerun `mediagist ocr --at-ms {at_ms}`"
+                        f"{at_ms}ms; rerun `reelbind ocr --at-ms {at_ms}`"
                     ),
                     severity="warning",
                     ref=path.name,

@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from mediagist import knowledge, project, verify as verify_mod
-from mediagist.knowledge import _safe_range
-from mediagist.config import Config
-from mediagist.models import Transcript
+from reelbind import knowledge, project, verify as verify_mod
+from reelbind.knowledge import _safe_range
+from reelbind.config import Config
+from reelbind.models import Transcript
 
 
 def test_knowledge_groups_slides_without_transcript(

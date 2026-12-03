@@ -8,14 +8,14 @@ from pathlib import Path
 
 import pytest
 
-from mediagist import checkpoint
-from mediagist import verify as verify_mod
-from mediagist.config import Config
-from mediagist.fingerprint import file_hash, sha256_content
-from mediagist.importers.course2md import _origin_url, import_course2md
-from mediagist.models import EvidenceManifest, SourceInfo, Transcript, TranscriptSegment
-from mediagist.checkpoint import ProjectConflictError
-from mediagist.transcribe import TranscriptError, save_external_transcript
+from reelbind import checkpoint
+from reelbind import verify as verify_mod
+from reelbind.config import Config
+from reelbind.fingerprint import file_hash, sha256_content
+from reelbind.importers.course2md import _origin_url, import_course2md
+from reelbind.models import EvidenceManifest, SourceInfo, Transcript, TranscriptSegment
+from reelbind.checkpoint import ProjectConflictError
+from reelbind.transcribe import TranscriptError, save_external_transcript
 
 
 def _make_project(root: Path, *, run_state: bool = True) -> Path:
@@ -485,7 +485,7 @@ def test_import_refuses_project_from_another_source(
 def test_list_notes_scans_library_and_skips_hidden_or_escaping_symlinks(
     tmp_path: Path,
 ) -> None:
-    from mediagist.importers.course2md import list_notes
+    from reelbind.importers.course2md import list_notes
 
     lib = tmp_path / "library"
     note1 = _write_note(lib / "local" / "lesson1")

@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from mediagist import checkpoint, export, export_reading, knowledge, reading
-from mediagist.models import Transcript, TranscriptSegment
+from reelbind import checkpoint, export, export_reading, knowledge, reading
+from reelbind.models import Transcript, TranscriptSegment
 
 
 def test_reading_markdown_has_obsidian_yaml_frontmatter(evidence_project: Path) -> None:
@@ -37,7 +37,7 @@ def test_reading_markdown_has_obsidian_yaml_frontmatter(evidence_project: Path) 
     assert 'author: "张老师"' in frontmatter
     assert 'origin_url: "https://example.com/watch?v=1"' in frontmatter
     assert "duration_ms: 6000" in frontmatter
-    assert "  - mediagist\n  - video-notes" in frontmatter
+    assert "  - reelbind\n  - video-notes" in frontmatter
     assert '# 课程: "AI" & 架构' in body
 
     html_text = html_path.read_text(encoding="utf-8")
@@ -60,7 +60,7 @@ def test_export_all_returns_all_four_paths(evidence_project: Path) -> None:
 
 
 def test_reading_exports_include_bookmarks_summary_and_filter(evidence_project: Path) -> None:
-    from mediagist import revisions
+    from reelbind import revisions
 
     root = evidence_project
     tr = Transcript.model_validate_json((root / "transcript/transcript.json").read_text(encoding="utf-8"))

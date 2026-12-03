@@ -1,4 +1,4 @@
-"""`mediagist run` and the workspace import share one pipeline."""
+"""`reelbind run` and the workspace import share one pipeline."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from mediagist import cli, ocr as ocr_mod, pipeline, transcribe as transcribe_mod
-from mediagist.config import Config
+from reelbind import cli, ocr as ocr_mod, pipeline, transcribe as transcribe_mod
+from reelbind.config import Config
 from tests.test_pipeline import FakeAsr, FakeOcr
 
 
@@ -128,7 +128,7 @@ def test_cli_run_maps_options(monkeypatch, tmp_path: Path) -> None:
     assert (options.asr, options.language, options.ocr, options.profile) == (
         "course2md", "zh", False, "talk"
     )
-    assert seen["out"] == tmp_path / "lecture_mediagist" and seen["enrich"] is None
+    assert seen["out"] == tmp_path / "lecture_reelbind" and seen["enrich"] is None
 
     runner.invoke(cli.app, ["run", str(video)])
     assert seen["options"].ocr is None and seen["options"].asr == "auto"

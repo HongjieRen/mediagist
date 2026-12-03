@@ -23,7 +23,7 @@ def _isolated_user_state(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
     monkeypatch.setenv("APPDATA", str(config_home))
     monkeypatch.delenv("HF_ENDPOINT", raising=False)
-    from mediagist import downloads, settings
+    from reelbind import downloads, settings
 
     monkeypatch.setattr(settings, "_applied_endpoint", None)
     # Tests never download; treat every Whisper model as already cached.
@@ -92,10 +92,10 @@ def _build_evidence_project(tmp_path: Path) -> Path:
 
     from PIL import Image
 
-    from mediagist import checkpoint
-    from mediagist.config import Config
-    from mediagist.fingerprint import sha256_content
-    from mediagist.models import (
+    from reelbind import checkpoint
+    from reelbind.config import Config
+    from reelbind.fingerprint import sha256_content
+    from reelbind.models import (
         EvidenceManifest,
         SlideInfo,
         SlideOccurrence,

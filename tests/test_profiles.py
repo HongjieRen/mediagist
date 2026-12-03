@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import pytest
 
-from mediagist.config import Config
-from mediagist.knowledge import _title_candidate
-from mediagist.models import SlideInfo, SlideOccurrence
-from mediagist.ocr import _select_slides
+from reelbind.config import Config
+from reelbind.knowledge import _title_candidate
+from reelbind.models import SlideInfo, SlideOccurrence
+from reelbind.ocr import _select_slides
 
 
 def test_talk_profile_reduces_sampling_and_caps_ocr() -> None:
@@ -77,7 +77,7 @@ def test_ocr_selects_most_visible_slides_in_time_order() -> None:
 
 
 def test_custom_ocr_ignore_lines_extend_the_builtin_list() -> None:
-    from mediagist.config import Config
+    from reelbind.config import Config
 
     cfg = Config()
     assert "cctv" in cfg.ocr.ignored_lines()
@@ -89,8 +89,8 @@ def test_custom_ocr_ignore_lines_extend_the_builtin_list() -> None:
 
 
 def test_only_a_custom_ignore_list_changes_the_notes_fingerprint(evidence_project) -> None:
-    from mediagist import knowledge
-    from mediagist.config import Config
+    from reelbind import knowledge
+    from reelbind.config import Config
 
     package = knowledge.build(evidence_project, cfg=Config())
     assert "ocr_ignore_lines" not in package.generator  # existing projects stay current
@@ -102,9 +102,9 @@ def test_only_a_custom_ignore_list_changes_the_notes_fingerprint(evidence_projec
 
 def test_export_excludes_slides_matching_custom_ignore_lines(evidence_project) -> None:
     import json
-    from mediagist import export, knowledge, manifest
-    from mediagist.config import Config
-    from mediagist.fingerprint import file_hash
+    from reelbind import export, knowledge, manifest
+    from reelbind.config import Config
+    from reelbind.fingerprint import file_hash
 
     evidence = manifest.load(evidence_project)
     evidence.config.setdefault("ocr", {})["ignore_lines"] = ["Custom · Logo"]

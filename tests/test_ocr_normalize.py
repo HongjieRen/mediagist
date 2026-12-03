@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from mediagist.ocr import _normalize
+from reelbind.ocr import _normalize
 
 
 def test_normalize_paddle_v3_result() -> None:
