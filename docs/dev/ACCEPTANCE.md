@@ -854,3 +854,8 @@ M5 第 1 项在 macOS Apple Silicon 上的无缓存首装（含真实语音识�
 同一提交在 Linux（Ubuntu aarch64，Python 3.14）上复核：ruff、mypy（linux/darwin/win32 和 3.10）、pytest（505 passed，88.33%）和 Chrome 工作台回归都通过；全部历史和已跟踪文件里都没有旧的个人邮箱。
 
 `7a55110` 与 CI 全绿的 `54bcb70` 之间只改了文档（ACCEPTANCE、CHANGELOG 的日期）。
+
+## rc1 之后的三平台 CI 与 PyPI 干净安装复测（2026-12-03）
+
+1. **三平台 CI（`b61d078`）：** [47019870461](https://github.com/HongjieRen/mediagist/actions/runs/47019870461) 全部 10 个任务通过（`lint`、Ubuntu/macOS/Windows × Python 3.10 & 3.13 的 `pytest`，含 59 张阅读版行为测试 PNG 与 Whisper 优先的 `auto` 规则，以及三平台 Playwright Chromium `browser_workspace.py` 回归）。
+2. **macOS PyPI `3.0.0rc1` 干净安装复测（Python 3.12）：** 运行 `.venv/bin/python scripts/clean_install_check.py --spec "mediagist[asr,ocr]" --pre --workdir .work/clean-install-pypi-rc1`（不带 `--allow-downloads`），全部步骤通过：`create venv`、`pip install`、`doctor`、`run --subtitles`、`re-run resumes`、`run --asr none`、`revisions replace`、`export`、`verify`、`reading.html written`、`OCR asks before downloading`、`serve`（`/api/doctor` `ready=True`），且 `hf` 与 `.paddlex/official_models` 缓存保持为空，无静默模型下载。摘要见 `.work/clean-install-pypi-rc1/summary.md`。
