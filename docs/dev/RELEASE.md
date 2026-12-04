@@ -19,9 +19,9 @@
 | 2. Mac 门禁 | 门禁完成；Mac 无缓存首装完成；未另行搭建 `course2md`/Qwen3 时间戳测试，按既定兜底方案改为中文默认优先 Whisper turbo（`course2md` 保留为手动选项） |
 | 3. PyPI 与 GitHub 的一次性配置 | 完成（2026-12-02） |
 | 4. 改写提交历史中的邮箱 | 完成（2026-12-02） |
-| 5. 打 rc 标签 | 完成（2026-12-02，`v3.0.0rc1` 已发布至 PyPI 与 GitHub Pre-release；macOS PyPI 干净安装无下载路径已于 2026-12-03 通过） |
+| 5. 打 rc 标签 | 完成（`v3.0.0rc1` 已发布至 PyPI 与 GitHub Pre-release；`v3.0.0rc2` 已在 `efb266a` 打标并推送，本地门禁 7 项与 `main` CI 10 项全绿；待清理 PyPI 旧 `mediagist` Trusted Publisher 后重跑 `47084201240` 上架 `reelbind 3.0.0rc2`） |
 | 6. 公开仓库 | 完成（2026-12-03，已设为 Public 并开启 Discussions） |
-| 7. M4 内容验收 | 未做（用 PyPI 上的 `3.0.0rc1` 实测 4 类留出素材） |
+| 7. M4 内容验收 | 完成（2026-12-03，3/3 中文类别在 `3.0.0rc2` / `efb266a` 上全部通过；英文 PPT 与术语闭环未测，连同画中画/逐行动画限制记入 README） |
 | 8. M5 三平台无缓存首装 | Linux、macOS 已完成带模型实装（基于 wheel），macOS PyPI 干净安装（无模型下载路径）已于 2026-12-03 通过；Windows 只靠 CI |
 | 9. 发布 3.0.0 | 未做 |
 

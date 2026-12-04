@@ -20,11 +20,11 @@ notes they can trust, rather than a general note-taking app.
 - **Correctable.** Revisions are stored by stable identity (source + time), so they
   survive re-transcription and rebuilds; stale ones are flagged, never silently applied.
 
-> **Status: 3.0 pre-release.** The reading view is the main product. In earlier
-> independent tests on unseen videos it passed for one of three material types;
-> acceptance for 3.0 (three kinds of Chinese lectures and one English lecture) is
-> pending. Semantic (model-written) notes are **experimental** and have not been
-> checked by a human. See [Limitations](#limitations).
+> **Status: 3.0 pre-release.** The reading view is the main product. Blind
+> acceptance for 3.0 passed all 3 tested Chinese material types (`slides`,
+> `mixed`, and `lecture`); an English slide lecture has not been human-tested yet.
+> Semantic (model-written) notes are **experimental** and have not been checked by
+> a human. See [Limitations](#limitations).
 
 ## What you get
 
@@ -203,11 +203,14 @@ models did not pass the quality bar.
 
 ## Limitations
 
-- **Acceptance is partial.** Earlier independent tests on unseen videos passed for
-  one of three material types. Acceptance for 3.0 covers a pure slide course, a
-  lecture alternating between speaker and slides, a lecture with few or no slides,
-  and one English slide lecture; it has not been done yet. A frozen replay has 34
-  known missing images, guarded so it cannot get worse.
+- **Acceptance is partial.** Blind acceptance for 3.0 passed all 3 tested Chinese
+  material types (pure slide course, speaker + slide mixed talk, and dense lecture);
+  an English slide lecture and term-closure verification were not tested. A frozen
+  replay has 34 known missing images, guarded so it cannot get worse.
+- **Slide deduplication edge cases.** Small moving overlays (such as a corner
+  lecturer webcam) can cause the same slide to emit multiple thumbnails, and
+  progressive bullet-by-bullet slide animations are kept as separate frames rather
+  than merged into the final state.
 - **Semantic notes are unverified.** No human has checked their content quality yet.
 - **Speech recognition defaults to Whisper turbo** on all platforms (using
   anti-hallucination settings for Chinese). `course2md` (Qwen3-ASR) is available as a

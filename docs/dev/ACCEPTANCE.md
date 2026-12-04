@@ -861,3 +861,31 @@ M5 第 1 项在 macOS Apple Silicon 上的无缓存首装（含真实语音识�
 
 1. **三平台 CI（`b61d078`）：** [47019870461](https://github.com/HongjieRen/mediagist/actions/runs/47019870461) 全部 10 个任务通过（`lint`、Ubuntu/macOS/Windows × Python 3.10 & 3.13 的 `pytest`，含 59 张阅读版行为测试 PNG 与 Whisper 优先的 `auto` 规则，以及三平台 Playwright Chromium `browser_workspace.py` 回归）。
 2. **macOS PyPI `3.0.0rc1` 干净安装复测（Python 3.12）：** 运行 `.venv/bin/python scripts/clean_install_check.py --spec "mediagist[asr,ocr]" --pre --workdir .work/clean-install-pypi-rc1`（不带 `--allow-downloads`），全部步骤通过：`create venv`、`pip install`、`doctor`、`run --subtitles`、`re-run resumes`、`run --asr none`、`revisions replace`、`export`、`verify`、`reading.html written`、`OCR asks before downloading`、`serve`（`/api/doctor` `ready=True`），且 `hf` 与 `.paddlex/official_models` 缓存保持为空，无静默模型下载。摘要见 `.work/clean-install-pypi-rc1/summary.md`。
+
+## 3.0.0rc2 Mac 门禁与 M4 盲测验收（2026-12-03）
+
+### 1. 3.0.0rc2 Mac 门禁与三平台 CI（`efb266a`）
+
+- **Mac 门禁**：`sh scripts/release_gate.sh v3.0.0rc2` 7 项全部 `exit=0`（`tree unchanged`），摘要见 `.work/release-gate/v3.0.0rc2/summary.txt`：
+  - `version`、`ruff`、`mypy`、`chrome`（15 秒）：`exit=0`
+  - `pytest`：`exit=0`，**525 passed**，覆盖率 **88.63%**（50 秒）
+  - `replay`：`exit=0`，`windows=15, unexpected=0, missing=34, structural_errors=0`
+  - `wheel`：`exit=0`，`dist/reelbind-3.0.0rc2-py3-none-any.whl`（sha256 `ba806b65cd04bb013b586ebf2ff8b709f7c4e38e3507290a61b468425f0e274a`）
+- **三平台 CI**：`main`（`efb266a`）CI 运行 [47084201223](https://github.com/HongjieRen/reelbind/actions/runs/47084201223) 全部 10 个任务通过。
+
+### 2. M4 盲测验收（`efb266a`，`reading-6`，`.work/reading-eval/m3v2/`）
+
+严格按「只看原片导出参考答案 → `freeze` → 7 步 `run` → `sheet` → `score`」盲测流程，3 类中文素材 **3/3 全部通过**：
+
+| Case | 类别 / 预设 | 独立性 | `coverage` | `as_primary` | `wrong_pages` | `bad_seek` | `noise_primary` | `reference_sha256` 前缀 | 结果 |
+|---|---|---|---|---|---|---|---|---|---|
+| `m4-slides-rl` | 纯 PPT 课程（`slides`） | `held_out` | 1.0 (2/2) | 2/2 | 0 | 0 | 0.0 | `d5ef818d` | 通过 |
+| `m4-mixed-roadshow` | 讲者与大屏交替（`talk`） | `same_source_unseen` | 1.0 (5/5) | 3/5 | 0 | 0 | 0.0 | `33778179` | 通过 |
+| `m4-lecture-m02` | 密集讲解/翻页（`talk`） | `same_source_unseen` | 1.0 (34/34) | 17/34 | 0 | 0 | 0.0 | `08d2c122` | 通过 |
+
+### 3. 观察到的限制（Python 3.0 封版前不改算法，留待 `reelbind-desktop` `reading-7` 优化）
+
+1. 3 份参考答案未填专有名词，未测术语闭环；第 4 类（英文 PPT 讲座）未做人工实测。
+2. 角落画中画讲师小窗的局部微动会触发 `32×32` 分块 `1%` 阈值，导致同一页 PPT 被降级为无主图并在 `additional` 重复出现多张缩略图（`m4-slides-rl` `slide_0009`）。
+3. PPT 逐行动画的中间态与最终完整态各自独立成帧，未自动合并（`m4-slides-rl` `slide_0001–0004`）。
+4. `talk` 预设（20s 周期 + 0.45 阈值）在白底快翻页或镜头快切场景易在间隔内漏翻页，并在无主图节中重复同一机位（`m4-mixed-roadshow` `slide_0006`）。
